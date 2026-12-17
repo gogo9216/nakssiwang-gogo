@@ -2,6 +2,7 @@
 // shaped fins, eyes, barbels and scutes. Swimming is a travelling wave in the vertex shader.
 import * as THREE from 'three';
 import { normalMapFrom, scaleHeightCanvas } from './textures.js';
+import { AQUA_PARS, AQUA_EMISSIVE, AQUA_FOG, bindAqua } from './aquashader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 function mulberry32(a) {
@@ -432,15 +433,18 @@ export function patchSwim(material, uniforms) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWaterTint = WATER_TINT;
     shader.uniforms.uTintOn = uniforms.uTintOn;
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float vWY;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvWY = (modelMatrix * vec4(transformed, 1.0)).y;');
+    bindAqua(shader);
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAquaW;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvAquaW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vWY;\nuniform vec3 uWaterTint;\nuniform float uTintOn;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vAquaW;\nuniform vec3 uWaterTint;\nuniform float uTintOn;' + AQUA_PARS)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nif (uTintOn > 1.5)' + AQUA_EMISSIVE)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
-        if (uTintOn > 0.5 && vWY < -0.02) {
-          float k = 1.0 - exp(-(-vWY) * 1.1);
+        if (uTintOn > 0.5 && uTintOn < 1.5 && vAquaW.y < -0.02) {
+          float k = 1.0 - exp(-(-vAquaW.y) * 1.1);
           gl_FragColor.rgb = mix(gl_FragColor.rgb, uWaterTint * 0.7, k * 0.85);
-        }`);
+        }
+        if (uTintOn > 1.5)` + AQUA_FOG);
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uAmp = uniforms.uAmp;
     shader.uniforms.uFreq = uniforms.uFreq;
@@ -457,7 +461,7 @@ export function patchSwim(material, uniforms) {
         transformed.x -= abs(uBend) * sw * sw * 0.15;`
       );
   };
-  material.customProgramCacheKey = () => 'swim2';
+  material.customProgramCacheKey = () => 'swim3';
 }
 
 // ------------------------------------------------------------ asset cache

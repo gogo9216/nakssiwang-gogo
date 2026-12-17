@@ -1154,7 +1154,7 @@ function travel(id) {
 }
 
 // ------------------------------------------------------------------ aquarium
-const aquarium = new Aquarium();
+const aquarium = new Aquarium(QNAME);
 let aquaDrag = null;
 function openAquarium() {
   closePanel();
