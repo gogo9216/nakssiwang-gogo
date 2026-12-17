@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { World, CAMERA_POS, LAKE, terrainHeight } from './world.js';
+import { World, CAMERA_POS, terrainHeight } from './world.js';
+import { LOCATIONS, locationById } from './locations.js';
+import { rollAffixes, appraise, tooltipHTML, fmtWeight } from './affixes.js';
+import { Aquarium } from './aquarium.js';
 import { SPECIES, RODS, RARITY, isActiveHour } from './fishdata.js';
 import { createFish, disposeFish } from './fishmodel.js';
 import { Rod, Bobber, Effects } from './rod.js';
@@ -19,6 +22,7 @@ const SAVE_KEY = 'nakssiwang-gogo-v1';
 function defaultSave() {
   return {
     coins: 0, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
+    loc: 'lake', unlocked: ['lake'], tank: [],
     settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1 },
   };
 }
@@ -55,10 +59,11 @@ function resize() {
   camera.fov = w / h < 1.2 ? 75 : 60;
   camera.updateProjectionMatrix();
 }
-window.addEventListener('resize', resize);
+window.addEventListener('resize', () => { resize(); if (typeof aquarium !== 'undefined') aquarium.resize(window.innerWidth, window.innerHeight); });
 resize();
 
-const world = new World(scene, 1);
+const TANK_MAX = 12;
+let world = new World(scene, locationById(save.loc));
 // soft fill light from the viewer so fish facing the camera are never pitch black
 const fill = new THREE.DirectionalLight(0xffffff, 0.5);
 scene.add(fill, fill.target);
@@ -100,9 +105,9 @@ function updateCamera(dt, t) {
 // ============================================================ ambient fish
 function pickLakePoint(minDepth = -1.8) {
   for (let i = 0; i < 60; i++) {
-    const x = LAKE.cx + (Math.random() - 0.5) * LAKE.rx * 1.7;
-    const z = LAKE.cz + (Math.random() - 0.5) * LAKE.rz * 1.7;
-    if (terrainHeight(x, z) < minDepth && z < -10) return new THREE.Vector3(x, 0, z);
+    const x = CAMERA_POS.x + (Math.random() - 0.5) * 100;
+    const z = CAMERA_POS.z - 8 - Math.random() * 75;
+    if (terrainHeight(x, z) < minDepth) return new THREE.Vector3(x, 0, z);
   }
   return new THREE.Vector3(0, 0, -40);
 }
@@ -117,12 +122,13 @@ function randomLength(sp, bias = 1.7) {
   return sp.len[0] + (sp.len[1] - sp.len[0]) * Math.pow(Math.random(), bias);
 }
 
+function localSpecies() { return SPECIES.filter((s) => s.locs.includes(save.loc)); }
 const ambient = [];
 function addAmbient() {
-  const sp = weightedPick(SPECIES, (s) => Math.pow(RARITY[s.rarity].weight, 0.75) * (isActiveHour(s, world.hour) ? 1 : 0.3));
+  const sp = weightedPick(localSpecies(), (s) => Math.pow(RARITY[s.rarity].weight, 0.75) * (isActiveHour(s, world.hour) ? 1 : 0.3));
   const f = createFish(sp, randomLength(sp));
   const p = pickLakePoint(-2.2);
-  f.group.position.set(p.x, rand(-1.4, -0.6), p.z);
+  f.group.position.set(p.x, sp.shape.flat ? -2 : rand(-1.4, -0.6), p.z);
   f.data = { target: pickLakePoint(-2.2), speed: rand(0.35, 0.9) * (0.6 + sp.speed * 0.4), heading: Math.random() * 6.28, depth: f.group.position.y };
   scene.add(f.group);
   ambient.push(f);
@@ -276,7 +282,7 @@ function doCast(power) {
 
 function pickSpecies() {
   const hour = world.hour;
-  return weightedPick(SPECIES, (sp) => {
+  return weightedPick(localSpecies(), (sp) => {
     let w = RARITY[sp.rarity].weight;
     w *= isActiveHour(sp, hour) ? 1 : 0.1;
     w *= sp.zone === G.zone ? 1.9 : 0.65;
@@ -361,28 +367,27 @@ function startRetrieve() {
 
 // ---------------------------------------------------------------- catch
 function fishWeightG(sp, len) { return sp.k * len * len * len; }
-function fmtWeight(g) { return g >= 1000 ? (g / 1000).toFixed(2) + ' kg' : Math.round(g) + ' g'; }
-const RARITY_MULT = [0, 1, 1.6, 2.5, 4, 7];
 
 function startLanding() {
   const f = G.fish;
   const sp = f.sp;
   const len = f.lengthCm;
   const w = fishWeightG(sp, len);
-  const sizeF = (len - sp.len[0]) / (sp.len[1] - sp.len[0]);
-  const value = Math.max(1, Math.round(sp.price * (0.7 + 1.3 * sizeF) * RARITY_MULT[sp.rarity]));
+  const { affixes, ancient } = rollAffixes(sp);
+  const rec = { id: sp.id, len, affixes, ancient, loc: save.loc, hour: world.hour, t: Date.now() };
+  const ap = appraise(rec, sp);
   const prev = save.log[sp.id];
   const isNew = !prev;
-  const isRecord = prev && len > prev.maxLen;
+  const isRecord = !!prev && len > prev.maxLen;
   save.log[sp.id] = {
     n: (prev ? prev.n : 0) + 1,
     maxLen: Math.max(prev ? prev.maxLen : 0, len),
     maxW: Math.max(prev ? prev.maxW : 0, w),
+    best: !prev || isRecord || !prev.best ? rec : prev.best,
   };
-  save.coins += value;
   save.total++;
   persist();
-  G.catchInfo = { sp, len, w, value, isNew, isRecord };
+  G.catchInfo = { sp, rec, value: ap.value, isNew, isRecord };
 
   const start = f.group.position.clone();
   const startQ = f.group.quaternion.clone();
@@ -406,20 +411,30 @@ function showcaseTransform(out) {
 
 function showCard() {
   const c = G.catchInfo;
-  const r = RARITY[c.sp.rarity];
-  $('cardRarity').textContent = '★'.repeat(r.stars) + ' ' + r.name;
-  $('cardRarity').style.color = r.color;
-  $('cardName').textContent = c.sp.name;
-  $('cardEn').textContent = c.sp.en;
-  $('cardLen').textContent = c.len.toFixed(1) + ' cm';
-  $('cardWeight').textContent = fmtWeight(c.w);
-  $('cardValue').textContent = '+' + c.value;
-  $('cardDesc').textContent = c.sp.desc;
-  $('cardBadge').textContent = c.isNew ? '🆕 새로운 어종!' : c.isRecord ? '🏆 최고 기록 갱신!' : '';
-  $('card').style.setProperty('--rc', r.color);
+  const badge = c.rec.ancient ? '⚜ 고대 개체 발견!' : c.isNew ? '🆕 새로운 어종!' : c.isRecord ? '🏆 최고 기록 갱신!' : '';
+  const full = save.tank.length >= TANK_MAX;
+  $('card').innerHTML = tooltipHTML(c.rec, c.sp, { badge }) + `<div class="d4btns">
+      <button id="cardSell" class="d4btn gold">판매 <b>+${c.value.toLocaleString()}</b></button>
+      <button id="cardKeep" class="d4btn" ${full ? 'disabled' : ''}>🐠 어항에 넣기 <small>${save.tank.length}/${TANK_MAX}</small></button>
+    </div>`;
+  $('cardSell').onclick = () => {
+    save.coins += c.value;
+    persist();
+    sound.coin();
+    toast(`+${c.value.toLocaleString()} 코인`, 1.4, 'good');
+    finishShowcase();
+  };
+  $('cardKeep').onclick = () => {
+    if (save.tank.length >= TANK_MAX) return;
+    save.tank.push(c.rec);
+    persist();
+    sound.plop(1);
+    toast(`어항에 넣었어요 (${save.tank.length}/${TANK_MAX})`, 1.6, 'good');
+    finishShowcase();
+  };
   $('card').classList.add('show');
-  sound.fanfare(c.sp.rarity);
-  setTimeout(() => sound.coin(), 700);
+  sound.fanfare(c.sp.rarity + (c.rec.ancient ? 2 : 0));
+  if (c.sp.rarity >= 4 || c.rec.ancient) Haptics.pattern([[80, 255], [60, 0], [80, 255], [60, 0], [300, 255]]);
   updateHud(true);
 }
 
@@ -428,6 +443,7 @@ function finishShowcase() {
   if (G.fish) { scene.remove(G.fish.group); disposeFish(G.fish); G.fish = null; }
   G.catchInfo = null;
   setState('ready');
+  updateHud(true);
 }
 
 // ============================================================ game update
@@ -569,6 +585,7 @@ function update(dt) {
       f.group.quaternion.slerpQuaternions(L.startQ, sc.quat, e);
       f.group.scale.setScalar(lerp(L.startScale, sc.scale, e));
       f.inner.rotation.z = 0;
+      f.inner.rotation.x = lerp(f.restRotX, f.showRotX, e);
       animateSwim(f, dt, 2.5, 0.12);
       cam.tYaw = 0; cam.tPitch = -0.08;
       G.rodElevT = 0.6;
@@ -584,6 +601,7 @@ function update(dt) {
       const wob = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.sin(G.t * 0.6) * 0.5);
       f.group.quaternion.copy(wob.multiply(sc.quat));
       f.group.scale.setScalar(sc.scale);
+      f.inner.rotation.x = f.showRotX;
       // occasional flop
       const flop = Math.max(0, Math.sin(G.t * 2.3)) > 0.97 ? 0.16 : 0.04;
       animateSwim(f, dt, 2.0, flop);
@@ -869,6 +887,9 @@ function updateHud(force) {
   $('clock').textContent = `${hourLabel(h)} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
   $('coins').textContent = save.coins.toLocaleString();
   $('rodName').textContent = RODS[save.rod].name;
+  const L = locationById(save.loc);
+  $('locName').textContent = `${L.icon} ${L.name}`;
+  $('tankBadge').textContent = save.tank.length ? save.tank.length : '';
   const on = sensorsOn();
   sensorDot.classList.toggle('on', on);
   sensorDot.title = on ? '모션 센서 사용 중' : '센서 없음 - 터치 조작';
@@ -927,7 +948,7 @@ const endTilt = () => { input.pointerSteerActive = false; };
 tiltPad.addEventListener('pointerup', endTilt);
 tiltPad.addEventListener('pointercancel', endTilt);
 
-$('cardContinue').addEventListener('click', () => { sound.click(); finishShowcase(); });
+
 
 // ------------------------------------------------------------------ title
 $('startBtn').addEventListener('click', async () => {
@@ -956,18 +977,23 @@ function openPanel(id) {
   if (id === 'panelDex') renderDex();
   if (id === 'panelShop') renderShop();
   if (id === 'panelSettings') renderSettings();
+  if (id === 'panelMap') renderMap();
   sound.click(0.08, 1800);
 }
 function closePanel() {
   if (!G.panel) return;
   $(G.panel).classList.remove('show');
   G.panel = null;
+  document.body.classList.remove('aquaOpen');
 }
 $('btnDex').addEventListener('click', () => openPanel('panelDex'));
 $('btnShop').addEventListener('click', () => openPanel('panelShop'));
 $('btnSettings').addEventListener('click', () => openPanel('panelSettings'));
+$('btnMap').addEventListener('click', () => openPanel('panelMap'));
+$('btnAqua').addEventListener('click', () => openAquarium());
 document.querySelectorAll('.panel .close').forEach((b) => b.addEventListener('click', closePanel));
 window.onAndroidBack = () => {
+  if ($('ttModal').classList.contains('show')) { hideTooltipModal(); return true; }
   if (G.panel) { closePanel(); return true; }
   if (G.state === 'showcase') { finishShowcase(); return true; }
   return false;
@@ -1001,6 +1027,7 @@ function makeThumbs() {
     f.group.scale.setScalar(1.05);
     f.group.rotation.y = Math.PI; // head to the left
     f.group.rotation.x = 0.12;
+    f.inner.rotation.x = f.showRotX;
     f.uniforms.uAmp.value = 0.03;
     s.add(f.group);
     r.render(s, cm);
@@ -1018,26 +1045,167 @@ function renderDex() {
   grid.innerHTML = '';
   const caught = SPECIES.filter((s) => save.log[s.id]).length;
   $('dexCount').textContent = `${caught} / ${SPECIES.length}`;
-  for (const sp of SPECIES) {
-    const log = save.log[sp.id];
-    const r = RARITY[sp.rarity];
-    const el = document.createElement('div');
-    el.className = 'dexItem' + (log ? '' : ' unknown');
-    el.style.setProperty('--rc', r.color);
-    el.innerHTML = `<img src="${thumbs[sp.id] || ''}" alt="">
-      <div class="dn">${log ? sp.name : '???'}</div>
-      <div class="ds" style="color:${r.color}">${'★'.repeat(r.stars)}</div>
-      <div class="dl">${log ? `최대 ${log.maxLen.toFixed(1)}cm · ${log.n}마리` : '미발견'}</div>`;
-    el.addEventListener('click', () => {
-      const hours = sp.hours.map(([a, b]) => `${a}~${b}시`).join(', ');
-      $('dexDetail').innerHTML = log
-        ? `<b style="color:${r.color}">${sp.name}</b> <i>${sp.en}</i> · ${r.name}<br>${sp.desc}<br><small>활동 시간: ${hours} · 서식: ${ZONE_NAME[sp.zone]} · 최대 무게 ${fmtWeight(log.maxW)}</small>`
-        : `<b>???</b> · ${r.name}<br><small>힌트: ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${RODS[sp.minRod].name} 이상 권장)` : ''}</small>`;
-    });
-    grid.appendChild(el);
+  for (const loc of LOCATIONS) {
+    const list = SPECIES.filter((s) => s.locs[0] === loc.id || (s.locs.includes(loc.id) && !LOCATIONS.some((l) => l.id === s.locs[0])));
+    const all = SPECIES.filter((s) => s.locs.includes(loc.id));
+    const h = document.createElement('div');
+    h.className = 'dexHead';
+    h.innerHTML = `${loc.icon} ${loc.name} <small>${all.filter((s) => save.log[s.id]).length} / ${all.length}</small>`;
+    grid.appendChild(h);
+    for (const sp of list) {
+      const log = save.log[sp.id];
+      const r = RARITY[sp.rarity];
+      const el = document.createElement('div');
+      el.className = 'dexItem' + (log ? '' : ' unknown');
+      el.style.setProperty('--rc', r.color);
+      el.innerHTML = `<img src="${thumbs[sp.id] || ''}" alt="">
+        <div class="dn" style="${log ? `color:${r.color}` : ''}">${log ? sp.name : '???'}</div>
+        <div class="ds" style="color:${r.color}">${r.name}</div>
+        <div class="dl">${log ? `최대 ${log.maxLen.toFixed(1)}cm · ${log.n}마리` : '미발견'}</div>`;
+      el.addEventListener('click', () => {
+        const hours = sp.hours.map(([a, b]) => `${a}~${b}시`).join(', ');
+        const where = sp.locs.map((l) => locationById(l).name).join(', ');
+        if (log && log.best) {
+          showTooltipModal(tooltipHTML(log.best, sp, { badge: '🏆 최고 기록', footer: `<div class="d4note">활동 시간 ${hours} · ${ZONE_NAME[sp.zone]} · 총 ${log.n}마리</div>` }));
+        } else if (log) {
+          $('dexDetail').innerHTML = `<b style="color:${r.color}">${sp.name}</b> · ${sp.desc}<br><small>${where} · ${hours} · 최대 ${log.maxLen.toFixed(1)}cm</small>`;
+        } else {
+          $('dexDetail').innerHTML = `<b>???</b> · <span style="color:${r.color}">${r.name}</span><br><small>힌트: ${where}의 ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${RODS[sp.minRod].name} 이상 권장)` : ''}</small>`;
+        }
+      });
+      grid.appendChild(el);
+    }
   }
-  $('dexDetail').innerHTML = `<small>총 ${save.total}마리를 낚았어요. 물고기를 누르면 정보를 볼 수 있어요.</small>`;
+  $('dexDetail').innerHTML = `<small>총 ${save.total}마리를 낚았어요. 잡은 물고기를 누르면 최고 기록 정보를 볼 수 있어요.</small>`;
 }
+
+function showTooltipModal(html, buttons) {
+  const m = $('ttModal');
+  m.innerHTML = `<div class="ttWrap">${html}${buttons || ''}</div>`;
+  m.classList.add('show');
+  m.onclick = (e) => { if (e.target === m) hideTooltipModal(); };
+}
+function hideTooltipModal() { $('ttModal').classList.remove('show'); }
+
+// ---------------------------------------------------------------- map / travel
+function renderMap() {
+  const list = $('mapList');
+  list.innerHTML = '';
+  $('mapCoins').textContent = save.coins.toLocaleString();
+  for (const loc of LOCATIONS) {
+    const sps = SPECIES.filter((s) => s.locs.includes(loc.id));
+    const got = sps.filter((s) => save.log[s.id]).length;
+    const unlocked = save.unlocked.includes(loc.id);
+    const here = save.loc === loc.id;
+    const el = document.createElement('div');
+    el.className = 'mapItem' + (here ? ' here' : '') + (unlocked ? '' : ' locked');
+    el.style.background = loc.card;
+    const best = sps.reduce((a, s) => (s.rarity > a.rarity ? s : a), sps[0]);
+    el.innerHTML = `<div class="mi">${loc.icon}</div>
+      <div class="mt"><b>${loc.name}</b>${here ? ' <span class="tag">현재 위치</span>' : ''}<br><small>${loc.desc}</small>
+      <div class="mf">🐟 ${got} / ${sps.length}종 · 대표 어종: <span style="color:${RARITY[best.rarity].color}">${save.log[best.id] ? best.name : '???'}</span></div></div>`;
+    const btn = document.createElement('button');
+    if (here) { btn.textContent = '낚시 중'; btn.disabled = true; }
+    else if (unlocked) { btn.textContent = '이동'; btn.onclick = () => travel(loc.id); }
+    else {
+      btn.textContent = `🔓 ${loc.price.toLocaleString()}`;
+      btn.disabled = save.coins < loc.price;
+      btn.onclick = () => {
+        if (save.coins < loc.price) return;
+        save.coins -= loc.price;
+        save.unlocked.push(loc.id);
+        persist();
+        sound.coin();
+        travel(loc.id);
+      };
+    }
+    el.appendChild(btn);
+    list.appendChild(el);
+  }
+}
+
+function travel(id) {
+  if (!['ready', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
+  closePanel();
+  const fade = $('fade');
+  const loc = locationById(id);
+  $('fadeText').textContent = `${loc.icon} ${loc.name}`;
+  fade.classList.add('show');
+  setTimeout(() => {
+    const hour = world.hour;
+    world.dispose();
+    save.loc = id;
+    world = new World(scene, loc);
+    world.setHour(hour);
+    window.__debug.world = world;
+    for (const f of ambient) { scene.remove(f.group); disposeFish(f); }
+    ambient.length = 0;
+    for (let i = 0; i < 7; i++) addAmbient();
+    if (G.fish) { fleeFish(G.fish); G.fish = null; }
+    setState('ready');
+    persist();
+    updateHud(true);
+    setTimeout(() => { fade.classList.remove('show'); toast(`📍 ${loc.name}`, 2); }, 250);
+  }, 650);
+}
+
+// ------------------------------------------------------------------ aquarium
+const aquarium = new Aquarium();
+let aquaDrag = null;
+function openAquarium() {
+  closePanel();
+  G.panel = 'panelAqua';
+  $('panelAqua').classList.add('show');
+  document.body.classList.add('aquaOpen');
+  aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
+  aquarium.resize(window.innerWidth, window.innerHeight);
+  renderAquaList();
+  sound.plop(0.6);
+}
+function renderAquaList() {
+  $('aquaCount').textContent = `${save.tank.length} / ${TANK_MAX}`;
+  const list = $('aquaList');
+  list.innerHTML = save.tank.length ? '' : '<div class="aquaEmpty">아직 어항이 비어 있어요. 물고기를 잡으면 "어항에 넣기"를 눌러보세요!</div>';
+  save.tank.forEach((rec, i) => {
+    const sp = SPECIES.find((s) => s.id === rec.id);
+    const b = document.createElement('button');
+    b.className = 'aquaChip';
+    b.style.setProperty('--rc', RARITY[sp.rarity].color);
+    b.innerHTML = `${rec.ancient ? '⚜ ' : ''}${sp.name} <small>${rec.len.toFixed(0)}cm</small>`;
+    b.onclick = () => showTankFish(i);
+    list.appendChild(b);
+  });
+}
+function showTankFish(i) {
+  const rec = save.tank[i];
+  if (!rec) return;
+  const sp = SPECIES.find((s) => s.id === rec.id);
+  const ap = appraise(rec, sp);
+  showTooltipModal(tooltipHTML(rec, sp), `<div class="d4btns">
+    <button class="d4btn gold" id="tankSell">판매 <b>+${ap.value.toLocaleString()}</b></button>
+    <button class="d4btn" id="tankRelease">🌊 방생하기</button></div>`);
+  $('tankSell').onclick = () => { save.tank.splice(i, 1); save.coins += ap.value; persist(); sound.coin(); hideTooltipModal(); refreshAqua(); updateHud(true); };
+  $('tankRelease').onclick = () => { save.tank.splice(i, 1); persist(); sound.splash(0.5); hideTooltipModal(); refreshAqua(); toast(`${sp.name}을(를) 놓아주었어요`, 1.6); };
+}
+function refreshAqua() {
+  aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
+  renderAquaList();
+}
+const aquaView = $('aquaView');
+aquaView.addEventListener('pointerdown', (e) => { aquaDrag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY }; aquaView.setPointerCapture(e.pointerId); });
+aquaView.addEventListener('pointermove', (e) => {
+  if (!aquaDrag) return;
+  aquarium.rotate(e.clientX - aquaDrag.x, e.clientY - aquaDrag.y);
+  aquaDrag.x = e.clientX; aquaDrag.y = e.clientY;
+});
+aquaView.addEventListener('pointerup', (e) => {
+  if (aquaDrag && Math.hypot(e.clientX - aquaDrag.sx, e.clientY - aquaDrag.sy) < 8) {
+    const idx = aquarium.pick((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+    if (idx >= 0) showTankFish(idx);
+  }
+  aquaDrag = null;
+});
+aquaView.addEventListener('wheel', (e) => { aquarium.zoom(e.deltaY * 0.001); e.preventDefault(); }, { passive: false });
 
 function renderShop() {
   const list = $('shopList');
@@ -1120,7 +1288,12 @@ function frame(now) {
   updateHud(false);
   saveT += dt;
   if (saveT > 20) { saveT = 0; persist(); }
-  renderer.render(scene, camera);
+  if (G.panel === 'panelAqua') {
+    aquarium.update(dt);
+    aquarium.render(renderer);
+  } else {
+    renderer.render(scene, camera);
+  }
 }
 setState('title');
 updateHud(true);
@@ -1144,5 +1317,7 @@ window.__debug = {
     scene.add(G.fish.group);
     startLanding();
   },
+  travel: (id) => { if (!save.unlocked.includes(id)) save.unlocked.push(id); travel(id); },
+  aqua: () => openAquarium(),
   forceSpecies: (id) => { const sp = SPECIES.find((s) => s.id === id); pickSpeciesOverride = sp; },
 };

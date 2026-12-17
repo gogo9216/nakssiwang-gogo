@@ -56,7 +56,8 @@ function buildBody(sp, P) {
       // slightly squarer cross-section looks more fish-like than a perfect ellipse
       const z = Math.sign(cs) * Math.pow(Math.abs(cs), 0.85) * rz;
       pos.push(x, y, z);
-      uv.push(t, 0.5 + 0.5 * sn);
+      // flatfish: colour by side (z+ = dark upper side) instead of top/bottom
+      uv.push(t, sp.shape.flat ? 0.5 + 0.5 * cs : 0.5 + 0.5 * sn);
     }
   }
   const row = radial + 1;
@@ -327,6 +328,21 @@ function paintSkin(sp, seed) {
       g.globalAlpha = 1;
       break;
     }
+    case 'mackerel': {
+      g.save();
+      g.globalAlpha = pat.alpha;
+      g.strokeStyle = pat.color;
+      g.lineWidth = 3;
+      for (let i = 0; i < 26; i++) {
+        const x0 = W * (0.15 + i * 0.032);
+        g.beginPath();
+        g.moveTo(x0, 0);
+        for (let y = 0; y < H * 0.4; y += 8) g.lineTo(x0 + Math.sin(y * 0.12 + i) * 7 + y * 0.12, y);
+        g.stroke();
+      }
+      g.restore();
+      break;
+    }
     case 'koi': {
       for (let i = 0; i < 6; i++) {
         blob(W * (0.12 + rnd() * 0.75), H * (0.1 + rnd() * 0.35), W * (0.05 + rnd() * 0.07), H * (0.12 + rnd() * 0.15), pat.color, pat.alpha, rnd() * 2);
@@ -443,7 +459,9 @@ function buildSpeciesAssets(sp) {
   for (const f of sp.fins.dorsal || []) finGeos.push(medianFin(P, f, true));
   for (const f of sp.fins.anal || []) finGeos.push(medianFin(P, f, false));
   if (sp.fins.adipose) finGeos.push(medianFin(P, [0.8, 0.86, 0.05, 0.01, 0.4], true));
-  if (sp.shape.tail !== 'none') {
+  if (sp.shape.flat) {
+    // flatfish: no visible paired fins
+  } else if (sp.shape.tail !== 'none') {
     const ps = Math.max(P.H, 0.12) * 0.55;
     for (const side of [1, -1]) {
       finGeos.push(pairedFin(P, sp.shape.flatHead ? 0.2 : 0.24, ps, -0.45, side, 0.55, 0.35));
@@ -464,14 +482,18 @@ function buildSpeciesAssets(sp) {
   const eyeY = P.top(tEye) * (sp.shape.flatHead ? 0.55 : 0.28);
   const eyeZ = P.wid(tEye) * 0.82;
   const eyeGeos = [], pupilGeos = [];
-  for (const side of [1, -1]) {
+  const eyeSpots = sp.shape.flat
+    ? [[eyeX, P.top(tEye) * 0.35, 1], [eyeX - 0.035, -P.bot(tEye) * 0.05, 1]] // both eyes on the upper side
+    : [[eyeX, eyeY, 1], [eyeX, eyeY, -1]];
+  for (const [ex, ey, side] of eyeSpots) {
+    const zz = sp.shape.flat ? P.wid(tEye) * 0.6 + eyeR * 0.3 : eyeZ;
     const e = new THREE.SphereGeometry(eyeR, 14, 10);
     e.scale(1, 1, 0.55);
-    e.translate(eyeX, eyeY, eyeZ * side);
+    e.translate(ex, ey, zz * side);
     eyeGeos.push(e);
     const p = new THREE.SphereGeometry(eyeR * 0.58, 12, 8);
     p.scale(1, 1, 0.5);
-    p.translate(eyeX, eyeY, (eyeZ + eyeR * 0.35) * side);
+    p.translate(ex, ey, (zz + eyeR * 0.35) * side);
     pupilGeos.push(p);
   }
   const eyes = mergeGeometries(eyeGeos);
@@ -582,7 +604,11 @@ export function createFish(sp, lengthCm) {
   const lenM = lengthCm / 100;
   group.scale.setScalar(lenM);
   group.userData = { sp, lengthCm, uniforms };
-  return { group, inner, uniforms, sp, lengthCm, lenM };
+  // flatfish swim lying on their blind side, and are shown with the eyed side to the viewer
+  const restRotX = sp.shape.flat ? -Math.PI / 2 : 0;
+  const showRotX = sp.shape.flat ? Math.PI : 0;
+  inner.rotation.x = restRotX;
+  return { group, inner, uniforms, sp, lengthCm, lenM, restRotX, showRotX };
 }
 
 export function disposeFish(f) {
