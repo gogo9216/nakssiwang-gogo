@@ -1,0 +1,179 @@
+// Small synthesized sound engine (no audio files needed).
+export class Sound {
+  constructor() {
+    this.ctx = null;
+    this.enabled = true;
+    this.master = null;
+  }
+
+  init() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    this.ctx = new AC();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 0.7;
+    this.master.connect(this.ctx.destination);
+    // noise buffer
+    const len = this.ctx.sampleRate * 2;
+    this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const d = this.noise.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this._ambient();
+  }
+
+  suspend() { if (this.ctx) this.ctx.suspend(); }
+  resume() { if (this.ctx && this.enabled) this.ctx.resume(); }
+  setEnabled(on) {
+    this.enabled = on;
+    if (!this.ctx) return;
+    if (on) this.ctx.resume(); else this.ctx.suspend();
+  }
+
+  _noiseSrc() {
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.noise;
+    s.loop = true;
+    return s;
+  }
+
+  _ambient() {
+    // gentle wind + water lapping
+    const src = this._noiseSrc();
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 420;
+    const g = this.ctx.createGain();
+    g.gain.value = 0.05;
+    const lfo = this.ctx.createOscillator();
+    lfo.frequency.value = 0.18;
+    const lfoG = this.ctx.createGain();
+    lfoG.gain.value = 0.03;
+    lfo.connect(lfoG).connect(g.gain);
+    src.connect(lp).connect(g).connect(this.master);
+    src.start(); lfo.start();
+    this.ambientGain = g;
+  }
+
+  splash(size = 1) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const src = this._noiseSrc();
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1800 / Math.sqrt(size), t);
+    bp.frequency.exponentialRampToValueAtTime(400, t + 0.4 * size);
+    bp.Q.value = 0.8;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.5 * Math.min(1.5, size), t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5 * size + 0.1);
+    src.connect(bp).connect(g).connect(this.master);
+    src.start(t, Math.random()); src.stop(t + 0.7 * size + 0.2);
+    this.plop(0.6);
+  }
+
+  plop(vol = 1) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(520, t);
+    o.frequency.exponentialRampToValueAtTime(140, t + 0.12);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.25 * vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+    o.connect(g).connect(this.master);
+    o.start(t); o.stop(t + 0.16);
+  }
+
+  whoosh() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const src = this._noiseSrc();
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(400, t);
+    bp.frequency.exponentialRampToValueAtTime(2500, t + 0.25);
+    bp.Q.value = 2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.35, t + 0.1);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+    src.connect(bp).connect(g).connect(this.master);
+    src.start(t); src.stop(t + 0.4);
+    // line zipping off the reel
+    const o = this.ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(60, t);
+    o.frequency.linearRampToValueAtTime(30, t + 0.8);
+    const g2 = this.ctx.createGain();
+    g2.gain.setValueAtTime(0.04, t);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+    o.connect(g2).connect(this.master);
+    o.start(t); o.stop(t + 0.9);
+  }
+
+  click(vol = 0.12, freq = 2400) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.value = freq;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.02);
+    o.connect(g).connect(this.master);
+    o.start(t); o.stop(t + 0.03);
+  }
+
+  drag(level) {
+    // line drag "zzz" when the fish pulls line out
+    this.click(0.05 + level * 0.08, 900 + Math.random() * 300);
+  }
+
+  snap() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(1400, t);
+    o.frequency.exponentialRampToValueAtTime(90, t + 0.35);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.35, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+    o.connect(g).connect(this.master);
+    o.start(t); o.stop(t + 0.42);
+  }
+
+  tone(freq, start, dur, type = 'triangle', vol = 0.18) {
+    const t = this.ctx.currentTime + start;
+    const o = this.ctx.createOscillator();
+    o.type = type;
+    o.frequency.value = freq;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(this.master);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+
+  fanfare(rarity = 1) {
+    if (!this.ctx) return;
+    const base = [523.25, 659.25, 783.99, 1046.5];
+    base.forEach((f, i) => this.tone(f, i * 0.09, 0.35));
+    if (rarity >= 3) [1174.66, 1318.5, 1567.98].forEach((f, i) => this.tone(f, 0.4 + i * 0.08, 0.5, 'sine', 0.14));
+    if (rarity >= 5) [783.99, 987.77, 1174.66, 1567.98].forEach((f) => this.tone(f, 0.75, 1.2, 'sine', 0.08));
+  }
+
+  fail() {
+    if (!this.ctx) return;
+    [392, 329.63, 261.63].forEach((f, i) => this.tone(f, i * 0.14, 0.3, 'triangle', 0.14));
+  }
+
+  coin() {
+    if (!this.ctx) return;
+    this.tone(987.77, 0, 0.08, 'square', 0.06);
+    this.tone(1318.5, 0.07, 0.25, 'square', 0.06);
+  }
+}

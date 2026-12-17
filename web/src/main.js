@@ -1,0 +1,1148 @@
+import * as THREE from 'three';
+import { World, CAMERA_POS, LAKE, terrainHeight } from './world.js';
+import { SPECIES, RODS, RARITY, isActiveHour } from './fishdata.js';
+import { createFish, disposeFish } from './fishmodel.js';
+import { Rod, Bobber, Effects } from './rod.js';
+import { Input } from './input.js';
+import { Haptics } from './haptics.js';
+import { Sound } from './audio.js';
+
+const $ = (id) => document.getElementById(id);
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const V3 = () => new THREE.Vector3();
+const HOUR_SECONDS = 45; // real seconds per in-game hour
+
+// ===================================================================== save
+const SAVE_KEY = 'nakssiwang-gogo-v1';
+function defaultSave() {
+  return {
+    coins: 0, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
+    settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1 },
+  };
+}
+function loadSave() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (s) {
+      const d = defaultSave();
+      return { ...d, ...s, settings: { ...d.settings, ...(s.settings || {}) } };
+    }
+  } catch (e) { /* ignore */ }
+  return defaultSave();
+}
+const save = loadSave();
+function persist() {
+  save.hour = world.hour;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* ignore */ }
+}
+
+// ================================================================ renderer
+const canvas = $('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 1200);
+camera.rotation.order = 'YXZ';
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.fov = w / h < 1.2 ? 75 : 60;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+const world = new World(scene, 1);
+// soft fill light from the viewer so fish facing the camera are never pitch black
+const fill = new THREE.DirectionalLight(0xffffff, 0.5);
+scene.add(fill, fill.target);
+world.setHour(save.hour);
+const rod = new Rod(scene);
+const bobber = new Bobber(scene);
+const fx = new Effects(scene);
+const input = new Input();
+const sound = new Sound();
+
+function applySettings() {
+  const s = save.settings;
+  Haptics.enabled = s.vib;
+  Haptics.strength = s.vibStrength;
+  sound.setEnabled(s.sound);
+  input.useSensors = s.sensors;
+  input.sensitivity = s.sens;
+  rod.setColor(RODS[save.rod].color);
+}
+applySettings();
+
+// ================================================================== camera
+const cam = { yaw: 0, pitch: -0.1, tYaw: 0, tPitch: -0.1, shake: 0 };
+function updateCamera(dt, t) {
+  cam.yaw += (cam.tYaw - cam.yaw) * Math.min(1, dt * 2.2);
+  cam.pitch += (cam.tPitch - cam.pitch) * Math.min(1, dt * 2.2);
+  cam.shake = Math.max(0, cam.shake - dt * 2);
+  const sx = Math.sin(t * 0.6) * 0.008 + (Math.random() - 0.5) * cam.shake * 0.02;
+  const sy = Math.sin(t * 0.83) * 0.01 + (Math.random() - 0.5) * cam.shake * 0.02;
+  camera.position.set(CAMERA_POS.x + sx, CAMERA_POS.y + sy, CAMERA_POS.z);
+  camera.rotation.set(cam.pitch + sy * 0.2, cam.yaw + sx * 0.2, 0);
+  camera.updateMatrixWorld();
+  fill.position.copy(camera.position).add(V3().set(0.6, 1.2, 0.8).applyQuaternion(camera.quaternion));
+  fill.target.position.copy(camera.position).add(V3().set(0, 0, -3).applyQuaternion(camera.quaternion));
+  const show = G.state === 'landing' || G.state === 'showcase';
+  fill.intensity += ((show ? 2.2 : 0.45 + world.night * 0.3) - fill.intensity) * Math.min(1, dt * 3);
+}
+
+// ============================================================ ambient fish
+function pickLakePoint(minDepth = -1.8) {
+  for (let i = 0; i < 60; i++) {
+    const x = LAKE.cx + (Math.random() - 0.5) * LAKE.rx * 1.7;
+    const z = LAKE.cz + (Math.random() - 0.5) * LAKE.rz * 1.7;
+    if (terrainHeight(x, z) < minDepth && z < -10) return new THREE.Vector3(x, 0, z);
+  }
+  return new THREE.Vector3(0, 0, -40);
+}
+function weightedPick(items, wf) {
+  let total = 0;
+  const ws = items.map((it) => { const w = wf(it); total += w; return w; });
+  let r = Math.random() * total;
+  for (let i = 0; i < items.length; i++) { r -= ws[i]; if (r <= 0) return items[i]; }
+  return items[items.length - 1];
+}
+function randomLength(sp, bias = 1.7) {
+  return sp.len[0] + (sp.len[1] - sp.len[0]) * Math.pow(Math.random(), bias);
+}
+
+const ambient = [];
+function addAmbient() {
+  const sp = weightedPick(SPECIES, (s) => Math.pow(RARITY[s.rarity].weight, 0.75) * (isActiveHour(s, world.hour) ? 1 : 0.3));
+  const f = createFish(sp, randomLength(sp));
+  const p = pickLakePoint(-2.2);
+  f.group.position.set(p.x, rand(-1.4, -0.6), p.z);
+  f.data = { target: pickLakePoint(-2.2), speed: rand(0.35, 0.9) * (0.6 + sp.speed * 0.4), heading: Math.random() * 6.28, depth: f.group.position.y };
+  scene.add(f.group);
+  ambient.push(f);
+}
+for (let i = 0; i < 7; i++) addAmbient();
+let ambientSwapT = 30;
+
+function steerFish(f, target, speed, dt, turnRate = 1.4) {
+  const p = f.group.position;
+  const dx = target.x - p.x, dz = target.z - p.z;
+  const desired = Math.atan2(-dz, dx);
+  let diff = desired - f.data.heading;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  const turn = clamp(diff, -turnRate * dt, turnRate * dt);
+  f.data.heading += turn;
+  p.x += Math.cos(f.data.heading) * speed * dt;
+  p.z -= Math.sin(f.data.heading) * speed * dt;
+  f.group.rotation.y = f.data.heading;
+  f.uniforms.uBend.value += (clamp(-diff * 0.25, -0.12, 0.12) - f.uniforms.uBend.value) * Math.min(1, dt * 3);
+  return Math.hypot(dx, dz);
+}
+function animateSwim(f, dt, speed, amp = 0.06) {
+  const freq = 5 + speed * 9 / Math.max(0.3, f.lenM);
+  f.uniforms.uFreq.value = 1;
+  f.uniforms.uTime.value += dt * Math.min(freq, 18);
+  f.uniforms.uAmp.value += (amp - f.uniforms.uAmp.value) * Math.min(1, dt * 4);
+}
+
+function updateAmbient(dt) {
+  for (const f of ambient) {
+    const d = steerFish(f, f.data.target, f.data.speed, dt, 0.9);
+    if (d < 2) f.data.target = pickLakePoint(-2.2);
+    const p = f.group.position;
+    const floor = terrainHeight(p.x, p.z) + 0.35;
+    p.y += (Math.min(-0.45, Math.max(f.data.depth, floor)) - p.y) * Math.min(1, dt);
+    animateSwim(f, dt, f.data.speed, 0.05);
+  }
+  ambientSwapT -= dt;
+  if (ambientSwapT < 0) {
+    ambientSwapT = rand(25, 45);
+    const old = ambient.shift();
+    scene.remove(old.group);
+    disposeFish(old);
+    addAmbient();
+  }
+}
+
+// ========================================================== fleeing fish
+const fleeing = [];
+function fleeFish(f) {
+  if (!f) return;
+  f.data = f.data || {};
+  f.data.fleeT = 0;
+  fleeing.push(f);
+}
+function updateFleeing(dt) {
+  for (let i = fleeing.length - 1; i >= 0; i--) {
+    const f = fleeing[i];
+    f.data.fleeT += dt;
+    const h = f.group.rotation.y;
+    f.group.position.x += Math.cos(h) * 3 * dt;
+    f.group.position.z -= Math.sin(h) * 3 * dt;
+    f.group.position.y -= 0.8 * dt;
+    f.inner.rotation.z = Math.max(f.inner.rotation.z - dt * 2, -0.4);
+    animateSwim(f, dt, 3, 0.12);
+    if (f.data.fleeT > 2.5) {
+      scene.remove(f.group);
+      disposeFish(f);
+      fleeing.splice(i, 1);
+    }
+  }
+}
+
+// ================================================================== game
+const G = {
+  state: 'title',
+  t: 0,
+  aim: 0,
+  power: 0,
+  target: V3(),
+  castDist: 0,
+  zone: 'near',
+  bobberPos: V3(),
+  bobberDip: 0,
+  bobberDipTarget: 0,
+  flightStart: V3(),
+  flightDur: 1,
+  released: false,
+  waitT: 0,
+  fish: null,
+  nibbles: 0,
+  nibbleT: 0,
+  biteWindow: 1,
+  rodElev: 0.75,
+  rodElevT: 0.75,
+  reelHeld: false,
+  fight: null,
+  landing: null,
+  catchInfo: null,
+  retrieveStart: V3(),
+  panel: null,
+};
+window.__game = G;
+
+function setState(s) {
+  G.state = s;
+  G.t = 0;
+  document.body.dataset.state = s;
+  updateActionButton();
+}
+
+function zoneOf(d) { return d < 18 ? 'near' : d < 32 ? 'mid' : 'far'; }
+const ZONE_NAME = { near: '가까운 물가', mid: '호수 중간', far: '먼 깊은 곳' };
+
+// ---------------------------------------------------------------- prompts
+let toastTimer = 0;
+function toast(msg, dur = 2.2, cls = '') {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'show ' + cls;
+  toastTimer = dur;
+}
+function prompt(msg) { $('prompt').innerHTML = msg; }
+
+function sensorsOn() { return input.sensorsAvailable() && input.hasGyro; }
+
+// ------------------------------------------------------------- casting
+function startCharging() {
+  setState('charging');
+  G.power = 0;
+}
+function doCast(power) {
+  power = clamp(power, 0.08, 1);
+  G.aim = clamp(input.steer * 0.45, -0.5, 0.5);
+  let d = 7 + power * 41;
+  const cx = CAMERA_POS.x, cz = CAMERA_POS.z;
+  for (; d > 5; d -= 0.8) {
+    const x = cx + Math.sin(G.aim) * d, z = cz - Math.cos(G.aim) * d;
+    if (terrainHeight(x, z) < -0.8) { G.target.set(x, 0, z); break; }
+  }
+  G.castDist = d;
+  G.zone = zoneOf(d);
+  G.released = false;
+  G.flightDur = 0.55 + d * 0.02;
+  setState('casting');
+  Haptics.cast();
+  sound.whoosh();
+  input.clearSwings();
+}
+
+function pickSpecies() {
+  const hour = world.hour;
+  return weightedPick(SPECIES, (sp) => {
+    let w = RARITY[sp.rarity].weight;
+    w *= isActiveHour(sp, hour) ? 1 : 0.1;
+    w *= sp.zone === G.zone ? 1.9 : 0.65;
+    if (save.rod < sp.minRod) w *= 0.45;
+    return w;
+  });
+}
+
+function spawnBiter() {
+  let sp = pickSpecies();
+  if (pickSpeciesOverride) { sp = pickSpeciesOverride; pickSpeciesOverride = null; }
+  const len = randomLength(sp);
+  const f = createFish(sp, len);
+  let start = null;
+  for (let i = 0; i < 12; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const x = G.target.x + Math.cos(a) * 7, z = G.target.z + Math.sin(a) * 7;
+    if (terrainHeight(x, z) < -1.4) { start = new THREE.Vector3(x, -1.4, z); break; }
+  }
+  if (!start) start = new THREE.Vector3(G.target.x, -1.2, G.target.z - 5);
+  f.group.position.copy(start);
+  f.data = { heading: Math.atan2(-(G.target.z - start.z), G.target.x - start.x), speed: 0.9 };
+  f.group.rotation.y = f.data.heading;
+  scene.add(f.group);
+  G.fish = f;
+  setState('approach');
+}
+
+function biterMouthTarget(f) {
+  // position the fish so that its head is just under the bobber
+  const h = f.data.heading;
+  return new THREE.Vector3(G.target.x - Math.cos(h) * f.lenM * 0.5, -0.35 - f.lenM * 0.1, G.target.z + Math.sin(h) * f.lenM * 0.5);
+}
+
+function hookSet(strength) {
+  const f = G.fish;
+  const sp = f.sp;
+  const sizeF = (f.lengthCm - sp.len[0]) / (sp.len[1] - sp.len[0]);
+  const dx = G.target.x - CAMERA_POS.x, dz = G.target.z - CAMERA_POS.z;
+  G.fight = {
+    dist: Math.hypot(dx, dz),
+    ang: Math.atan2(dx, -dz),
+    stamina: 1,
+    tension: 0.45,
+    lateral: 0, lateralT: 0,
+    runAway: 1, runT: 1,
+    burst: 0,
+    modeT: 0.4,
+    snapT: 0, slackT: 0,
+    jumpT: -1, jumpDur: 1, jumpH: 0.8,
+    pump: 0,
+    sizeF,
+    depth: -0.4,
+    dragAcc: 0, reelAcc: 0,
+    wake: 0,
+    maxDist: 0,
+  };
+  G.fight.maxDist = G.fight.dist + 25;
+  Haptics.hookSet();
+  sound.splash(0.8);
+  fx.splash(G.bobberPos, 0.8, 50);
+  cam.shake = 0.6;
+  setState('fight');
+  const r = RARITY[sp.rarity];
+  toast(strength >= 7 ? '완벽한 챔질!' : '걸렸다!', 1.4, 'good');
+  $('fishHint').textContent = sp.rarity >= 4 ? '엄청난 힘이다…! 대물이다!' : sp.rarity >= 3 ? '묵직한 손맛! 범상치 않다' : '무언가 걸렸다!';
+  $('fishHint').style.color = sp.rarity >= 4 ? r.color : '';
+}
+
+function fail(msg, retrieve = true) {
+  toast(msg, 2.6, 'bad');
+  sound.fail();
+  if (G.fish) { fleeFish(G.fish); G.fish = null; }
+  G.fight = null;
+  if (retrieve) startRetrieve(); else setState('ready');
+}
+
+function startRetrieve() {
+  G.retrieveStart.copy(G.bobberPos);
+  setState('retrieve');
+}
+
+// ---------------------------------------------------------------- catch
+function fishWeightG(sp, len) { return sp.k * len * len * len; }
+function fmtWeight(g) { return g >= 1000 ? (g / 1000).toFixed(2) + ' kg' : Math.round(g) + ' g'; }
+const RARITY_MULT = [0, 1, 1.6, 2.5, 4, 7];
+
+function startLanding() {
+  const f = G.fish;
+  const sp = f.sp;
+  const len = f.lengthCm;
+  const w = fishWeightG(sp, len);
+  const sizeF = (len - sp.len[0]) / (sp.len[1] - sp.len[0]);
+  const value = Math.max(1, Math.round(sp.price * (0.7 + 1.3 * sizeF) * RARITY_MULT[sp.rarity]));
+  const prev = save.log[sp.id];
+  const isNew = !prev;
+  const isRecord = prev && len > prev.maxLen;
+  save.log[sp.id] = {
+    n: (prev ? prev.n : 0) + 1,
+    maxLen: Math.max(prev ? prev.maxLen : 0, len),
+    maxW: Math.max(prev ? prev.maxW : 0, w),
+  };
+  save.coins += value;
+  save.total++;
+  persist();
+  G.catchInfo = { sp, len, w, value, isNew, isRecord };
+
+  const start = f.group.position.clone();
+  const startQ = f.group.quaternion.clone();
+  G.landing = { start, startQ, startScale: f.group.scale.x };
+  fx.splash(start, 1.2, 70);
+  sound.splash(1.4);
+  Haptics.catch();
+  setState('landing');
+}
+
+function showcaseTransform(out) {
+  const right = V3().set(1, 0, 0).applyQuaternion(camera.quaternion);
+  const up = V3().set(0, 1, 0).applyQuaternion(camera.quaternion);
+  const fwd = V3().set(0, 0, -1).applyQuaternion(camera.quaternion);
+  out.pos = V3().copy(camera.position).addScaledVector(fwd, 1.45).addScaledVector(right, 0.42).addScaledVector(up, 0.06);
+  const m = new THREE.Matrix4().makeBasis(V3().copy(right).negate(), up, fwd);
+  out.quat = new THREE.Quaternion().setFromRotationMatrix(m);
+  out.scale = clamp(0.75 + G.fish.lenM * 0.45, 0.85, 1.45);
+  return out;
+}
+
+function showCard() {
+  const c = G.catchInfo;
+  const r = RARITY[c.sp.rarity];
+  $('cardRarity').textContent = '★'.repeat(r.stars) + ' ' + r.name;
+  $('cardRarity').style.color = r.color;
+  $('cardName').textContent = c.sp.name;
+  $('cardEn').textContent = c.sp.en;
+  $('cardLen').textContent = c.len.toFixed(1) + ' cm';
+  $('cardWeight').textContent = fmtWeight(c.w);
+  $('cardValue').textContent = '+' + c.value;
+  $('cardDesc').textContent = c.sp.desc;
+  $('cardBadge').textContent = c.isNew ? '🆕 새로운 어종!' : c.isRecord ? '🏆 최고 기록 갱신!' : '';
+  $('card').style.setProperty('--rc', r.color);
+  $('card').classList.add('show');
+  sound.fanfare(c.sp.rarity);
+  setTimeout(() => sound.coin(), 700);
+  updateHud(true);
+}
+
+function finishShowcase() {
+  $('card').classList.remove('show');
+  if (G.fish) { scene.remove(G.fish.group); disposeFish(G.fish); G.fish = null; }
+  G.catchInfo = null;
+  setState('ready');
+}
+
+// ============================================================ game update
+const tmpV = V3();
+function update(dt) {
+  G.t += dt;
+  const swing = input.popSwing();
+  const sens = sensorsOn();
+
+  switch (G.state) {
+    case 'title':
+      cam.tYaw = Math.sin(world.time * 0.07) * 0.35;
+      cam.tPitch = -0.05;
+      break;
+
+    case 'ready': {
+      cam.tYaw = -input.steer * 0.25;
+      cam.tPitch = -0.1;
+      G.rodElevT = 0.8 + input.raise * 0.2;
+      prompt(sens ? '📱 폰을 <b>뒤로 젖혔다가 앞으로 휘둘러</b> 캐스팅!<br><small>세게 휘두를수록 멀리 · 좌우로 기울여 방향 조절</small>'
+        : '🎣 <b>던지기</b> 버튼을 길게 눌러 힘을 모았다가 떼세요');
+      if (swing > 0 && G.t > 0.4) {
+        doCast(clamp((swing - 3) / 9, 0.12, 1));
+      }
+      break;
+    }
+
+    case 'charging': {
+      G.power = 0.5 - 0.5 * Math.cos(G.t * Math.PI * 1.4);
+      $('powerFill').style.width = (G.power * 100).toFixed(0) + '%';
+      G.rodElevT = 0.8 + G.power * 0.5;
+      cam.tYaw = -input.steer * 0.25;
+      prompt('손을 떼면 던집니다!');
+      break;
+    }
+
+    case 'casting': {
+      const t = G.t;
+      if (t < 0.16) G.rodElevT = 1.35;
+      else if (t < 0.38) G.rodElevT = 0.25;
+      else G.rodElevT = 0.55;
+      cam.tYaw = -G.aim * 0.6;
+      if (!G.released && t > 0.28) {
+        G.released = true;
+        G.flightStart.copy(rod.tip);
+        G.flightT0 = t;
+      }
+      if (G.released) {
+        const u = clamp((t - G.flightT0) / G.flightDur, 0, 1);
+        G.bobberPos.lerpVectors(G.flightStart, G.target, u);
+        G.bobberPos.y = lerp(G.flightStart.y, 0, u) + Math.sin(Math.PI * u) * (1.5 + G.castDist * 0.16);
+        if (u >= 1) {
+          G.bobberPos.copy(G.target);
+          fx.splash(G.target, 0.5, 30);
+          sound.splash(0.5);
+          Haptics.land();
+          G.waitT = rand(2.5, 7.5) * (0.85 + Math.random() * 0.3);
+          G.bobberDip = 0;
+          setState('waiting');
+          toast(`${G.castDist.toFixed(1)}m · ${ZONE_NAME[G.zone]}`, 1.6);
+        }
+      }
+      break;
+    }
+
+    case 'waiting':
+    case 'approach':
+    case 'nibble': {
+      cam.tYaw = -G.aim * 0.6;
+      cam.tPitch = -0.12;
+      G.rodElevT = 0.55 + input.raise * 0.15;
+      if (G.state === 'waiting') {
+        prompt('찌를 지켜보세요… 🎐<br><small>입질(진동)이 오면 참았다가, 찌가 쑥 들어갈 때 챔질!</small>');
+        G.waitT -= dt;
+        if (G.waitT <= 0) spawnBiter();
+      } else if (G.state === 'approach') {
+        const f = G.fish;
+        const tgt = biterMouthTarget(f);
+        const d = steerFish(f, tgt, Math.max(0.25, Math.min(1.0, G.fish.data.speed * 0.8)), dt, 1.8);
+        f.group.position.y += (tgt.y - f.group.position.y) * Math.min(1, dt * 0.8);
+        animateSwim(f, dt, 0.6, 0.05);
+        if (d < 0.35 || G.t > 9) {
+          G.nibbles = 1 + Math.floor(Math.random() * 3);
+          G.nibbleT = rand(0.5, 1.2);
+          setState('nibble');
+        }
+      } else {
+        const f = G.fish;
+        animateSwim(f, dt, 0.3, 0.035);
+        G.nibbleT -= dt;
+        if (G.nibbleT <= 0) {
+          if (G.nibbles > 0) {
+            G.nibbles--;
+            G.bobberDip = -0.07;
+            Haptics.nibble();
+            sound.plop(0.25);
+            fx.ripple(G.bobberPos, 0.6, 0.9);
+            G.nibbleT = rand(0.7, 1.6);
+            // little dart towards the bait
+            f.group.position.x += Math.cos(f.data.heading) * 0.06;
+            f.group.position.z -= Math.sin(f.data.heading) * 0.06;
+          } else {
+            G.biteWindow = 0.5 + 0.75 * (1 - f.sp.wary) + (sens ? 0 : 0.35);
+            Haptics.bite();
+            sound.splash(0.35);
+            fx.ripple(G.bobberPos, 1.0, 1.2);
+            setState('bite');
+          }
+        }
+        prompt('톡… 톡… 입질이 온다! <b>아직 기다리세요</b>');
+      }
+      if (swing > 0 && (G.state === 'nibble' || G.state === 'approach')) {
+        fail('너무 성급했어요! 물고기가 놀라 도망갔다', false);
+        G.waitT = rand(3, 6);
+        setState('waiting');
+      }
+      break;
+    }
+
+    case 'bite': {
+      prompt(sens ? '⚡ 지금! <b>폰을 위로 확 채세요!</b>' : '⚡ 지금! <b>챔질!</b> 버튼을 누르세요');
+      const f = G.fish;
+      animateSwim(f, dt, 1.4, 0.09);
+      f.group.position.y += (-0.7 - f.group.position.y) * Math.min(1, dt * 3);
+      if (swing > 0) { hookSet(swing); break; }
+      if (G.t > G.biteWindow) fail('미끼만 먹고 도망갔다… 타이밍을 노리세요');
+      break;
+    }
+
+    case 'fight': updateFight(dt, swing); break;
+
+    case 'landing': {
+      const f = G.fish, L = G.landing;
+      const u = clamp(G.t / 1.3, 0, 1);
+      const e = u * u * (3 - 2 * u);
+      const sc = showcaseTransform({});
+      f.group.position.lerpVectors(L.start, sc.pos, e);
+      f.group.position.y += Math.sin(Math.PI * e) * 0.8;
+      f.group.quaternion.slerpQuaternions(L.startQ, sc.quat, e);
+      f.group.scale.setScalar(lerp(L.startScale, sc.scale, e));
+      f.inner.rotation.z = 0;
+      animateSwim(f, dt, 2.5, 0.12);
+      cam.tYaw = 0; cam.tPitch = -0.08;
+      G.rodElevT = 0.6;
+      if (u >= 1) { setState('showcase'); showCard(); }
+      break;
+    }
+
+    case 'showcase': {
+      const f = G.fish;
+      const sc = showcaseTransform({});
+      f.group.position.copy(sc.pos);
+      f.group.position.y += Math.sin(G.t * 1.5) * 0.02;
+      const wob = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.sin(G.t * 0.6) * 0.5);
+      f.group.quaternion.copy(wob.multiply(sc.quat));
+      f.group.scale.setScalar(sc.scale);
+      // occasional flop
+      const flop = Math.max(0, Math.sin(G.t * 2.3)) > 0.97 ? 0.16 : 0.04;
+      animateSwim(f, dt, 2.0, flop);
+      G.rodElevT = 0.6;
+      prompt('');
+      break;
+    }
+
+    case 'retrieve': {
+      const u = clamp(G.t / 0.9, 0, 1);
+      const hang = V3().copy(rod.tip).add(tmpV.set(0, -0.55, 0));
+      G.bobberPos.lerpVectors(G.retrieveStart, hang, u);
+      G.bobberPos.y += Math.sin(Math.PI * u) * 0.8;
+      G.rodElevT = 0.95;
+      if (G.t > 0.15 && G.t < 0.8 && Math.random() < dt * 25) sound.click(0.06);
+      if (u >= 1) setState('ready');
+      break;
+    }
+    default: break;
+  }
+
+  if (G.state !== 'fight') Haptics._lastRumble = Haptics._lastRumble || 0;
+}
+
+// =========================================================== fight model
+function chooseFightMode(F, sp) {
+  const r = Math.random();
+  const tired = 1 - F.stamina;
+  if (r < 0.18 + tired * 0.35) {
+    F.runT = 0.1; F.lateralT = 0; F.modeT = rand(1.0, 2.0);
+    F.mode = 'rest';
+  } else if (r < 0.5) {
+    F.runT = 1; F.lateralT = (Math.random() < 0.5 ? -1 : 1) * rand(0.2, 0.6); F.modeT = rand(1.2, 2.4);
+    F.mode = 'run';
+  } else if (r < 0.85) {
+    F.runT = 0.45; F.lateralT = Math.random() < 0.5 ? -1 : 1; F.modeT = rand(1.4, 2.6);
+    F.mode = 'side';
+  } else {
+    F.runT = 1; F.lateralT = (Math.random() - 0.5) * 1.2; F.modeT = rand(0.7, 1.1);
+    F.burst = F.modeT; F.mode = 'burst';
+    Haptics.pattern([[110, 255], [40, 0], [160, 255]]);
+    cam.shake = 0.8;
+    sound.drag(1);
+  }
+  if (sp.jump && F.jumpT < 0 && F.dist > 7 && Math.random() < sp.jump) {
+    F.jumpT = 0;
+    F.jumpDur = 0.9 + F.sizeF * 0.3;
+    F.jumpH = 0.5 + F.sizeF * 0.7;
+    F.jumpReeled = false;
+  }
+}
+
+function updateFight(dt, swing) {
+  const F = G.fight;
+  const f = G.fish;
+  const sp = f.sp;
+  const rd = RODS[save.rod];
+
+  F.modeT -= dt;
+  if (F.modeT <= 0) chooseFightMode(F, sp);
+  F.burst = Math.max(0, F.burst - dt);
+  F.lateral += (F.lateralT - F.lateral) * Math.min(1, dt * 2.2);
+  F.runAway += (F.runT - F.runAway) * Math.min(1, dt * 2.5);
+
+  const steer = input.steer;
+  const raise = input.raise;
+  const reeling = G.reelHeld;
+
+  let pull = sp.power * (0.6 + 0.6 * F.sizeF) * (0.3 + 0.7 * F.stamina) * (F.burst > 0 ? 1.7 : 1) / rd.power;
+  const counter = clamp(-F.lateral * steer, -1, 1); // + = tilting against the fish = good
+
+  if (swing > 0 && F.jumpT < 0) {
+    // rod pumping: gain line but spike tension
+    F.pump = 0.32;
+    F.dist = Math.max(0, F.dist - (0.8 + rd.power * 0.35));
+    F.stamina -= 0.035 / sp.stamina;
+    Haptics.pattern([[50, 220], [30, 0], [30, 120]]);
+    sound.click(0.1, 1600);
+    toast('펌핑!', 0.6, 'good');
+  }
+  F.pump = Math.max(0, F.pump - dt * 0.9);
+
+  const steerMul = 1 - 0.38 * counter;
+  let target = pull * 0.55 * (0.55 + 0.6 * F.runAway) * steerMul + (reeling ? 0.26 + 0.22 * pull : -0.14) - 0.06 * raise + F.pump;
+  target = clamp(target, 0, 1.45);
+  F.tension += (target - F.tension) * Math.min(1, dt * (target > F.tension ? 4 : 2.2));
+
+  // line in/out
+  let lineOut = pull * sp.speed * 1.5 * F.runAway * (reeling ? 0.3 : 1) * dt;
+  if (F.tension > 0.95) lineOut += (F.tension - 0.95) * 4 * dt; // drag slips
+  const lineIn = reeling ? rd.reel * (1 - Math.min(0.85, pull * 0.55 * F.runAway)) * dt : 0;
+  F.dist = clamp(F.dist + lineOut - lineIn, 0, 75);
+  F.ang += F.lateral * 0.2 * sp.speed * dt * (1 - 0.6 * Math.max(counter, 0));
+  if (counter > 0) F.ang -= Math.sign(F.ang) * 0.04 * counter * dt;
+  F.ang = clamp(F.ang, -0.8, 0.8);
+
+  // keep the fish in the water
+  const fx_ = CAMERA_POS.x + Math.sin(F.ang) * F.dist, fz = CAMERA_POS.z - Math.cos(F.ang) * F.dist;
+  if (terrainHeight(fx_, fz) > -0.4 && F.dist > 4) { F.ang *= 0.98; F.lateralT = -Math.sign(F.ang) * 0.5; }
+
+  F.stamina -= dt * (0.022 + 0.05 * F.tension + 0.05 * Math.max(counter, 0) + 0.02 * Math.max(raise, 0)) / sp.stamina;
+  F.stamina = Math.max(0, F.stamina);
+
+  // jump
+  let jumpY = 0;
+  if (F.jumpT >= 0) {
+    if (F.jumpT === 0) {
+      fx.splash(f.group.position, 1.0, 60);
+      sound.splash(1.1);
+      Haptics.jump();
+      toast('점프! 릴을 멈추세요!', 1.0, 'warn');
+    }
+    F.jumpT += dt;
+    const u = F.jumpT / F.jumpDur;
+    jumpY = Math.sin(Math.PI * Math.min(u, 1)) * F.jumpH;
+    if (reeling && u > 0.15 && u < 0.85) F.jumpReeled = true;
+    if (u >= 1) {
+      F.jumpT = -1;
+      fx.splash(f.group.position, 0.9, 50);
+      sound.splash(0.9);
+      if (F.jumpReeled && Math.random() < 0.45) { fail('바늘이 털렸다! 점프 때는 릴을 멈춰야 해요'); return; }
+    }
+  }
+
+  // lose conditions
+  if (F.tension > 1.0) F.snapT += dt; else F.snapT = Math.max(0, F.snapT - dt * 0.6);
+  if (F.snapT > rd.tolerance) {
+    Haptics.snap();
+    sound.snap();
+    cam.shake = 1;
+    fail(save.rod < sp.minRod ? '줄이 끊어졌다! 더 튼튼한 낚싯대가 필요해요' : '줄이 끊어졌다! 장력을 조절하세요');
+    return;
+  }
+  if (F.tension < 0.1) F.slackT += dt; else F.slackT = Math.max(0, F.slackT - dt);
+  if (F.slackT > 2.8) { fail('줄이 느슨해져 물고기가 빠져나갔다'); return; }
+  if (F.dist > F.maxDist + 15) { fail('줄이 다 풀려버렸다…'); return; }
+
+  // land
+  if (F.dist < 3.0) { startLanding(); return; }
+
+  // fish transform
+  F.depth += ((F.mode === 'rest' ? -0.25 : -0.45 - F.runAway * 0.25) - F.depth) * Math.min(1, dt * 1.5);
+  const pos = f.group.position;
+  const nx = CAMERA_POS.x + Math.sin(F.ang) * F.dist;
+  const nz = CAMERA_POS.z - Math.cos(F.ang) * F.dist;
+  const moveX = nx - pos.x, moveZ = nz - pos.z;
+  pos.x = nx; pos.z = nz;
+  pos.y = (jumpY > 0 ? jumpY : F.depth);
+  // heading: mostly away from the angler, biased sideways
+  const awayX = Math.sin(F.ang), awayZ = -Math.cos(F.ang);
+  const sideX = Math.cos(F.ang), sideZ = Math.sin(F.ang);
+  const hx = awayX * (0.4 + F.runAway) + sideX * F.lateral * 1.2 + moveX * 2;
+  const hz = awayZ * (0.4 + F.runAway) + sideZ * F.lateral * 1.2 + moveZ * 2;
+  const desired = Math.atan2(-hz, hx);
+  let diff = desired - f.group.rotation.y;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  f.group.rotation.y += diff * Math.min(1, dt * 4);
+  f.uniforms.uBend.value = clamp(-diff * 0.2, -0.15, 0.15);
+  f.inner.rotation.z = F.jumpT >= 0 ? lerp(0.7, -0.7, F.jumpT / F.jumpDur) : 0;
+  animateSwim(f, dt, 1 + F.runAway * 2 + (F.burst > 0 ? 2 : 0), 0.07 + F.runAway * 0.04 + (F.burst > 0 ? 0.04 : 0));
+
+  F.wake -= dt;
+  if (F.wake < 0 && jumpY <= 0) {
+    F.wake = 0.35;
+    fx.ripple(pos, 0.6 + f.lenM, 1.2);
+    if (F.runAway > 0.7 && Math.random() < 0.3) fx.splash(pos, 0.3, 8);
+  }
+
+  // bobber skims near the fish
+  G.bobberPos.set(pos.x - awayX * 0.5, 0, pos.z - awayZ * 0.5);
+
+  // camera & rod
+  cam.tYaw = -F.ang * 0.65;
+  cam.tPitch = -0.12;
+  G.rodElevT = 0.7 + raise * 0.35 - F.tension * 0.12;
+
+  // haptics + sound
+  Haptics.rumble(clamp(F.tension, 0, 1) * 0.9 + (F.burst > 0 ? 0.1 : 0), performance.now());
+  F.dragAcc += lineOut * 6;
+  if (F.dragAcc > 1) { F.dragAcc = 0; sound.drag(F.tension); }
+  if (reeling) {
+    F.reelAcc += dt * 14;
+    if (F.reelAcc > 1) { F.reelAcc = 0; sound.click(0.05, 2600); }
+    rod.crankAngle += dt * 14;
+  }
+
+  // HUD
+  const tp = clamp(F.tension / 1.1, 0, 1);
+  $('tensionFill').style.height = (tp * 100).toFixed(1) + '%';
+  $('tensionFill').style.background = F.tension > 1 ? '#ff2b2b' : F.tension > 0.78 ? '#ffb020' : F.tension < 0.15 ? '#7fb8ff' : '#4cd964';
+  $('tensionWrap').classList.toggle('danger', F.tension > 1);
+  $('tensionWrap').classList.toggle('slack', F.tension < 0.12);
+  $('staminaFill').style.width = (F.stamina * 100).toFixed(1) + '%';
+  $('distText').textContent = F.dist.toFixed(1) + ' m';
+  const dirEl = $('dirHint');
+  if (Math.abs(F.lateral) > 0.45 && F.jumpT < 0) {
+    const left = F.lateral < 0;
+    dirEl.innerHTML = left ? '<span class="arrow">◀</span> 왼쪽으로 도망! <b>폰을 오른쪽으로 기울이세요 ▶</b>' : '<b>◀ 폰을 왼쪽으로 기울이세요</b> 오른쪽으로 도망! <span class="arrow">▶</span>';
+    dirEl.classList.add('show');
+    dirEl.classList.toggle('good', counter > 0.25);
+  } else {
+    dirEl.classList.remove('show');
+  }
+  $('steerThumb').style.left = (50 + steer * 45).toFixed(1) + '%';
+  if (F.tension > 1) prompt('<span class="warnText">⚠ 줄이 끊어지려 해요! 릴을 멈추세요!</span>');
+  else if (F.tension < 0.15) prompt('줄이 느슨해요! <b>릴을 감으세요</b>');
+  else if (F.mode === 'rest') prompt('물고기가 지쳤다! <b>지금 감아요!</b>');
+  else prompt(sensorsOn() ? '릴을 감고 · 반대로 기울이고 · <b>폰을 위로 채서 펌핑</b>' : '릴 버튼을 눌러 감으세요 · 장력을 초록색으로 유지');
+}
+
+// ============================================================ rod & line
+const rodState = { elev: 0.8, yaw: 0 };
+function updateRodAndLine(dt) {
+  rodState.elev += (G.rodElevT - rodState.elev) * Math.min(1, dt * (G.state === 'casting' ? 14 : 5));
+  const q = camera.quaternion;
+  const right = V3().set(1, 0, 0).applyQuaternion(q);
+  const up = V3().set(0, 1, 0).applyQuaternion(q);
+  const fwd = V3().set(0, 0, -1).applyQuaternion(q);
+  const base = V3().copy(camera.position).addScaledVector(right, 0.34).addScaledVector(up, -0.38).addScaledVector(fwd, 0.4);
+  let yawT = 0.04;
+  if (G.state === 'fight') yawT += -input.steer * 0.25;
+  if (G.state === 'showcase' || G.state === 'landing') yawT = 0.55;
+  rodState.yaw += (yawT - rodState.yaw) * Math.min(1, dt * 5);
+  const dir = V3().copy(fwd).multiplyScalar(Math.cos(rodState.elev)).addScaledVector(up, Math.sin(rodState.elev)).addScaledVector(right, rodState.yaw).normalize();
+
+  // line end & bobber
+  let end;
+  let tension = 0.1;
+  let bend = 0.03;
+  const st = G.state;
+  if (st === 'ready' || st === 'charging' || st === 'title' || (st === 'casting' && !G.released)) {
+    G.bobberPos.copy(rod.tip).add(tmpV.set(0, -0.55, 0));
+    end = G.bobberPos;
+  } else if (st === 'fight' || st === 'landing' || st === 'showcase') {
+    end = G.fish.group.localToWorld(V3().set(0.5, 0, 0));
+    tension = st === 'fight' ? G.fight.tension : 0.9;
+    bend = st === 'fight' ? 0.12 + clamp(G.fight.tension, 0, 1.2) * 0.5 : 0.25;
+  } else {
+    end = G.bobberPos;
+    if (st === 'bite') { bend = 0.15; tension = 0.6; }
+  }
+
+  // bobber floating on the water
+  if (['waiting', 'approach', 'nibble', 'bite', 'fight'].includes(st)) {
+    G.bobberDip += ((st === 'bite' ? -0.4 : 0) - G.bobberDip) * Math.min(1, dt * (st === 'bite' ? 10 : 6));
+    const wy = world.waterHeight(G.bobberPos.x, G.bobberPos.z);
+    G.bobberPos.y = wy - 0.03 + G.bobberDip + Math.sin(world.time * 2.1) * 0.006;
+    if (st === 'bite') {
+      G.bobberPos.x += Math.sin(G.t * 9) * 0.002;
+    }
+  }
+  bobber.group.visible = st !== 'title' && st !== 'landing' && st !== 'showcase';
+  bobber.group.position.copy(G.bobberPos);
+  const dCam = G.bobberPos.distanceTo(camera.position);
+  bobber.group.scale.setScalar(1 + Math.max(0, dCam - 3) * 0.15);
+  bobber.group.rotation.z = Math.sin(world.time * 1.7) * 0.08;
+  bobber.tipMat.emissiveIntensity = 0.5 + world.night * 2.5;
+
+  const bendTarget = end;
+  const rodVisible = st !== 'showcase';
+  rod.blank.visible = rod.handle.visible = rod.reel.visible = rodVisible;
+  rod.update(base, dir, new THREE.Vector3(0, 1, 0), bendTarget, bend);
+  rod.updateLine(st === 'fight' || st === 'landing' ? end : G.bobberPos, tension, st !== 'title' && st !== 'showcase');
+}
+
+// ================================================================== HUD
+const sensorDot = $('sensorDot');
+let hudT = 0;
+function hourLabel(h) {
+  if (h >= 4.5 && h < 7) return '새벽';
+  if (h >= 7 && h < 11) return '아침';
+  if (h >= 11 && h < 16) return '낮';
+  if (h >= 16 && h < 19.5) return '저녁';
+  return '밤';
+}
+function updateHud(force) {
+  hudT -= 1;
+  if (!force && hudT > 0) return;
+  hudT = 10;
+  const h = world.hour;
+  const hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+  $('clock').textContent = `${hourLabel(h)} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  $('coins').textContent = save.coins.toLocaleString();
+  $('rodName').textContent = RODS[save.rod].name;
+  const on = sensorsOn();
+  sensorDot.classList.toggle('on', on);
+  sensorDot.title = on ? '모션 센서 사용 중' : '센서 없음 - 터치 조작';
+  document.body.classList.toggle('touchMode', !on);
+}
+
+function updateActionButton() {
+  const b = $('actionBtn');
+  const st = G.state;
+  b.className = '';
+  let label = '';
+  if (st === 'ready') label = '던지기';
+  else if (st === 'charging') label = '놓기!';
+  else if (st === 'waiting' || st === 'approach' || st === 'nibble') label = '회수';
+  else if (st === 'bite') { label = '챔질!'; b.className = 'hot'; }
+  else if (st === 'fight') { label = '릴 감기'; b.className = 'reel'; }
+  else b.className = 'hidden';
+  b.textContent = label;
+}
+
+// ================================================================ controls
+const actionBtn = $('actionBtn');
+actionBtn.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  actionBtn.setPointerCapture(e.pointerId);
+  const st = G.state;
+  if (st === 'ready') startCharging();
+  else if (st === 'waiting' || st === 'approach' || st === 'nibble') {
+    if (st !== 'waiting') { fail('물고기가 놀라 도망갔다'); return; }
+    startRetrieve();
+  } else if (st === 'bite') hookSet(5);
+  else if (st === 'fight') G.reelHeld = true;
+});
+const releaseAction = () => {
+  if (G.state === 'charging') doCast(G.power);
+  G.reelHeld = false;
+};
+actionBtn.addEventListener('pointerup', releaseAction);
+actionBtn.addEventListener('pointercancel', releaseAction);
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyR' || e.code === 'Enter') G.reelHeld = true;
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'KeyR' || e.code === 'Enter') G.reelHeld = false;
+});
+
+// touch tilt pad (when no motion sensors)
+const tiltPad = $('tiltPad');
+function tiltFromEvent(e) {
+  const r = tiltPad.getBoundingClientRect();
+  input.pointerSteer = clamp(((e.clientX - r.left) / r.width) * 2 - 1, -1, 1);
+}
+tiltPad.addEventListener('pointerdown', (e) => { tiltPad.setPointerCapture(e.pointerId); input.pointerSteerActive = true; tiltFromEvent(e); });
+tiltPad.addEventListener('pointermove', (e) => { if (input.pointerSteerActive) tiltFromEvent(e); });
+const endTilt = () => { input.pointerSteerActive = false; };
+tiltPad.addEventListener('pointerup', endTilt);
+tiltPad.addEventListener('pointercancel', endTilt);
+
+$('cardContinue').addEventListener('click', () => { sound.click(); finishShowcase(); });
+
+// ------------------------------------------------------------------ title
+$('startBtn').addEventListener('click', async () => {
+  sound.init();
+  applySettings();
+  await input.enableBrowserMotion();
+  try {
+    if (!window.FishingNative && document.documentElement.requestFullscreen && matchMedia('(pointer: coarse)').matches) {
+      await document.documentElement.requestFullscreen();
+      if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape').catch(() => {});
+    }
+  } catch (e) { /* ignore */ }
+  $('title').classList.add('hide');
+  setTimeout(() => {
+    input.calibrate();
+    setState('ready');
+    Haptics.buzz(40, 120);
+  }, 300);
+});
+
+// ----------------------------------------------------------------- panels
+function openPanel(id) {
+  closePanel();
+  G.panel = id;
+  $(id).classList.add('show');
+  if (id === 'panelDex') renderDex();
+  if (id === 'panelShop') renderShop();
+  if (id === 'panelSettings') renderSettings();
+  sound.click(0.08, 1800);
+}
+function closePanel() {
+  if (!G.panel) return;
+  $(G.panel).classList.remove('show');
+  G.panel = null;
+}
+$('btnDex').addEventListener('click', () => openPanel('panelDex'));
+$('btnShop').addEventListener('click', () => openPanel('panelShop'));
+$('btnSettings').addEventListener('click', () => openPanel('panelSettings'));
+document.querySelectorAll('.panel .close').forEach((b) => b.addEventListener('click', closePanel));
+window.onAndroidBack = () => {
+  if (G.panel) { closePanel(); return true; }
+  if (G.state === 'showcase') { finishShowcase(); return true; }
+  return false;
+};
+window.onNativePause = () => { sound.suspend(); Haptics.stop(); persist(); };
+window.onNativeResume = () => { if (save.settings.sound) sound.resume(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) { persist(); Haptics.stop(); } });
+
+// fish thumbnails rendered once with a small offscreen renderer
+const thumbs = {};
+function makeThumbs() {
+  if (Object.keys(thumbs).length) return;
+  const c = document.createElement('canvas');
+  c.width = 240; c.height = 120;
+  let r;
+  try {
+    r = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true });
+  } catch (e) { return; }
+  r.toneMapping = THREE.ACESFilmicToneMapping;
+  r.setClearColor(0x000000, 0);
+  const s = new THREE.Scene();
+  s.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.4));
+  const dl = new THREE.DirectionalLight(0xffffff, 2.2);
+  dl.position.set(0.4, 1, 1);
+  s.add(dl);
+  const cm = new THREE.PerspectiveCamera(30, 2, 0.1, 10);
+  cm.position.set(0, 0.05, 2.1);
+  cm.lookAt(0, 0, 0);
+  for (const sp of SPECIES) {
+    const f = createFish(sp, 100);
+    f.group.scale.setScalar(1.05);
+    f.group.rotation.y = Math.PI; // head to the left
+    f.group.rotation.x = 0.12;
+    f.uniforms.uAmp.value = 0.03;
+    s.add(f.group);
+    r.render(s, cm);
+    thumbs[sp.id] = c.toDataURL('image/png');
+    s.remove(f.group);
+    disposeFish(f);
+  }
+  r.dispose();
+  r.forceContextLoss();
+}
+
+function renderDex() {
+  makeThumbs();
+  const grid = $('dexGrid');
+  grid.innerHTML = '';
+  const caught = SPECIES.filter((s) => save.log[s.id]).length;
+  $('dexCount').textContent = `${caught} / ${SPECIES.length}`;
+  for (const sp of SPECIES) {
+    const log = save.log[sp.id];
+    const r = RARITY[sp.rarity];
+    const el = document.createElement('div');
+    el.className = 'dexItem' + (log ? '' : ' unknown');
+    el.style.setProperty('--rc', r.color);
+    el.innerHTML = `<img src="${thumbs[sp.id] || ''}" alt="">
+      <div class="dn">${log ? sp.name : '???'}</div>
+      <div class="ds" style="color:${r.color}">${'★'.repeat(r.stars)}</div>
+      <div class="dl">${log ? `최대 ${log.maxLen.toFixed(1)}cm · ${log.n}마리` : '미발견'}</div>`;
+    el.addEventListener('click', () => {
+      const hours = sp.hours.map(([a, b]) => `${a}~${b}시`).join(', ');
+      $('dexDetail').innerHTML = log
+        ? `<b style="color:${r.color}">${sp.name}</b> <i>${sp.en}</i> · ${r.name}<br>${sp.desc}<br><small>활동 시간: ${hours} · 서식: ${ZONE_NAME[sp.zone]} · 최대 무게 ${fmtWeight(log.maxW)}</small>`
+        : `<b>???</b> · ${r.name}<br><small>힌트: ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${RODS[sp.minRod].name} 이상 권장)` : ''}</small>`;
+    });
+    grid.appendChild(el);
+  }
+  $('dexDetail').innerHTML = `<small>총 ${save.total}마리를 낚았어요. 물고기를 누르면 정보를 볼 수 있어요.</small>`;
+}
+
+function renderShop() {
+  const list = $('shopList');
+  list.innerHTML = '';
+  $('shopCoins').textContent = save.coins.toLocaleString();
+  for (const r of RODS) {
+    const owned = save.owned.includes(r.id);
+    const eq = save.rod === r.id;
+    const el = document.createElement('div');
+    el.className = 'shopItem' + (eq ? ' equipped' : '');
+    el.innerHTML = `<div class="rodSwatch" style="background:${r.color}"></div>
+      <div class="si"><b>${r.name}</b><br><small>${r.desc}</small><br>
+      <small>힘 ${'■'.repeat(Math.round(r.power * 1.4))} · 릴 속도 ${r.reel.toFixed(1)} · 내구 ${'■'.repeat(Math.round(r.tolerance * 5))}</small></div>`;
+    const btn = document.createElement('button');
+    if (eq) { btn.textContent = '장착 중'; btn.disabled = true; }
+    else if (owned) { btn.textContent = '장착'; btn.onclick = () => { save.rod = r.id; applySettings(); persist(); renderShop(); updateHud(true); sound.click(); }; }
+    else {
+      btn.textContent = `💰 ${r.price.toLocaleString()}`;
+      btn.disabled = save.coins < r.price;
+      btn.onclick = () => {
+        if (save.coins < r.price) return;
+        save.coins -= r.price; save.owned.push(r.id); save.rod = r.id;
+        applySettings(); persist(); renderShop(); updateHud(true); sound.coin(); Haptics.catch();
+      };
+    }
+    el.appendChild(btn);
+    list.appendChild(el);
+  }
+}
+
+function renderSettings() {
+  const s = save.settings;
+  $('setVib').checked = s.vib;
+  $('setVibStr').value = s.vibStrength;
+  $('setSound').checked = s.sound;
+  $('setSensors').checked = s.sensors;
+  $('setSens').value = s.sens;
+  const on = sensorsOn();
+  $('sensorStatus').textContent = on ? `✅ 모션 센서 감지됨 (${input.mode === 'native' ? '안드로이드 네이티브' : '브라우저'})` : '⚠ 모션 센서를 찾을 수 없어 터치 조작을 사용합니다';
+}
+$('setVib').addEventListener('change', (e) => { save.settings.vib = e.target.checked; applySettings(); persist(); if (e.target.checked) Haptics.bite(); });
+$('setVibStr').addEventListener('input', (e) => { save.settings.vibStrength = +e.target.value; applySettings(); });
+$('setVibStr').addEventListener('change', () => { persist(); Haptics.buzz(120, 255); });
+$('setSound').addEventListener('change', (e) => { save.settings.sound = e.target.checked; applySettings(); persist(); });
+$('setSensors').addEventListener('change', (e) => { save.settings.sensors = e.target.checked; applySettings(); persist(); renderSettings(); });
+$('setSens').addEventListener('input', (e) => { save.settings.sens = +e.target.value; applySettings(); persist(); });
+$('btnCalib').addEventListener('click', () => { input.calibrate(); toast('현재 자세를 기준으로 보정했어요', 1.6, 'good'); Haptics.tick(); });
+$('btnRest').addEventListener('click', () => {
+  world.setHour(world.hour + 3);
+  persist();
+  updateHud(true);
+  toast(`3시간 휴식… ${hourLabel(world.hour)}이 되었어요`, 2);
+  closePanel();
+});
+$('btnTestVib').addEventListener('click', () => Haptics.bite());
+$('btnReset').addEventListener('click', () => {
+  if (!confirm('모든 기록과 코인을 초기화할까요?')) return;
+  localStorage.removeItem(SAVE_KEY);
+  location.reload();
+});
+
+// ============================================================ main loop
+let last = performance.now();
+let saveT = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  input.update(dt);
+  const paused = G.panel !== null;
+  const hourAdv = G.state === 'title' || paused ? 0 : dt / HOUR_SECONDS;
+  world.update(dt, hourAdv);
+  if (!paused) update(dt);
+  updateCamera(dt, world.time);
+  updateAmbient(dt);
+  updateFleeing(dt);
+  updateRodAndLine(dt);
+  fx.update(dt, world);
+  if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').className = ''; }
+  updateHud(false);
+  saveT += dt;
+  if (saveT > 20) { saveT = 0; persist(); }
+  renderer.render(scene, camera);
+}
+setState('title');
+updateHud(true);
+requestAnimationFrame(frame);
+
+// debugging / automated testing hooks
+let pickSpeciesOverride = null;
+window.__debug = {
+  G, input, world, save,
+  cast: (p = 0.6) => doCast(p),
+  swing: (v = 8) => input.swingQueue.push(v),
+  reel: (on) => { G.reelHeld = on; },
+  bite: () => { if (G.state === 'waiting') G.waitT = 0; },
+  setHour: (h) => world.setHour(h),
+  start: () => $('startBtn').click(),
+  catchNow: (id, len) => {
+    const sp = SPECIES.find((s) => s.id === id);
+    if (G.fish) { scene.remove(G.fish.group); disposeFish(G.fish); }
+    G.fish = createFish(sp, len || (sp.len[0] + sp.len[1]) / 2);
+    G.fish.group.position.set(0, -0.4, -12);
+    scene.add(G.fish.group);
+    startLanding();
+  },
+  forceSpecies: (id) => { const sp = SPECIES.find((s) => s.id === id); pickSpeciesOverride = sp; },
+};

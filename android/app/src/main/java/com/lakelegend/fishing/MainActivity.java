@@ -1,0 +1,281 @@
+package com.lakelegend.fishing;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Context;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
+import android.view.Display;
+import android.view.Surface;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+/**
+ * Hosts the Three.js game in a full-screen WebView and exposes the phone's
+ * motion sensors and vibrator to JavaScript through the "FishingNative" bridge.
+ */
+public class MainActivity extends Activity implements SensorEventListener {
+
+    private WebView webView;
+    private SensorManager sensorManager;
+    private Sensor gravitySensor;
+    private Sensor accelSensor;
+    private Sensor gyroSensor;
+    private Vibrator vibrator;
+
+    // Sensor values already remapped to the current screen orientation.
+    private final float[] gravity = {0f, 9.81f, 0f};
+    private final float[] gyro = {0f, 0f, 0f};
+    private final float[] lowPassAccel = {0f, 9.81f, 0f};
+    private volatile boolean hasGyro = false;
+    private volatile long lastSensorTime = 0;
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        if (sensorManager != null) {
+            gravitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY);
+            accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            gyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            vibrator = vm != null ? vm.getDefaultVibrator() : null;
+        } else {
+            vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        }
+
+        webView = new WebView(this);
+        webView.setBackgroundColor(0xFF000000);
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        webView.setWebViewClient(new WebViewClient());
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.addJavascriptInterface(new Bridge(), "FishingNative");
+        setContentView(webView);
+        hideSystemUi();
+
+        webView.loadUrl("file:///android_asset/game/index.html");
+    }
+
+    private void hideSystemUi() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            webView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemUi();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (sensorManager != null) {
+            if (gravitySensor != null) {
+                sensorManager.registerListener(this, gravitySensor, SensorManager.SENSOR_DELAY_GAME);
+            } else if (accelSensor != null) {
+                sensorManager.registerListener(this, accelSensor, SensorManager.SENSOR_DELAY_GAME);
+            }
+            if (gyroSensor != null) {
+                sensorManager.registerListener(this, gyroSensor, SensorManager.SENSOR_DELAY_GAME);
+            }
+        }
+        if (webView != null) {
+            webView.onResume();
+            webView.evaluateJavascript("window.onNativeResume && window.onNativeResume()", null);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (sensorManager != null) sensorManager.unregisterListener(this);
+        if (vibrator != null) vibrator.cancel();
+        if (webView != null) {
+            webView.evaluateJavascript("window.onNativePause && window.onNativePause()", null);
+            webView.onPause();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (webView != null) webView.destroy();
+        super.onDestroy();
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        webView.evaluateJavascript("(window.onAndroidBack && window.onAndroidBack()) ? 'y' : 'n'", value -> {
+            if (value == null || !value.contains("y")) {
+                MainActivity.super.onBackPressed();
+            }
+        });
+    }
+
+    private int displayRotation() {
+        Display d;
+        if (Build.VERSION.SDK_INT >= 30) {
+            d = getDisplay();
+        } else {
+            d = getWindowManager().getDefaultDisplay();
+        }
+        return d != null ? d.getRotation() : Surface.ROTATION_0;
+    }
+
+    /** Converts device axes to screen axes (x = right, y = up, z = out of the screen). */
+    private void remap(float[] in, float[] out) {
+        float x = in[0], y = in[1], z = in[2];
+        switch (displayRotation()) {
+            case Surface.ROTATION_90:
+                out[0] = -y; out[1] = x; break;
+            case Surface.ROTATION_180:
+                out[0] = -x; out[1] = -y; break;
+            case Surface.ROTATION_270:
+                out[0] = y; out[1] = -x; break;
+            default:
+                out[0] = x; out[1] = y; break;
+        }
+        out[2] = z;
+    }
+
+    private final float[] tmp = new float[3];
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        int type = event.sensor.getType();
+        if (type == Sensor.TYPE_GRAVITY) {
+            remap(event.values, tmp);
+            synchronized (gravity) {
+                gravity[0] = tmp[0]; gravity[1] = tmp[1]; gravity[2] = tmp[2];
+            }
+        } else if (type == Sensor.TYPE_ACCELEROMETER) {
+            // No gravity sensor: low-pass the accelerometer to estimate gravity.
+            remap(event.values, tmp);
+            final float a = 0.15f;
+            for (int i = 0; i < 3; i++) lowPassAccel[i] += (tmp[i] - lowPassAccel[i]) * a;
+            synchronized (gravity) {
+                System.arraycopy(lowPassAccel, 0, gravity, 0, 3);
+            }
+        } else if (type == Sensor.TYPE_GYROSCOPE) {
+            remap(event.values, tmp);
+            synchronized (gyro) {
+                gyro[0] = tmp[0]; gyro[1] = tmp[1]; gyro[2] = tmp[2];
+            }
+            hasGyro = true;
+        }
+        lastSensorTime = System.currentTimeMillis();
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) { }
+
+    /** Methods callable from JavaScript as window.FishingNative.xxx(). */
+    private class Bridge {
+
+        @JavascriptInterface
+        public String getSensors() {
+            float gx, gy, gz, wx, wy, wz;
+            synchronized (gravity) { gx = gravity[0]; gy = gravity[1]; gz = gravity[2]; }
+            synchronized (gyro) { wx = gyro[0]; wy = gyro[1]; wz = gyro[2]; }
+            boolean fresh = System.currentTimeMillis() - lastSensorTime < 1000;
+            return gx + "," + gy + "," + gz + "," + wx + "," + wy + "," + wz + ","
+                    + (hasGyro ? 1 : 0) + "," + (fresh ? 1 : 0);
+        }
+
+        @JavascriptInterface
+        public boolean hasVibrator() {
+            return vibrator != null && vibrator.hasVibrator();
+        }
+
+        @JavascriptInterface
+        public boolean hasAmplitudeControl() {
+            return vibrator != null && vibrator.hasAmplitudeControl();
+        }
+
+        @JavascriptInterface
+        public void vibrate(int ms, int amplitude) {
+            if (vibrator == null || ms <= 0) return;
+            int amp = Math.max(1, Math.min(255, amplitude));
+            try {
+                if (vibrator.hasAmplitudeControl()) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(ms, amp));
+                } else {
+                    // Without amplitude control, emulate weaker buzzes with shorter pulses.
+                    int scaled = Math.max(8, (int) (ms * Math.max(0.25f, amp / 255f)));
+                    vibrator.vibrate(VibrationEffect.createOneShot(scaled, VibrationEffect.DEFAULT_AMPLITUDE));
+                }
+            } catch (Exception ignored) { }
+        }
+
+        /** timings / amplitudes are comma-separated lists of equal length; amplitude 0 = pause. */
+        @JavascriptInterface
+        public void pattern(String timingsCsv, String ampsCsv) {
+            if (vibrator == null) return;
+            try {
+                String[] ts = timingsCsv.split(",");
+                String[] as = ampsCsv.split(",");
+                int n = Math.min(ts.length, as.length);
+                long[] timings = new long[n];
+                int[] amps = new int[n];
+                for (int i = 0; i < n; i++) {
+                    timings[i] = Long.parseLong(ts[i].trim());
+                    amps[i] = Math.max(0, Math.min(255, Integer.parseInt(as[i].trim())));
+                }
+                if (vibrator.hasAmplitudeControl()) {
+                    vibrator.vibrate(VibrationEffect.createWaveform(timings, amps, -1));
+                } else {
+                    for (int i = 0; i < n; i++) if (amps[i] > 0) amps[i] = 255;
+                    vibrator.vibrate(VibrationEffect.createWaveform(timings, amps, -1));
+                }
+            } catch (Exception ignored) { }
+        }
+
+        @JavascriptInterface
+        public void cancelVibration() {
+            if (vibrator != null) vibrator.cancel();
+        }
+
+        @JavascriptInterface
+        public String platform() {
+            return "android-" + Build.VERSION.SDK_INT;
+        }
+    }
+
+}
