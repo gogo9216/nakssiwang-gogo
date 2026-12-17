@@ -1,6 +1,7 @@
 // Procedural 3D fish: body lofted from elliptical cross-sections, painted canvas skin,
 // shaped fins, eyes, barbels and scutes. Swimming is a travelling wave in the vertex shader.
 import * as THREE from 'three';
+import { normalMapFrom, scaleHeightCanvas } from './textures.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 function mulberry32(a) {
@@ -423,9 +424,23 @@ function paintSkin(sp, seed) {
   return tex;
 }
 
+/** Shared colour of the water the fish is in; set by the world every time of day change. */
+export const WATER_TINT = { value: new THREE.Color('#2e5a5c') };
+
 // ------------------------------------------------------- shader patch (swim)
 export function patchSwim(material, uniforms) {
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaterTint = WATER_TINT;
+    shader.uniforms.uTintOn = uniforms.uTintOn;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float vWY;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWY = (modelMatrix * vec4(transformed, 1.0)).y;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vWY;\nuniform vec3 uWaterTint;\nuniform float uTintOn;')
+      .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+        if (uTintOn > 0.5 && vWY < -0.02) {
+          float k = 1.0 - exp(-(-vWY) * 1.1);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, uWaterTint * 0.7, k * 0.85);
+        }`);
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uAmp = uniforms.uAmp;
     shader.uniforms.uFreq = uniforms.uFreq;
@@ -442,7 +457,7 @@ export function patchSwim(material, uniforms) {
         transformed.x -= abs(uBend) * sw * sw * 0.15;`
       );
   };
-  material.customProgramCacheKey = () => 'swim1';
+  material.customProgramCacheKey = () => 'swim2';
 }
 
 // ------------------------------------------------------------ asset cache
@@ -550,7 +565,9 @@ function buildSpeciesAssets(sp) {
   }
 
   const skin = paintSkin(sp, hashStr(sp.id));
-  const assets = { P, body, fins, eyes, pupils, barbels, scutes, skin };
+  const sc = sp.pattern.scales !== undefined ? sp.pattern.scales : 0.8;
+  const scaleNormal = normalMapFrom(scaleHeightCanvas(sc), 2.2, false);
+  const assets = { P, body, fins, eyes, pupils, barbels, scutes, skin, scaleNormal };
   cache.set(sp.id, assets);
   return assets;
 }
@@ -564,30 +581,45 @@ export function createFish(sp, lengthCm) {
     uFreq: { value: 7 },
     uEel: { value: sp.swimEel || 0 },
     uBend: { value: 0 },
+    uTintOn: { value: 1 },
   };
-  const bodyMat = new THREE.MeshStandardMaterial({
+  // wet, slimy skin: clear coat over the pigment, scale relief, thin-film sheen on silvery fish
+  const bodyMat = new THREE.MeshPhysicalMaterial({
     map: A.skin,
-    roughness: sp.metallic ? 0.25 : 0.38,
-    metalness: sp.metallic ? 0.45 : 0.12,
+    normalMap: A.scaleNormal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: sp.metallic ? 0.32 : 0.5,
+    metalness: sp.metallic ? 0.5 : 0.08,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.12,
+    iridescence: sp.metallic ? 0.55 : 0.12,
+    iridescenceIOR: 1.6,
+    iridescenceThicknessRange: [180, 520],
+    sheen: 0.2,
+    sheenColor: new THREE.Color(sp.colors.belly),
     side: THREE.DoubleSide,
   });
-  const finMat = new THREE.MeshStandardMaterial({
+  const finMat = new THREE.MeshPhysicalMaterial({
     color: sp.colors.fin,
-    roughness: 0.55,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.2,
+    roughness: 0.45,
     metalness: 0.0,
     transparent: true,
     opacity: 0.82,
     side: THREE.DoubleSide,
     depthWrite: true,
   });
-  const eyeMat = new THREE.MeshStandardMaterial({ color: sp.id === 'koi' ? '#f8e0a0' : '#d8b84a', roughness: 0.15, metalness: 0.2 });
-  const pupilMat = new THREE.MeshStandardMaterial({ color: '#050505', roughness: 0.05, metalness: 0.0 });
+  const eyeMat = new THREE.MeshPhysicalMaterial({ color: sp.id === 'koi' ? '#f8e0a0' : '#d8b84a', roughness: 0.15, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.02 });
+  const pupilMat = new THREE.MeshPhysicalMaterial({ color: '#030303', roughness: 0.05, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.0 });
   for (const m of [bodyMat, finMat, eyeMat, pupilMat]) patchSwim(m, uniforms);
 
   const group = new THREE.Group();
   const inner = new THREE.Group(); // allows pitch/roll separate from heading
   group.add(inner);
-  inner.add(new THREE.Mesh(A.body, bodyMat));
+  const bodyMesh = new THREE.Mesh(A.body, bodyMat);
+  bodyMesh.castShadow = true;
+  inner.add(bodyMesh);
   inner.add(new THREE.Mesh(A.fins, finMat));
   inner.add(new THREE.Mesh(A.eyes, eyeMat));
   inner.add(new THREE.Mesh(A.pupils, pupilMat));

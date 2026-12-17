@@ -213,10 +213,14 @@
     #actionBtn.hot { width: 112px; height: 112px; }
     #prompt { font-size: 15px; }
   }
+  #setQuality { background:#1b2733; color:#e8eef4; border:1px solid #3b5166; border-radius:8px; padding:6px 8px; font-size:14px; }
+  #vignette { position:fixed; inset:0; pointer-events:none; z-index:1; background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.38) 100%); }
+  body.aquaOpen #vignette { display:none; }
 </style>
 </head>
 <body data-state="title">
 <canvas id="scene"></canvas>
+<div id="vignette"></div>
 
 <div id="hud">
   <div class="chip glass"><span id="sensorDot"></span><span id="clock">새벽 06:00</span></div>
@@ -292,6 +296,7 @@
     <div class="setRow"><span>🔊 효과음</span><input type="checkbox" id="setSound"></div>
     <div class="setRow"><span>🧭 모션 센서 조작</span><input type="checkbox" id="setSensors"></div>
     <div class="setRow"><span>휘두르기 민감도</span><input type="range" id="setSens" min="0.5" max="2" step="0.05"></div>
+    <div class="setRow"><span>그래픽 품질</span><select id="setQuality"><option value="high">높음 (반사·그림자)</option><option value="medium">중간</option><option value="low">낮음 (빠름)</option></select></div>
     <div class="setBtns">
       <button id="btnCalib">🎯 자세 보정</button>
       <button id="btnTestVib">📳 진동 테스트</button>

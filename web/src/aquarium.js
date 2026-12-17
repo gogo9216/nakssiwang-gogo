@@ -1,6 +1,7 @@
 // A glass fish tank where kept fish swim around. Rendered with the main renderer while open.
 import * as THREE from 'three';
 import { createFish, disposeFish } from './fishmodel.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { softCircleTexture } from './world.js';
 
 const TW = 4.2, TH = 2.3, TD = 2.0; // tank inner size
@@ -157,6 +158,7 @@ export class Aquarium {
     for (const f of this.fish) { this.scene.remove(f.group); disposeFish(f); }
     this.fish = records.map((rec, i) => {
       const f = createFish(rec.sp, rec.len);
+      f.uniforms.uTintOn.value = 0;
       const L = Math.min(1.35, Math.max(0.3, 0.32 + f.lenM * 0.45));
       f.group.scale.setScalar(L);
       f.dispLen = L;
@@ -243,7 +245,16 @@ export class Aquarium {
     c.lookAt(0, -0.1, 0);
   }
 
-  render(renderer) { renderer.render(this.scene, this.camera); }
+  render(renderer) {
+    if (!this.envRT) {
+      const pm = new THREE.PMREMGenerator(renderer);
+      this.envRT = pm.fromScene(new RoomEnvironment(), 0.04);
+      pm.dispose();
+      this.scene.environment = this.envRT.texture;
+      this.scene.environmentIntensity = 0.55;
+    }
+    renderer.render(this.scene, this.camera);
+  }
 }
 
 function mergeAll(geos) {

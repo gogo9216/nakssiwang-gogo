@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { World, CAMERA_POS, terrainHeight } from './world.js';
+import { World, CAMERA_POS, terrainHeight, QUALITY } from './world.js';
 import { LOCATIONS, locationById } from './locations.js';
 import { rollAffixes, appraise, tooltipHTML, fmtWeight } from './affixes.js';
 import { Aquarium } from './aquarium.js';
@@ -23,7 +23,7 @@ function defaultSave() {
   return {
     coins: 0, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
     loc: 'lake', unlocked: ['lake'], tank: [],
-    settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1 },
+    settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium' },
   };
 }
 function loadSave() {
@@ -45,9 +45,13 @@ function persist() {
 // ================================================================ renderer
 const canvas = $('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+const QNAME = QUALITY[save.settings.quality] ? save.settings.quality : 'medium';
+const Q = QUALITY[QNAME];
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q.pixelRatio));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMappingExposure = 0.95;
+renderer.shadowMap.enabled = Q.shadows;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 1200);
 camera.rotation.order = 'YXZ';
@@ -63,7 +67,7 @@ window.addEventListener('resize', () => { resize(); if (typeof aquarium !== 'und
 resize();
 
 const TANK_MAX = 12;
-let world = new World(scene, locationById(save.loc));
+let world = new World(scene, locationById(save.loc), renderer, QNAME);
 // soft fill light from the viewer so fish facing the camera are never pitch black
 const fill = new THREE.DirectionalLight(0xffffff, 0.5);
 scene.add(fill, fill.target);
@@ -1135,7 +1139,7 @@ function travel(id) {
     const hour = world.hour;
     world.dispose();
     save.loc = id;
-    world = new World(scene, loc);
+    world = new World(scene, loc, renderer, QNAME);
     world.setHour(hour);
     window.__debug.world = world;
     for (const f of ambient) { scene.remove(f.group); disposeFish(f); }
@@ -1243,6 +1247,7 @@ function renderSettings() {
   $('setSound').checked = s.sound;
   $('setSensors').checked = s.sensors;
   $('setSens').value = s.sens;
+  $('setQuality').value = QNAME;
   const on = sensorsOn();
   $('sensorStatus').textContent = on ? `✅ 모션 센서 감지됨 (${input.mode === 'native' ? '안드로이드 네이티브' : '브라우저'})` : '⚠ 모션 센서를 찾을 수 없어 터치 조작을 사용합니다';
 }
@@ -1252,6 +1257,11 @@ $('setVibStr').addEventListener('change', () => { persist(); Haptics.buzz(120, 2
 $('setSound').addEventListener('change', (e) => { save.settings.sound = e.target.checked; applySettings(); persist(); });
 $('setSensors').addEventListener('change', (e) => { save.settings.sensors = e.target.checked; applySettings(); persist(); renderSettings(); });
 $('setSens').addEventListener('input', (e) => { save.settings.sens = +e.target.value; applySettings(); persist(); });
+$('setQuality').addEventListener('change', (e) => {
+  save.settings.quality = e.target.value;
+  persist();
+  location.reload();
+});
 $('btnCalib').addEventListener('click', () => { input.calibrate(); toast('현재 자세를 기준으로 보정했어요', 1.6, 'good'); Haptics.tick(); });
 $('btnRest').addEventListener('click', () => {
   world.setHour(world.hour + 3);
@@ -1292,7 +1302,26 @@ function frame(now) {
     aquarium.update(dt);
     aquarium.render(renderer);
   } else {
+    world.prerender(renderer, camera);
     renderer.render(scene, camera);
+  }
+  watchFps(dt);
+}
+
+// drop the graphics quality one step if the phone cannot keep up
+let fpsT = 0, fpsN = 0, slowStreak = 0;
+function watchFps(dt) {
+  if (G.panel !== null || document.hidden) return;
+  fpsT += dt; fpsN++;
+  if (fpsT < 4) return;
+  const fps = fpsN / fpsT;
+  fpsT = 0; fpsN = 0;
+  slowStreak = fps < 26 ? slowStreak + 1 : 0;
+  if (slowStreak >= 2 && ['title', 'ready', 'waiting'].includes(G.state) && QNAME !== 'low' && !save.settings.qualityLocked && !window.__debug.noAutoQuality) {
+    save.settings.quality = QNAME === 'high' ? 'medium' : 'low';
+    save.settings.qualityLocked = true; // only once, so the player's later choice sticks
+    persist();
+    location.reload();
   }
 }
 setState('title');
