@@ -6,6 +6,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { createFish, disposeFish } from './fishmodel.js';
 import { noiseCanvas, normalMapFrom } from './textures.js';
 import { AQUA, aquaPatch } from './aquashader.js';
+import { buildPlants, updateFloaters } from './plants.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 
 const TW = 4.2, TH = 2.3, TD = 2.0; // tank inner size
 const BOT = -TH / 2; // tank floor (glass bottom)
@@ -111,6 +113,38 @@ function woodTexture(dark, planks, seed) {
   return c;
 }
 
+function rockTextures() {
+  const S = 512, r = rnd(31);
+  const n = noiseCanvas(S, 33, 6, 6);
+  const g = n.getContext('2d');
+  // pits, grains, lichen specks and fine cracks
+  for (let i = 0; i < 9000; i++) {
+    const v = Math.round(r() < 0.5 ? 40 + r() * 60 : 170 + r() * 80);
+    g.fillStyle = `rgba(${v},${v},${v},${0.2 + r() * 0.4})`;
+    g.fillRect(r() * S, r() * S, 1 + r() * 2, 1 + r() * 2);
+  }
+  g.lineCap = 'round';
+  for (let i = 0; i < 40; i++) {
+    let x = r() * S, y = r() * S;
+    g.strokeStyle = `rgba(20,20,20,${0.25 + r() * 0.35})`;
+    g.lineWidth = 0.6 + r() * 1.4;
+    g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 8; k++) { x += (r() - 0.5) * 30; y += (r() - 0.5) * 30; g.lineTo(x, y); }
+    g.stroke();
+  }
+  const height = canvas(S, S);
+  height.getContext('2d').drawImage(n, 0, 0);
+  const img = g.getImageData(0, 0, S, S);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 140 + img.data[i] * 0.45;
+    img.data[i] = v; img.data[i + 1] = v * 0.98; img.data[i + 2] = v * 0.94;
+  }
+  g.putImageData(img, 0, 0);
+  const normal = normalMapFrom(height, 4);
+  normal.repeat.set(2, 2);
+  return { map: tex(n, [2, 2]), normal };
+}
+
 function plasterTexture() {
   const c = noiseCanvas(256, 41, 6, 4);
   const g = c.getContext('2d');
@@ -159,22 +193,6 @@ function barkTexture() {
   return tex(c, [3, 1]);
 }
 
-function leafTexture() {
-  const W = 128, H = 256;
-  const c = canvas(W, H), g = c.getContext('2d');
-  const gr = g.createLinearGradient(0, 0, W, 0);
-  gr.addColorStop(0, '#9a9a9a'); gr.addColorStop(0.5, '#ffffff'); gr.addColorStop(1, '#9a9a9a');
-  g.fillStyle = gr; g.fillRect(0, 0, W, H);
-  g.strokeStyle = 'rgba(255,255,230,0.9)'; g.lineWidth = 3;
-  g.beginPath(); g.moveTo(W / 2, 0); g.lineTo(W / 2, H); g.stroke();
-  g.strokeStyle = 'rgba(255,255,220,0.45)'; g.lineWidth = 1.2;
-  for (let y = 10; y < H; y += 14) {
-    for (const d of [-1, 1]) {
-      g.beginPath(); g.moveTo(W / 2, y); g.quadraticCurveTo(W / 2 + d * W * 0.25, y + 10, W / 2 + d * W * 0.5, y + 26); g.stroke();
-    }
-  }
-  return tex(c, [1, 1]);
-}
 
 function bubbleTexture() {
   const S = 64;
@@ -201,48 +219,7 @@ function speckTexture() {
 }
 
 // ---------------------------------------------------------------- geometry helpers
-/** A leaf / blade as a folded strip along +y that bends toward +z. */
-function leafGeo({ len, wid, segs = 10, profile, bend = 0.3, fold = 0.2, twist = 0 }) {
-  const pos = [], uv = [], idx = [];
-  for (let j = 0; j <= segs; j++) {
-    const t = j / segs;
-    const w = wid * profile(t);
-    const a = twist * t;
-    const y = len * t * (1 - 0.3 * bend * t * t);
-    const z = len * bend * t * t * 0.7;
-    for (let i = 0; i < 3; i++) {
-      const s = i - 1;
-      const x0 = (s * w) / 2, z0 = i === 1 ? -fold * w : 0;
-      const x = x0 * Math.cos(a) - z0 * Math.sin(a), zz = x0 * Math.sin(a) + z0 * Math.cos(a);
-      pos.push(x, y, z + zz);
-      uv.push(i / 2, t);
-    }
-  }
-  for (let j = 0; j < segs; j++) {
-    for (let i = 0; i < 2; i++) {
-      const a = j * 3 + i, b = a + 1, c2 = a + 3, d = a + 4;
-      idx.push(a, b, c2, b, d, c2);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
 
-function colorize(g, fn) {
-  const n = g.attributes.position.count;
-  const col = new Float32Array(n * 3);
-  const c = new THREE.Color();
-  for (let i = 0; i < n; i++) {
-    fn(c, g.attributes.uv.getY(i), g.attributes.position.getY(i));
-    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return g;
-}
 
 function lumpyRock(r, seed, base) {
   const R = rnd(seed);
@@ -291,6 +268,35 @@ function taperedTube(points, r0, r1, radial = 8) {
   g.computeVertexNormals();
   return g;
 }
+
+const TIR_SHADER = {
+  name: 'TIRShader',
+  uniforms: {
+    color: { value: null },
+    tDiffuse: { value: null },
+    textureMatrix: { value: null },
+    uTime: { value: 0 },
+  },
+  vertexShader: `uniform mat4 textureMatrix; varying vec4 vUv; varying vec3 vW;
+    void main() {
+      vUv = textureMatrix * vec4(position, 1.0);
+      vW = (modelMatrix * vec4(position, 1.0)).xyz;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; varying vec4 vUv; varying vec3 vW;
+    void main() {
+      vec2 off = vec2(sin(vW.x * 9.0 + uTime * 1.3) + sin(vW.z * 13.0 - uTime * 1.1),
+                      cos(vW.z * 8.0 + uTime * 1.2) + sin(vW.x * 11.0 + uTime)) * 0.0009 * vUv.w;
+      vec3 refl = texture2DProj(tDiffuse, vec4(vUv.xy + off, vUv.zw)).rgb;
+      vec3 V = normalize(cameraPosition - vW);
+      float tir = smoothstep(0.28, 0.4, 1.0 - abs(V.y));
+      // inside the critical angle you look out through the surface at the lamp
+      vec3 col = mix(vec3(0.75, 0.9, 0.95) * 0.55, refl * 0.92, tir);
+      gl_FragColor = vec4(col, mix(0.3, 0.93, tir));
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+};
 
 // ================================================================ Aquarium
 export class Aquarium {
@@ -412,7 +418,8 @@ export class Aquarium {
     skirt(ex, ez, ex, -ez);
 
     // ---------------------------------------------------------- hardscape
-    const rockMat = aquaPatch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }));
+    const rt = rockTextures();
+    const rockMat = aquaPatch(new THREE.MeshStandardMaterial({ vertexColors: true, map: rt.map, normalMap: rt.normal, normalScale: new THREE.Vector2(1.4, 1.4), roughness: 0.9 }));
     const rocks = [
       [-1.45, -0.5, 0.42, '#7b766c'], [-1.0, -0.7, 0.26, '#6f6a62'], [-1.75, 0.05, 0.2, '#837c70'],
       [1.3, -0.5, 0.5, '#76726a'], [0.75, -0.72, 0.24, '#6a665e'], [1.8, 0.2, 0.18, '#8a8378'], [0.25, 0.35, 0.12, '#7e786e'],
@@ -437,79 +444,21 @@ export class Aquarium {
 
     // ---------------------------------------------------------- plants
     const R = rnd(77);
-    const leafTex = leafTexture();
-    const plantGeos = [];
-    const base = new THREE.Color(), tip = new THREE.Color();
-    // vallisneria-like ribbons along the back
-    const valClumps = [[-1.75, -0.65, 22], [-0.75, -0.8, 14], [1.85, -0.65, 18], [0.1, -0.85, 16], [1.0, -0.85, 12]];
-    for (const [cx, cz, n] of valClumps) {
-      for (let i = 0; i < n; i++) {
-        const x = cx + (R() - 0.5) * 0.35, z = cz + (R() - 0.5) * 0.2;
-        const len = Math.min(SURF - sandY(x, z) - 0.05, 0.9 + R() * 1.1);
-        const g = leafGeo({ len, wid: 0.035 + R() * 0.02, segs: 14, profile: (t) => 0.15 + 0.85 * (1 - t ** 3), bend: 0.12 + R() * 0.3, fold: 0.15, twist: (R() - 0.5) * 2.4 });
-        g.rotateY(R() * Math.PI * 2);
-        g.translate(x, sandY(x, z) - 0.02, z);
-        const h = 0.27 + R() * 0.06;
-        plantGeos.push(colorize(g, (c, t) => c.setHSL(h, 0.55, 0.16 + t * 0.2)));
-      }
-    }
-    // broad-leaf rosettes (sword plants)
-    for (const [cx, cz, sz] of [[-0.75, -0.25, 1], [1.55, 0.05, 0.75], [0.55, -0.15, 0.6]]) {
-      const n = 16;
-      for (let i = 0; i < n; i++) {
-        const g = leafGeo({
-          len: (0.45 + R() * 0.35) * sz, wid: 0.15 * sz, segs: 12,
-          profile: (t) => (t < 0.32 ? 0.07 : Math.pow(Math.sin(Math.PI * (t - 0.32) / 0.68), 0.75)),
-          bend: 0.55 + R() * 0.5, fold: 0.18,
-        });
-        g.rotateY((i / n) * Math.PI * 2 + R() * 0.4);
-        g.translate(cx, sandY(cx, cz) - 0.02, cz);
-        const h = 0.24 + R() * 0.07;
-        plantGeos.push(colorize(g, (c, t) => c.setHSL(h, 0.6, 0.13 + t * 0.22)));
-      }
-    }
-    // red stem plants
-    for (let i = 0; i < 14; i++) {
-      const x = -1.25 + (R() - 0.5) * 0.4, z = -0.15 + (R() - 0.5) * 0.25;
-      const y0 = sandY(x, z), len = 0.7 + R() * 0.6;
-      const stem = leafGeo({ len, wid: 0.012, segs: 8, profile: () => 1, bend: 0.08, fold: 0 });
-      stem.translate(x, y0, z);
-      plantGeos.push(colorize(stem, (c, t) => c.setHSL(0.05, 0.5, 0.2 + t * 0.1)));
-      for (let h = 0.12; h < len; h += 0.07) {
-        for (const d of [0, Math.PI]) {
-          const lg = leafGeo({ len: 0.09 + (h / len) * 0.03, wid: 0.045, segs: 4, profile: (t) => Math.sin(Math.PI * Math.min(1, t * 1.1)) + 0.05, bend: 0.8, fold: 0.1 });
-          lg.rotateX(0.9);
-          lg.rotateY(d + h * 9);
-          lg.translate(x, y0 + h, z + (h / len) * len * 0.08 * 0.7 * (h / len));
-          const top = h / len;
-          plantGeos.push(colorize(lg, (c) => c.setHSL(0.02 + (1 - top) * 0.2, 0.6, 0.22 + top * 0.12)));
-        }
-      }
-    }
-    const plantMat = aquaPatch(new THREE.MeshStandardMaterial({ map: leafTex, vertexColors: true, side: THREE.DoubleSide, roughness: 0.55 }), { sway: true, glow: 0.16 });
-    plantMat.shadowSide = THREE.DoubleSide;
-    const plants = new THREE.Mesh(mergeGeometries(plantGeos), plantMat);
-    plants.castShadow = true;
-    plants.receiveShadow = true;
-    s.add(plants);
+    const plantSet = buildPlants({
+      sandY, SURF, BOT, TW, TD, lite,
+      anubiasSpots: [
+        [-1.45, sandY(-1.45, -0.5) + 0.3, -0.32, 7], [1.3, sandY(1.3, -0.5) + 0.36, -0.28, 9], [0.75, sandY(0.75, -0.72) + 0.16, -0.6, 4],
+      ],
+      fernSpots: [[-0.3, BOT + 0.52, -0.52, 8], [0.12, BOT + 0.88, -0.64, 6], [0.62, BOT + 0.56, -0.36, 5]],
+      carpetPatches: [[-0.35, 0.5, 0.65], [0.85, 0.55, 0.5], [-1.5, 0.6, 0.4], [1.75, 0.62, 0.32], [0.25, 0.68, 0.4]],
+    });
+    s.add(plantSet.group);
+    this.floaters = plantSet.floaters;
 
-    // moss carpet in the foreground and gravel
-    const mossN = lite ? 450 : 1300;
-    const moss = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.026, 1), aquaPatch(new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true })), mossN);
+    // loose gravel in the foreground
     const gravelN = lite ? 160 : 420;
     const gravel = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.03, 1), aquaPatch(new THREE.MeshStandardMaterial({ roughness: 0.6 })), gravelN);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc3 = new THREE.Vector3(), v3 = new THREE.Vector3(), c = new THREE.Color();
-    const patches = [[-0.3, 0.45, 0.6], [0.9, 0.5, 0.45], [-1.5, 0.55, 0.35], [1.7, 0.6, 0.3]];
-    for (let i = 0; i < mossN; i++) {
-      const pt = patches[i % patches.length];
-      const a = R() * 6.28, d = Math.sqrt(R()) * pt[2];
-      const x = pt[0] + Math.cos(a) * d, z = Math.min(TD / 2 - 0.05, pt[1] + Math.sin(a) * d * 0.5);
-      const k = 0.6 + R() * 0.9;
-      q.setFromEuler(new THREE.Euler(R(), R() * 6, R()));
-      m4.compose(v3.set(x, sandY(x, z) + 0.005, z), q, sc3.set(k * 1.3, k * 0.5 + R() * 0.3, k * 1.3));
-      moss.setMatrixAt(i, m4);
-      moss.setColorAt(i, c.setHSL(0.22 + R() * 0.09, 0.45 + R() * 0.2, 0.06 + R() * 0.08));
-    }
     const gcols = ['#d8d0c0', '#8a8278', '#5d554c', '#b49a78', '#e8e4da', '#6e5a48'];
     for (let i = 0; i < gravelN; i++) {
       const x = (R() - 0.5) * (TW - 0.1), z = TD / 2 - 0.05 - R() * R() * 1.2;
@@ -519,7 +468,8 @@ export class Aquarium {
       gravel.setMatrixAt(i, m4);
       gravel.setColorAt(i, c.set(gcols[Math.floor(R() * gcols.length)]));
     }
-    for (const im of [moss, gravel]) { im.receiveShadow = true; s.add(im); }
+    gravel.receiveShadow = true;
+    s.add(gravel);
 
     // ---------------------------------------------------------- equipment
     const glassM = new THREE.MeshPhysicalMaterial({ color: '#e8f6f8', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.25, clearcoat: 1 });
@@ -556,6 +506,19 @@ export class Aquarium {
     surf.position.y = SURF;
     surf.renderOrder = 6;
     s.add(surf);
+    this.surfTop = surf;
+    // seen from below, the surface mirrors the tank (total internal reflection beyond ~49 deg)
+    if (!lite) {
+      this.tir = new Reflector(new THREE.PlaneGeometry(TW - 0.01, TD - 0.01), {
+        textureWidth: 512, textureHeight: 512, clipBias: 0.003, shader: TIR_SHADER,
+      });
+      this.tir.material.transparent = true;
+      this.tir.material.depthWrite = false;
+      this.tir.rotation.x = Math.PI / 2; // faces down
+      this.tir.position.y = SURF;
+      this.tir.renderOrder = 6;
+      s.add(this.tir);
+    }
     // meniscus line where the water meets the glass
     const menM = new THREE.MeshBasicMaterial({ color: '#dff6ff', transparent: true, opacity: 0.35, depthWrite: false });
     for (const [w, x, z, ry] of [[TW, 0, TD / 2 - 0.003, 0], [TW, 0, -TD / 2 + 0.003, 0], [TD, -TW / 2 + 0.003, 0, Math.PI / 2], [TD, TW / 2 - 0.003, 0, Math.PI / 2]]) {
@@ -720,6 +683,7 @@ export class Aquarium {
     this.time += dt;
     AQUA.uAquaTime.value = this.time;
     this.ripple.offset.set(this.time * 0.02, this.time * 0.013);
+    updateFloaters(this.floaters, this.time, SURF, TW, TD);
     for (const f of this.fish) {
       const d = f.data;
       const p = f.group.position;
@@ -770,6 +734,12 @@ export class Aquarium {
     // light shafts turn to face the viewer
     for (const r of this.rays.children) r.rotation.y = this.yaw;
     AQUA.uAquaStart.value = this.tankBox.distanceToPoint(c.position);
+    if (this.tir) {
+      const below = c.position.y < SURF;
+      this.tir.visible = below;
+      this.surfTop.visible = !below;
+      this.tir.material.uniforms.uTime.value = this.time;
+    }
   }
 
   render(renderer) {
@@ -781,6 +751,11 @@ export class Aquarium {
       this.scene.environmentIntensity = 0.35;
     }
     const sz = renderer.getDrawingBufferSize(this._sz || (this._sz = new THREE.Vector2()));
+    if (this.tir) {
+      const tw = Math.max(256, Math.floor(sz.x * 0.5)), th = Math.max(128, Math.floor(sz.y * 0.5));
+      const rt = this.tir.getRenderTarget();
+      if (rt.width !== tw || rt.height !== th) rt.setSize(tw, th);
+    }
     this.bubbleU.uScale.value = sz.y / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
     renderer.render(this.scene, this.camera);
   }

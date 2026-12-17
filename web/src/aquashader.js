@@ -52,11 +52,13 @@ export function aquaPatch(mat, opts = {}) {
   mat.onBeforeCompile = (sh) => {
     bindAqua(sh);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vAquaW;\nuniform float uAquaTime;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vAquaW;\nuniform float uAquaTime;' + (opts.sway ? '\nattribute vec2 aSway;' : ''))
       .replace('#include <begin_vertex>', opts.sway ? `vec3 transformed = vec3(position);
-         float k = max(position.y + 1.0, 0.0);
-         transformed.x += sin(uAquaTime * 1.2 + position.x * 4.0 + position.z * 3.0) * 0.05 * k * k;
-         transformed.z += cos(uAquaTime * 0.9 + position.x * 3.0) * 0.035 * k * k;` : '#include <begin_vertex>')
+         float hh = max(position.y - aSway.x, 0.0);
+         float ph = aSway.x * 37.0 + position.x * 0.8 + position.z * 0.6;
+         float amp = aSway.y * hh * hh;
+         transformed.x += sin(uAquaTime * 1.05 + ph + hh * 2.2) * amp;
+         transformed.z += cos(uAquaTime * 0.8 + ph * 1.3 + hh * 1.6) * amp * 0.7;` : '#include <begin_vertex>')
       .replace('#include <project_vertex>', `#include <project_vertex>
         {
           vec4 aw = vec4(transformed, 1.0);
@@ -68,7 +70,7 @@ export function aquaPatch(mat, opts = {}) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vAquaW;' + AQUA_PARS.replace('uniform float uAquaTime;', 'uniform float uAquaTime;'))
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + AQUA_EMISSIVE +
-        (opts.glow ? `\ntotalEmissiveRadiance += diffuseColor.rgb * ${opts.glow.toFixed(2)};` : ''))
+        (opts.glow ? `\ntotalEmissiveRadiance += diffuseColor.rgb * ${opts.glow.toFixed(2)} * (0.3 + 0.7 * clamp((vAquaW.y - uAquaSurf + 2.2) / 2.2, 0.0, 1.0));` : ''))
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>' + AQUA_FOG);
   };
   mat.customProgramCacheKey = () => 'aqua' + (opts.sway ? 's' : '') + (opts.glow || 0);
