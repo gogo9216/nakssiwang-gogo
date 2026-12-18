@@ -10,6 +10,7 @@ import { Input } from './input.js';
 import { Haptics } from './haptics.js';
 import { Avatar } from './avatar.js';
 import { DECOR, decorById } from './decor.js';
+import { LEGENDS, LEGEND_FISH, distKm, bearingWord, koreaMapSVG } from './legend.js';
 import { Sound } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -41,6 +42,8 @@ function loadSave() {
   return { ...defaultSave(), testBonus: 1 };
 }
 const save = loadSave();
+// GPS state for the legend areas (see the GPS legends section)
+const geo = { pos: null, acc: 0, status: 'idle', here: null, announced: null };
 if (!save.testBonus) { save.testBonus = 1; save.coins += TEST_COINS; }
 function persist() {
   save.hour = world.hour;
@@ -313,7 +316,7 @@ function randomLength(sp, bias = 1.7) {
 function localSpecies() { return SPECIES.filter((s) => s.locs.includes(save.loc)); }
 const ambient = [];
 function addAmbient() {
-  const sp = weightedPick(localSpecies(), (s) => Math.pow(RARITY[s.rarity].weight, 0.75) * (isActiveHour(s, world.hour) ? 1 : 0.3));
+  const sp = weightedPick(localSpecies(), (s) => (LEGEND_FISH.has(s.id) && !(legendHere() && legendHere().fish === s.id) ? 0 : 1) * Math.pow(RARITY[s.rarity].weight, 0.75) * (isActiveHour(s, world.hour) ? 1 : 0.3));
   const f = createFish(sp, randomLength(sp));
   const p = pickLakePoint(-2.2);
   f.group.position.set(p.x, sp.shape.flat ? -2 : rand(-1.4, -0.6), p.z);
@@ -483,6 +486,12 @@ function pickSpecies() {
     w *= sp.zone === (G.fishZone || G.zone) ? 1.9 : 0.65;
     const B = SPOT.def.bonus || {};
     if (B.rare && sp.rarity >= 3) w *= B.rare;
+    // legendary fish only bite where the player really is (GPS)
+    if (LEGEND_FISH.has(sp.id)) {
+      const L = legendHere();
+      if (!L || L.fish !== sp.id) return 0;
+      w *= sp.rarity >= 5 ? 10 : 5; // worth the trip
+    }
     if (save.rod < sp.minRod) w *= 0.45;
     return w;
   });
@@ -1241,6 +1250,7 @@ $('startBtn').addEventListener('click', async () => {
     }
   } catch (e) { /* ignore */ }
   $('title').classList.add('hide');
+  startGPS();
   setTimeout(() => {
     input.calibrate();
     setState('ready');
@@ -1257,6 +1267,7 @@ function openPanel(id) {
   if (id === 'panelShop') renderShop();
   if (id === 'panelSettings') renderSettings();
   if (id === 'panelMap') renderMap();
+  if (id === 'panelLegend') renderLegend();
   if (id === 'panelSpot') renderSpots();
   sound.click(0.08, 1800);
 }
@@ -1270,6 +1281,100 @@ $('btnDex').addEventListener('click', () => openPanel('panelDex'));
 $('btnShop').addEventListener('click', () => openPanel('panelShop'));
 $('btnSettings').addEventListener('click', () => openPanel('panelSettings'));
 $('btnMap').addEventListener('click', () => openPanel('panelMap'));
+
+// ================================================================= GPS legends
+// where the player really is: from the phone's GPS, or a forced position for development
+function myPos() { return save.devLoc ? { lat: save.devLoc.lat, lon: save.devLoc.lon } : geo.pos; }
+/** the legend area the player is standing in, if any */
+function legendHere() { return geo.here; }
+function startGPS() {
+  if (geo.status === 'on' || geo.status === 'asking') return;
+  geo.status = 'asking';
+  if (window.FishingNative && window.FishingNative.startLocation) {
+    window.FishingNative.startLocation();
+  } else if (navigator.geolocation) {
+    navigator.geolocation.watchPosition(
+      (p) => window.onNativeLocation(p.coords.latitude, p.coords.longitude, p.coords.accuracy),
+      (e) => window.onNativeLocationStatus(e.code === 1 ? 'denied' : 'off'),
+      { enableHighAccuracy: true, maximumAge: 30000, timeout: 30000 });
+  } else geo.status = 'unavailable';
+}
+window.onNativeLocationStatus = (st) => { geo.status = st; if (G.panel === 'panelLegend') renderLegend(); };
+window.onNativeLocation = (lat, lon, acc) => {
+  geo.pos = { lat, lon }; geo.acc = acc; geo.status = 'on';
+  checkLegend();
+};
+function checkLegend() {
+  const me = myPos();
+  let here = null;
+  if (me) for (const L of LEGENDS) if (distKm(me, L) <= L.r) { here = L; break; }
+  geo.here = here;
+  const chip = $('legendChip');
+  chip.classList.toggle('show', !!here);
+  if (here) chip.textContent = `📍 ${here.name}${save.devLoc ? ' 🛠' : ''}`;
+  if (here && geo.announced !== here.id) {
+    geo.announced = here.id;
+    announceLegend(here);
+  } else if (!here) geo.announced = null;
+  if (G.panel === 'panelLegend') renderLegend();
+}
+function announceLegend(L) {
+  const sp = SPECIES.find((x) => x.id === L.fish);
+  const loc = locationById(L.loc);
+  const known = !!save.log[sp.id];
+  const el = $('legendBanner');
+  el.innerHTML = `<div class="lbT">📍 전설의 땅에 들어왔어요</div>
+    <div class="lbN">${L.name}</div>
+    <div class="lbS">이곳에서는 <b style="color:${RARITY[sp.rarity].color}">${known ? sp.name : '전설의 물고기'}</b>(${RARITY[sp.rarity].name})를 낚을 수 있어요!<br>
+    <small>${L.story}</small><br>${save.loc === L.loc ? `<b>지금 여기 ${loc.icon} ${loc.name}에서 바로 노려보세요</b>` : `<b>🗺️ ${loc.icon} ${loc.name}(으)로 가서 낚시하세요</b>`}</div>
+    <button id="lbOk" class="d4btn gold">좋아요</button>`;
+  el.classList.add('show');
+  $('lbOk').onclick = () => el.classList.remove('show');
+  setTimeout(() => el.classList.remove('show'), 12000);
+  Haptics.pattern([[60, 180], [80, 0], [60, 180], [80, 0], [160, 255]]);
+  sound.fanfare(5);
+}
+function renderLegend() {
+  const me = myPos();
+  $('legendMap').innerHTML = koreaMapSVG(me, geo.here, 300);
+  const st = save.devLoc ? `🛠 개발용 강제 위치 사용 중 (${save.devLoc.name})`
+    : geo.status === 'on' ? `🛰️ GPS 연결됨 · 정확도 약 ${Math.round(geo.acc)}m`
+    : geo.status === 'denied' ? '⚠ 위치 권한이 거부됐어요. 휴대폰 설정 > 앱 > 낚시왕고고 > 권한에서 위치를 허용해 주세요'
+    : geo.status === 'off' ? '⚠ 휴대폰의 위치(GPS)가 꺼져 있어요'
+    : geo.status === 'unavailable' ? '⚠ 이 기기에서는 위치를 알 수 없어요'
+    : '🛰️ 위치를 찾는 중…';
+  $('legendStatus').innerHTML = st + (geo.status !== 'on' && !save.devLoc ? ' <button id="lgRetry" class="mini">다시 시도</button>' : '');
+  const rb = $('lgRetry');
+  if (rb) rb.onclick = () => { geo.status = 'idle'; startGPS(); renderLegend(); };
+  const list = $('legendList');
+  list.innerHTML = '';
+  for (const L of LEGENDS) {
+    const sp = SPECIES.find((x) => x.id === L.fish);
+    const loc = locationById(L.loc);
+    const d = me ? distKm(me, L) : null;
+    const inside = geo.here && geo.here.id === L.id;
+    const known = !!save.log[sp.id];
+    const el = document.createElement('div');
+    el.className = 'lgItem' + (inside ? ' inside' : '');
+    el.innerHTML = `<div class="lgName">${inside ? '✅ ' : ''}${L.name}</div>
+      <div class="lgFish" style="color:${RARITY[sp.rarity].color}">${known ? sp.name : '???'} · ${RARITY[sp.rarity].name} · ${loc.icon} ${loc.name}</div>
+      <div class="lgDist">${inside ? '<b>지금 이 지역 안에 있어요!</b>' : d === null ? '거리 알 수 없음' : `${d < 10 ? d.toFixed(1) : Math.round(d).toLocaleString()}km · ${bearingWord(me, L)}쪽 (반경 ${L.r}km 안에서 출현)`}</div>`;
+    const b = document.createElement('button');
+    b.className = 'devBtn';
+    b.textContent = '🛠 여기로 강제 이동';
+    b.onclick = () => {
+      save.devLoc = { lat: L.lat, lon: L.lon, name: L.name };
+      persist(); geo.announced = null; checkLegend(); renderLegend();
+    };
+    el.appendChild(b);
+    list.appendChild(el);
+  }
+  const reset = $('devReal');
+  reset.style.display = save.devLoc ? '' : 'none';
+}
+$('devReal').addEventListener('click', () => { delete save.devLoc; persist(); geo.announced = null; checkLegend(); renderLegend(); startGPS(); });
+$('btnLegend').addEventListener('click', () => { startGPS(); openPanel('panelLegend'); });
+$('legendChip').addEventListener('click', () => openPanel('panelLegend'));
 $('btnAqua').addEventListener('click', () => openAquarium());
 document.querySelectorAll('.panel .close').forEach((b) => b.addEventListener('click', closePanel));
 window.onAndroidBack = () => {
@@ -1282,45 +1387,65 @@ window.onNativePause = () => { sound.suspend(); Haptics.stop(); persist(); };
 window.onNativeResume = () => { if (save.settings.sound) sound.resume(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) { persist(); Haptics.stop(); } });
 
-// fish thumbnails rendered once with a small offscreen renderer
-const thumbs = {};
-function makeThumbs() {
-  if (Object.keys(thumbs).length) return;
-  const c = document.createElement('canvas');
-  c.width = 240; c.height = 120;
-  let r;
-  try {
-    r = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true });
-  } catch (e) { return; }
-  r.toneMapping = THREE.ACESFilmicToneMapping;
-  r.setClearColor(0x000000, 0);
-  const s = new THREE.Scene();
-  s.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.4));
-  const dl = new THREE.DirectionalLight(0xffffff, 2.2);
-  dl.position.set(0.4, 1, 1);
-  s.add(dl);
-  const cm = new THREE.PerspectiveCamera(30, 2, 0.1, 10);
-  cm.position.set(0, 0.05, 2.1);
-  cm.lookAt(0, 0, 0);
-  for (const sp of SPECIES) {
-    const f = createFish(sp, 100);
-    f.group.scale.setScalar(1.05);
-    f.group.rotation.y = Math.PI; // head to the left
-    f.group.rotation.x = 0.12;
-    f.inner.rotation.x = f.showRotX;
-    f.uniforms.uAmp.value = 0.03;
-    s.add(f.group);
-    r.render(s, cm);
-    thumbs[sp.id] = c.toDataURL('image/png');
-    s.remove(f.group);
-    disposeFish(f);
+// fish thumbnails: drawn a few at a time in the background and kept in local storage, so the
+// encyclopedia opens at once (it used to draw every species in one go on first open)
+const THUMB_KEY = 'nakssiwang-thumbs-v2-' + SPECIES.length;
+const thumbs = (() => { try { return JSON.parse(localStorage.getItem(THUMB_KEY)) || {}; } catch (e) { return {}; } })();
+const thumbGen = { r: null, s: null, cm: null, c: null, t: 0, failed: false };
+function thumbsMissing() { return SPECIES.filter((sp) => !thumbs[sp.id]); }
+function thumbStep() {
+  const todo = thumbsMissing();
+  if (!todo.length || thumbGen.failed) return false;
+  const T = thumbGen;
+  if (!T.r) {
+    T.c = document.createElement('canvas');
+    T.c.width = 240; T.c.height = 120;
+    try {
+      T.r = new THREE.WebGLRenderer({ canvas: T.c, alpha: true, antialias: true, preserveDrawingBuffer: true });
+    } catch (e) { T.failed = true; return false; }
+    T.r.toneMapping = THREE.ACESFilmicToneMapping;
+    T.r.setClearColor(0x000000, 0);
+    T.s = new THREE.Scene();
+    T.s.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.4));
+    const dl = new THREE.DirectionalLight(0xffffff, 2.2);
+    dl.position.set(0.4, 1, 1);
+    T.s.add(dl);
+    T.cm = new THREE.PerspectiveCamera(30, 2, 0.1, 10);
+    T.cm.position.set(0, 0.05, 2.1);
+    T.cm.lookAt(0, 0, 0);
   }
-  r.dispose();
-  r.forceContextLoss();
+  const sp = todo[0];
+  const f = createFish(sp, 100);
+  f.group.scale.setScalar(1.05);
+  f.group.rotation.y = Math.PI; // head to the left
+  f.group.rotation.x = 0.12;
+  f.inner.rotation.x = f.showRotX;
+  f.uniforms.uAmp.value = 0.03;
+  T.s.add(f.group);
+  T.r.render(T.s, T.cm);
+  thumbs[sp.id] = T.c.toDataURL('image/webp', 0.85);
+  T.s.remove(f.group);
+  disposeFish(f);
+  const img = document.querySelector(`#dexGrid img[data-sp="${sp.id}"]`);
+  if (img) img.src = thumbs[sp.id];
+  if (todo.length === 1) {
+    try { localStorage.setItem(THUMB_KEY, JSON.stringify(thumbs)); } catch (e) { /* storage full: they are drawn again next time */ }
+    T.r.dispose(); T.r.forceContextLoss(); T.r = null;
+  }
+  return true;
+}
+/** called every frame: draw one thumbnail now and then while nothing demanding is going on */
+function updateThumbs(dt) {
+  if (thumbGen.failed || !thumbsMissing().length) return;
+  thumbGen.t -= dt;
+  const busy = ['fight', 'bite', 'charging', 'casting', 'landing'].includes(G.state) || G.panel === 'panelAqua';
+  if (thumbGen.t > 0 || busy) return;
+  thumbStep();
+  thumbGen.t = G.panel === 'panelDex' ? 0 : 0.35; // faster while the encyclopedia is open
 }
 
+const PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120"><path d="M40 60 Q90 22 150 50 L190 30 L182 60 L190 90 L150 70 Q90 98 40 60Z" fill="rgba(255,255,255,.18)"/></svg>');
 function renderDex() {
-  makeThumbs();
   const grid = $('dexGrid');
   grid.innerHTML = '';
   const caught = SPECIES.filter((s) => save.log[s.id]).length;
@@ -1338,7 +1463,7 @@ function renderDex() {
       const el = document.createElement('div');
       el.className = 'dexItem' + (log ? '' : ' unknown');
       el.style.setProperty('--rc', r.color);
-      el.innerHTML = `<img src="${thumbs[sp.id] || ''}" alt="">
+      el.innerHTML = `<img data-sp="${sp.id}" src="${thumbs[sp.id] || PLACEHOLDER}" alt="">
         <div class="dn" style="${log ? `color:${r.color}` : ''}">${log ? sp.name : '???'}</div>
         <div class="ds" style="color:${r.color}">${r.name}</div>
         <div class="dl">${log ? `최대 ${log.maxLen.toFixed(1)}cm · ${log.n}마리` : '미발견'}</div>`;
@@ -1350,7 +1475,8 @@ function renderDex() {
         } else if (log) {
           $('dexDetail').innerHTML = `<b style="color:${r.color}">${sp.name}</b> · ${sp.desc}<br><small>${where} · ${hours} · 최대 ${log.maxLen.toFixed(1)}cm</small>`;
         } else {
-          $('dexDetail').innerHTML = `<b>???</b> · <span style="color:${r.color}">${r.name}</span><br><small>힌트: ${where}의 ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${RODS[sp.minRod].name} 이상 권장)` : ''}</small>`;
+          const lg = LEGENDS.find((l) => l.fish === sp.id);
+          $('dexDetail').innerHTML = `<b>???</b> · <span style="color:${r.color}">${r.name}</span><br><small>힌트: ${where}의 ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${RODS[sp.minRod].name} 이상 권장)` : ''}${lg ? `<br>📍 실제 <b>${lg.name}</b> 근처에 가야만 나타난다. (🧭 전설 지도)` : ''}</small>`;
         }
       });
       grid.appendChild(el);
@@ -1745,6 +1871,7 @@ function frame(now) {
   updateAmbient(dt);
   updateFleeing(dt);
   updateRodAndLine(dt);
+  updateThumbs(dt);
   fx.update(dt, world);
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').className = ''; }
   updateHud(false);
@@ -1788,6 +1915,7 @@ function watchFps(dt) {
 setState('title');
 updateHud(true);
 setTimeout(warmAquarium, 2500);
+if (save.devLoc) setTimeout(checkLegend, 1500);
 requestAnimationFrame(frame);
 
 // debugging / automated testing hooks
@@ -1817,6 +1945,7 @@ window.__debug = {
   },
   travel: (id) => { if (!save.unlocked.includes(id)) save.unlocked.push(id); travel(id); },
   aqua: () => openAquarium(),
+  legend: () => openPanel('panelLegend'), checkLegend, geo, pickSpecies: () => pickSpecies(),
   aquarium,
   forceSpecies: (id) => { const sp = SPECIES.find((s) => s.id === id); pickSpeciesOverride = sp; },
 };

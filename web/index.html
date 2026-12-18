@@ -149,6 +149,29 @@
   #fade { position: fixed; inset: 0; z-index: 60; background: #000; opacity: 0; pointer-events: none; transition: opacity .6s; display: flex; align-items: center; justify-content: center; }
   #fade.show { opacity: 1; pointer-events: auto; }
   #fadeText { font-size: 30px; font-weight: 900; color: #ffe2a0; letter-spacing: 2px; }
+  #legendChip { position: fixed; top: max(64px, calc(env(safe-area-inset-top) + 64px)); left: 50%; transform: translateX(-50%); z-index: 6; display: none; padding: 6px 14px; border-radius: 18px; color: #ffd28a; font-size: 14px; font-weight: 700; border: 1px solid rgba(255,170,60,.6); animation: lgGlow 2s infinite alternate; }
+  #legendChip.show { display: block; }
+  @keyframes lgGlow { from { box-shadow: 0 0 0 rgba(255,138,30,0); } to { box-shadow: 0 0 18px rgba(255,138,30,.55); } }
+  #legendBanner { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.9); z-index: 30; width: min(460px, 86vw); padding: 18px 20px; border-radius: 18px; text-align: center; color: #fff; border: 1px solid rgba(255,170,60,.7); background: radial-gradient(circle at 50% 0%, rgba(120,60,10,.9), rgba(16,14,20,.94)); box-shadow: 0 0 40px rgba(255,138,30,.45); opacity: 0; pointer-events: none; transition: opacity .4s, transform .4s; }
+  #legendBanner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); pointer-events: auto; }
+  #legendBanner .lbT { font-size: 13px; color: #ffb75a; letter-spacing: .1em; }
+  #legendBanner .lbN { font-size: 26px; font-weight: 800; margin: 4px 0 8px; color: #ffd28a; text-shadow: 0 0 12px rgba(255,138,30,.6); }
+  #legendBanner .lbS { font-size: 14px; line-height: 1.55; margin-bottom: 12px; }
+  .legendBody { display: flex; gap: 14px; align-items: flex-start; }
+  .lgLeft { flex: 0 0 min(300px, 42%); }
+  .lgRight { flex: 1; min-width: 0; }
+  .kmap { width: 100%; height: auto; max-height: calc(100vh - 150px); display: block; margin: 0 auto; }
+  .lgPin.on circle:last-child { fill: #ffd25a; }
+  #legendStatus { font-size: 12px; margin-top: 6px; opacity: .9; line-height: 1.4; }
+  #legendStatus .mini { margin-left: 6px; padding: 2px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.1); color: #fff; font-size: 12px; }
+  .lgIntro { font-size: 13px; opacity: .85; margin-bottom: 8px; line-height: 1.45; }
+  .lgItem { background: rgba(255,255,255,.06); border: 1px solid rgba(255,170,60,.25); border-radius: 12px; padding: 8px 10px; margin-bottom: 6px; position: relative; }
+  .lgItem.inside { border-color: #ffb04a; background: rgba(255,138,30,.15); }
+  .lgName { font-weight: 700; font-size: 15px; }
+  .lgFish { font-size: 13px; margin: 2px 0; }
+  .lgDist { font-size: 12px; opacity: .85; }
+  .devBtn { margin-top: 6px; padding: 5px 10px; border-radius: 10px; border: 1px dashed rgba(255,255,255,.45); background: rgba(90,90,120,.35); color: #dde; font-size: 12px; }
+  #devReal { width: 100%; margin-top: 4px; }
   #tankBadge:not(:empty) { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; border-radius: 9px; background: #ff5a3a; font-size: 11px; font-weight: 800; line-height: 18px; padding: 0 4px; }
   #btnAqua { position: relative; }
   @media (max-width: 760px) { .hideNarrow { display: none; } }
@@ -266,6 +289,7 @@
   <div class="spacer"></div>
   <button id="btnSpot" class="glass" aria-label="낚시 포인트">📍</button>
   <button id="btnMap" class="glass" aria-label="장소">🗺️</button>
+  <button id="btnLegend" class="glass" aria-label="전설 지도">🧭</button>
   <button id="btnAqua" class="glass" aria-label="어항">🐠<span id="tankBadge"></span></button>
   <button id="btnDex" class="glass" aria-label="도감">📖</button>
   <button id="btnShop" class="glass" aria-label="상점">🛒</button>
@@ -273,6 +297,8 @@
 </div>
 
 <div id="prompt"></div>
+<button id="legendChip" class="glass"></button>
+<div id="legendBanner" class="glass"></div>
 <div id="toast"></div>
 
 <div id="power" class="glass"><div id="powerFill"></div></div>
@@ -311,6 +337,18 @@
 <div id="panelDex" class="panel glass">
   <h2>📖 물고기 도감 <span id="dexCount" style="font-size:15px;opacity:.8"></span><span class="grow"></span><button class="close">✕</button></h2>
   <div class="body"><div id="dexGrid"></div><div id="dexDetail"></div></div>
+</div>
+
+<div id="panelLegend" class="panel glass">
+  <h2>🧭 전설 지도 <span class="grow"></span><button class="close">✕</button></h2>
+  <div class="body legendBody">
+    <div class="lgLeft"><div id="legendMap"></div><div id="legendStatus"></div></div>
+    <div class="lgRight">
+      <div class="lgIntro">전설급 물고기는 <b>실제로 그 지역에 가야만</b> 나타나요. 반경 안에 들어가면 알림이 뜨고, 해당 장소(호수·계곡·바다·빙하호)에서 낚을 수 있어요.</div>
+      <div id="legendList"></div>
+      <button id="devReal" class="devBtn">🛰️ 강제 위치 해제 · 실제 GPS 사용</button>
+    </div>
+  </div>
 </div>
 
 <div id="panelShop" class="panel glass">

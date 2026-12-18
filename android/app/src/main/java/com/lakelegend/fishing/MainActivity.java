@@ -2,7 +2,13 @@ package com.lakelegend.fishing;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.os.Looper;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -28,7 +34,12 @@ import android.webkit.WebViewClient;
  * Hosts the Three.js game in a full-screen WebView and exposes the phone's
  * motion sensors and vibrator to JavaScript through the "FishingNative" bridge.
  */
-public class MainActivity extends Activity implements SensorEventListener {
+public class MainActivity extends Activity implements SensorEventListener, LocationListener {
+
+    private static final int REQ_LOCATION = 41;
+    private LocationManager locationManager;
+    private volatile boolean locationWanted = false;
+    private boolean locationRunning = false;
 
     private WebView webView;
     private SensorManager sensorManager;
@@ -62,6 +73,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         } else {
             vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
         }
+
+        locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
 
         webView = new WebView(this);
         webView.setBackgroundColor(0xFF000000);
@@ -116,6 +129,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 sensorManager.registerListener(this, gyroSensor, SensorManager.SENSOR_DELAY_GAME);
             }
         }
+        if (locationWanted) startLocationUpdates();
         if (webView != null) {
             webView.onResume();
             webView.evaluateJavascript("window.onNativeResume && window.onNativeResume()", null);
@@ -126,6 +140,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     protected void onPause() {
         if (sensorManager != null) sensorManager.unregisterListener(this);
         if (vibrator != null) vibrator.cancel();
+        stopLocationUpdates();
         if (webView != null) {
             webView.evaluateJavascript("window.onNativePause && window.onNativePause()", null);
             webView.onPause();
@@ -206,6 +221,69 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override
     public void onAccuracyChanged(Sensor sensor, int accuracy) { }
 
+    // ------------------------------------------------------------ location (GPS)
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void sendLocationStatus(String status) {
+        if (webView != null) webView.evaluateJavascript("window.onNativeLocationStatus && window.onNativeLocationStatus('" + status + "')", null);
+    }
+
+    @SuppressLint("MissingPermission")
+    private void startLocationUpdates() {
+        if (locationManager == null) { sendLocationStatus("unavailable"); return; }
+        if (!hasLocationPermission()) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOCATION);
+            return;
+        }
+        if (locationRunning) return;
+        boolean any = false;
+        for (String provider : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+            try {
+                if (!locationManager.isProviderEnabled(provider)) continue;
+                Location last = locationManager.getLastKnownLocation(provider);
+                if (last != null) onLocationChanged(last);
+                locationManager.requestLocationUpdates(provider, 15000, 25f, this, Looper.getMainLooper());
+                any = true;
+            } catch (Exception ignored) { }
+        }
+        locationRunning = any;
+        sendLocationStatus(any ? "on" : "off");
+    }
+
+    private void stopLocationUpdates() {
+        if (locationManager != null && locationRunning) {
+            try { locationManager.removeUpdates(this); } catch (Exception ignored) { }
+        }
+        locationRunning = false;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_LOCATION) return;
+        if (hasLocationPermission()) startLocationUpdates();
+        else sendLocationStatus("denied");
+    }
+
+    @Override
+    public void onLocationChanged(Location loc) {
+        if (webView == null || loc == null) return;
+        final String js = "window.onNativeLocation && window.onNativeLocation(" + loc.getLatitude() + "," + loc.getLongitude() + "," + loc.getAccuracy() + ")";
+        runOnUiThread(() -> webView.evaluateJavascript(js, null));
+    }
+
+    @Override
+    public void onProviderEnabled(String provider) { }
+
+    @Override
+    public void onProviderDisabled(String provider) { }
+
+    @Override
+    public void onStatusChanged(String provider, int status, Bundle extras) { }
+
     /** Methods callable from JavaScript as window.FishingNative.xxx(). */
     private class Bridge {
 
@@ -270,6 +348,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         @JavascriptInterface
         public void cancelVibration() {
             if (vibrator != null) vibrator.cancel();
+        }
+
+        /** asks for the location permission if needed and starts sending window.onNativeLocation(lat, lon, acc) */
+        @JavascriptInterface
+        public void startLocation() {
+            locationWanted = true;
+            runOnUiThread(MainActivity.this::startLocationUpdates);
         }
 
         @JavascriptInterface
