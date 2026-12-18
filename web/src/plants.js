@@ -238,11 +238,11 @@ export const PLANTS = [
 ];
 /** plants sold in the shop; once bought they join the list above */
 export const SHOP_PLANTS = [
-  { id: 'ludwigia', icon: '🔴', name: '루드위지아', price: 600, desc: '둥근 잎이 마주나는 붉은 유경수초. 빛을 받으면 잎이 주황빛으로 물들어요' },
-  { id: 'cabomba', icon: '🌲', name: '카봄바', price: 800, desc: '가는 잎이 부채처럼 돌려나는 밝은 초록 유경수초. 물살에 살랑살랑' },
-  { id: 'hair', icon: '🌱', name: '헤어그라스', price: 500, desc: '앞쪽 바닥을 덮는 가느다란 풀 잔디' },
-  { id: 'moss', icon: '🟢', name: '자바 모스', price: 700, desc: '유목과 바위를 폭신하게 덮는 이끼' },
-  { id: 'lotus', icon: '🪷', name: '타이거 연꽃', price: 1200, desc: '붉은 얼룩무늬 잎. 긴 줄기 끝의 잎 몇 장은 수면에 떠요' },
+  { id: 'ludwigia', icon: '🔴', name: '루드위지아', price: 1200, desc: '둥근 잎이 마주나는 붉은 유경수초. 빛을 받으면 잎이 주황빛으로 물들어요' },
+  { id: 'cabomba', icon: '🌲', name: '카봄바', price: 1600, desc: '가는 잎이 부채처럼 돌려나는 밝은 초록 유경수초. 물살에 살랑살랑' },
+  { id: 'hair', icon: '🌱', name: '헤어그라스', price: 1000, desc: '앞쪽 바닥을 덮는 가느다란 풀 잔디' },
+  { id: 'moss', icon: '🟢', name: '자바 모스', price: 1400, desc: '유목과 바위를 폭신하게 덮는 이끼' },
+  { id: 'lotus', icon: '🪷', name: '타이거 연꽃', price: 2400, desc: '붉은 얼룩무늬 잎. 긴 줄기 끝의 잎 몇 장은 수면에 떠요' },
 ];
 export const plantById = (id) => PLANTS.find((p) => p.id === id) || SHOP_PLANTS.find((p) => p.id === id);
 

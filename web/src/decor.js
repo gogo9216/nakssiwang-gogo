@@ -7,17 +7,17 @@ import { aquaPatch } from './aquashader.js';
 
 /** shop catalogue: objects plus three 'theme' items that change the tank itself */
 export const DECOR = [
-  { id: 'chest', icon: '💰', name: '보물상자', price: 800, desc: '가끔 뚜껑이 열리며 공기방울이 뿜어져 나와요. 안에는 금화가 반짝!' },
-  { id: 'castle', icon: '🏰', name: '바위 성', price: 1200, desc: '탑 세 개와 성문이 있는 돌 성. 작은 물고기가 성문을 드나들어요' },
-  { id: 'wreck', icon: '⛵', name: '침몰선', price: 2500, desc: '이끼 낀 난파선. 부러진 돛대와 드러난 늑골' },
-  { id: 'amphora', icon: '🏺', name: '고대 항아리', price: 600, desc: '반쯤 모래에 묻힌 테라코타 항아리' },
-  { id: 'diver', icon: '🤿', name: '잠수부 인형', price: 1500, desc: '황동 헬멧 잠수부. 헬멧에서 숨쉬듯 기포가 올라와요' },
-  { id: 'coral', icon: '🪸', name: '산호와 조개', price: 900, desc: '가지 산호, 뇌 산호, 가리비 껍데기 세트' },
-  { id: 'arch', icon: '🌉', name: '돌 아치', price: 700, desc: '물고기가 지나다니는 자연석 아치' },
-  { id: 'curtain', icon: '🫧', name: '기포 커튼', price: 500, desc: '뒤쪽 바닥에서 기포가 커튼처럼 올라와요' },
-  { id: 'led_moon', icon: '🌙', name: '달빛 LED', price: 1000, theme: true, desc: '조명을 푸른 달빛으로 바꿔요' },
-  { id: 'sand_black', icon: '⬛', name: '흑사 바닥재', price: 700, theme: true, desc: '바닥 모래를 검은 화산사로 바꿔요. 물고기 색이 더 돋보여요' },
-  { id: 'bg_ocean', icon: '🌊', name: '심해 배경 필름', price: 800, theme: true, desc: '뒷면을 깊은 바다 그림으로 바꿔요' },
+  { id: 'chest', icon: '💰', name: '보물상자', price: 1600, desc: '가끔 뚜껑이 열리며 공기방울이 뿜어져 나와요. 안에는 금화가 반짝!' },
+  { id: 'castle', icon: '🏰', name: '바위 성', price: 2400, desc: '탑 세 개와 성문이 있는 돌 성. 작은 물고기가 성문을 드나들어요' },
+  { id: 'wreck', icon: '⛵', name: '침몰선', price: 5000, desc: '이끼 낀 난파선. 부러진 돛대와 드러난 늑골' },
+  { id: 'amphora', icon: '🏺', name: '고대 항아리', price: 1200, desc: '반쯤 모래에 묻힌 테라코타 항아리' },
+  { id: 'diver', icon: '🤿', name: '잠수부 인형', price: 3000, desc: '황동 헬멧 잠수부. 헬멧에서 숨쉬듯 기포가 올라와요' },
+  { id: 'coral', icon: '🪸', name: '산호와 조개', price: 1800, desc: '가지 산호, 뇌 산호, 가리비 껍데기 세트' },
+  { id: 'arch', icon: '🌉', name: '돌 아치', price: 1400, desc: '물고기가 지나다니는 자연석 아치' },
+  { id: 'curtain', icon: '🫧', name: '기포 커튼', price: 1000, desc: '뒤쪽 바닥에서 기포가 커튼처럼 올라와요' },
+  { id: 'led_moon', icon: '🌙', name: '달빛 LED', price: 2000, theme: true, desc: '조명을 푸른 달빛으로 바꿔요' },
+  { id: 'sand_black', icon: '⬛', name: '흑사 바닥재', price: 1400, theme: true, desc: '바닥 모래를 검은 화산사로 바꿔요. 물고기 색이 더 돋보여요' },
+  { id: 'bg_ocean', icon: '🌊', name: '심해 배경 필름', price: 1600, theme: true, desc: '뒷면을 깊은 바다 그림으로 바꿔요' },
 ];
 export const decorById = (id) => DECOR.find((d) => d.id === id);
 

@@ -13,12 +13,12 @@ export const LOCATIONS = [
       { id: 'pier', kind: 'pier', name: '나무 잔교', icon: '🪵', desc: '호수 남쪽의 낚시 잔교. 이것저것 고르게 낚인다.' },
       { id: 'reeds', kind: 'shore', name: '갈대 물가', icon: '🌾', ang: Math.PI / 2 + 1.05, desc: '갈대와 연잎 사이의 얕은 물가. 피라미·붕어 같은 얕은 물 어종이 잘 문다.', bonus: { zoneShift: -1 } },
       { id: 'rock', kind: 'rock', name: '동쪽 바위 곶', icon: '🪨', ang: 0.3, desc: '호수로 튀어나온 바위 끝. 발밑부터 깊어서 배스·메기가 숨어 있다.', bonus: { zoneShift: 1, rare: 1.15 } },
-      { id: 'boat', kind: 'boat', name: '호수 한가운데 보트', icon: '🚣', ang: Math.PI / 2, e: 0.32, price: 150, desc: '노를 저어 호수 중심으로. 깊은 곳의 큰 물고기를 노린다.', bonus: { zoneShift: 1, size: 1.35, rare: 1.25 } },
+      { id: 'boat', kind: 'boat', name: '호수 한가운데 보트', icon: '🚣', ang: Math.PI / 2, e: 0.32, price: 400, desc: '노를 저어 호수 중심으로. 깊은 곳의 큰 물고기를 노린다.', bonus: { zoneShift: 1, size: 1.35, rare: 1.25 } },
     ],
     extras: [],
   },
   {
-    id: 'valley', name: '안개 계곡', icon: '🏔️', price: 200, water: 'fresh',
+    id: 'valley', name: '안개 계곡', icon: '🏔️', price: 500, water: 'fresh',
     desc: '폭포가 쏟아지는 깊은 협곡의 에메랄드빛 소(沼). 산천어와 귀한 열목어가 산다.',
     card: 'linear-gradient(160deg,#4a6a5a,#1f6a62 55%,#0c2a2a)',
     basin: { cx: 0, cz: -72, rx: 30, rz: 70, depth: 5.5, shoreRise: 30, mtn: 120, mtnStart: 0.22, noise: 0.1, cliff: true },
@@ -34,7 +34,7 @@ export const LOCATIONS = [
     extras: ['rocks', 'waterfall'],
   },
   {
-    id: 'sea', name: '푸른 바다 방파제', icon: '🌊', price: 600, water: 'sea',
+    id: 'sea', name: '푸른 바다 방파제', icon: '🌊', price: 1500, water: 'sea',
     desc: '수평선이 펼쳐진 방파제. 고등어·우럭부터 바다의 탄환 참다랑어까지 노릴 수 있다.',
     card: 'linear-gradient(160deg,#4aa0d0,#1a5a9a 55%,#0a2448)',
     basin: { cx: 0, cz: -520, rx: 520, rz: 520, depth: 14, shoreRise: 90, mtn: 400, mtnStart: 0.12, noise: 0.006 },
@@ -45,12 +45,12 @@ export const LOCATIONS = [
     spots: [
       { id: 'pier', kind: 'pier', name: '방파제 끝', icon: '🧱', desc: '테트라포드가 쌓인 방파제 끝.' },
       { id: 'rock', kind: 'rock', name: '갯바위', icon: '🪨', ang: Math.PI / 2 + 0.14, desc: '파도가 부서지는 갯바위. 우럭·감성돔 같은 바위 어종이 잘 낚인다.', bonus: { rare: 1.2 } },
-      { id: 'boat', kind: 'boat', name: '먼바다 낚싯배', icon: '🚤', ang: Math.PI / 2, e: 0.88, price: 400, desc: '배를 타고 먼바다로. 참돔·다랑어 같은 대물을 노린다.', bonus: { zoneShift: 1, size: 1.4, rare: 1.35 } },
+      { id: 'boat', kind: 'boat', name: '먼바다 낚싯배', icon: '🚤', ang: Math.PI / 2, e: 0.88, price: 1200, desc: '배를 타고 먼바다로. 참돔·다랑어 같은 대물을 노린다.', bonus: { zoneShift: 1, size: 1.4, rare: 1.35 } },
     ],
     extras: ['tetrapods', 'lighthouse', 'birds'],
   },
   {
-    id: 'glacier', name: '설산 빙하호', icon: '❄️', price: 1500, water: 'fresh',
+    id: 'glacier', name: '설산 빙하호', icon: '❄️', price: 4000, water: 'fresh',
     desc: '눈 덮인 봉우리에 둘러싸인 얼음 호수. 빙어와 곤들매기, 그리고 고대의 철갑상어가 잠들어 있다.',
     card: 'linear-gradient(160deg,#c8dcec,#4a8aa8 55%,#12304a)',
     basin: { cx: 0, cz: -50, rx: 62, rz: 48, depth: 7.5, shoreRise: 20, mtn: 110, mtnStart: 0.3, noise: 0.14 },
@@ -60,7 +60,7 @@ export const LOCATIONS = [
     waterTint: { deep: '#0a3550', shal: '#3a90a8' }, calm: 0.45, fog: [60, 700], skyTint: '#d0e0f0',
     spots: [
       { id: 'pier', kind: 'pier', name: '눈 덮인 잔교', icon: '🪵', desc: '호숫가의 눈 덮인 잔교.' },
-      { id: 'ice', kind: 'ice', name: '얼음 위', icon: '🧊', ang: Math.PI / 2 - 0.9, e: 0.74, price: 200, desc: '호수에 뜬 두꺼운 얼음판 위. 빙어 떼가 몰려든다.', bonus: { rare: 1.15, zoneShift: 1 } },
+      { id: 'ice', kind: 'ice', name: '얼음 위', icon: '🧊', ang: Math.PI / 2 - 0.9, e: 0.74, price: 600, desc: '호수에 뜬 두꺼운 얼음판 위. 빙어 떼가 몰려든다.', bonus: { rare: 1.15, zoneShift: 1 } },
       { id: 'rock', kind: 'rock', name: '서쪽 빙퇴석', icon: '🪨', ang: Math.PI + 0.2, desc: '빙하가 남긴 바위 더미. 차가운 깊은 물의 곤들매기를 노린다.', bonus: { zoneShift: 1, size: 1.2 } },
     ],
     extras: ['ice', 'snow', 'rocks'],

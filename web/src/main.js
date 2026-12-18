@@ -173,7 +173,7 @@ resize();
 
 // aquariums: each holds TANK_CAP fish; more tanks are bought in the shop
 const TANK_CAP = 8;
-const TANK_PRICES = [0, 3000, 8000, 20000, 50000]; // price of the n-th tank (5 at most)
+const TANK_PRICES = [0, 5000, 15000, 40000, 100000]; // price of the n-th tank (5 at most)
 // the hidden spot only exists while its vortex is open (also after the app was closed)
 if (save.hidden && !(save.hidden.until > Date.now())) { if (save.loc === 'hidden') save.loc = save.hidden.from || 'lake'; save.hidden = null; }
 if (save.loc === 'hidden' && !save.hidden) save.loc = 'lake';
@@ -1794,7 +1794,7 @@ function renderStats(tabs) {
   html += `</div>`;
   if (soon.length) html += `<div class="chNext">🔒 <b>Lv.${nextLv}</b>이 되면 새로 낚을 수 있어요: ${soon.map((sp) => save.log[sp.id] ? sp.name : '???').join(', ')} <small>(레벨 제한 어종 ${unlockNext.length}종 남음)</small></div>`;
   const spent = STATS.reduce((n, st) => n + ST(st.id), 0);
-  html += `<div class="chFoot"><button id="chReset" class="mini" ${spent ? '' : 'disabled'}>스탯 초기화 (💰 1,000)</button>
+  html += `<div class="chFoot"><button id="chReset" class="mini" ${spent ? '' : 'disabled'}>스탯 초기화 (💰 3,000)</button>
     <span class="grow"></span><button id="chDevUp" class="devBtn">🛠 개발용: 레벨 +1</button><button id="chDevUp5" class="devBtn">🛠 +5</button></div>`;
   $('charBody').innerHTML = html;
   $('charBody').querySelectorAll('.plus').forEach((b) => b.onclick = () => {
@@ -1804,8 +1804,8 @@ function renderStats(tabs) {
     persist(); sound.click(); Haptics.tick(); renderChar(); updateLvChip();
   });
   $('chReset').onclick = () => {
-    if (save.coins < 1000) { toast('코인이 부족해요', 1.6, 'bad'); return; }
-    save.coins -= 1000;
+    if (save.coins < 3000) { toast('코인이 부족해요', 1.6, 'bad'); return; }
+    save.coins -= 3000;
     save.char.points += spent;
     for (const st of STATS) save.char.stats[st.id] = 0;
     persist(); sound.coin(); renderChar(); updateHud(true);
@@ -1985,7 +1985,7 @@ function renderTree(tabs) {
       ${k.type === 'active' && L ? `<button id="skSlot">${save.slots.includes(k.id) ? '슬롯에서 빼기' : '슬롯에 장착'}</button>` : ''}${st.ok ? '' : `<small style="opacity:.7;align-self:center">${st.why}</small>`}</div></div>`;
   } else html += `<div class="skInfo" style="opacity:.75">기술을 누르면 설명이 나와요. 레벨이 오를 때마다 기술 포인트 1점을 받아요. 좋은 낚싯대는 <b>익힌 기술</b>의 레벨을 올려 줘요 (최대 Lv.${SKILL_CAP}).</div>`;
   const spent = Object.values(save.skills).reduce((a, b) => a + b, 0);
-  html += `<div class="chFoot"><button id="skReset" class="mini" ${spent ? '' : 'disabled'}>기술 초기화 (💰 1,000)</button><span class="grow"></span>
+  html += `<div class="chFoot"><button id="skReset" class="mini" ${spent ? '' : 'disabled'}>기술 초기화 (💰 3,000)</button><span class="grow"></span>
     <button id="chDevUp" class="devBtn">🛠 개발용: 레벨 +1</button><button id="chDevUp5" class="devBtn">🛠 +5</button><button id="skDevSp" class="devBtn">🛠 기술 포인트 +10</button></div>`;
   $('charBody').innerHTML = html;
   const body = $('charBody');
@@ -1995,8 +1995,8 @@ function renderTree(tabs) {
   if ($('skLearn')) $('skLearn').onclick = () => learnSkill(k.id);
   if ($('skSlot')) $('skSlot').onclick = () => toggleSlot(k.id);
   $('skReset').onclick = () => {
-    if (save.coins < 1000) { toast('코인이 부족해요', 1.6, 'bad'); return; }
-    save.coins -= 1000; save.char.sp += spent; save.skills = {}; save.slots = [];
+    if (save.coins < 3000) { toast('코인이 부족해요', 1.6, 'bad'); return; }
+    save.coins -= 3000; save.char.sp += spent; save.skills = {}; save.slots = [];
     persist(); sound.coin(); setupSkillBtn(); updateLvChip(); updateHud(true); renderChar();
     toast(`기술 포인트 ${spent}점을 돌려받았어요`, 1.8, 'good');
   };
