@@ -140,7 +140,9 @@ document.body.classList.add(DEV ? 'devBuild' : 'releaseBuild');
 function curBait() { return baitById(save.bait); }
 function baitLeft(b) { return b.pack === Infinity || b.reusable ? Infinity : (save.baits[b.id] || 0); }
 function baitOwned(b) { return b.id === 'worm' || (b.reusable ? save.baits[b.id] > 0 : (save.baits[b.id] || 0) > 0); }
+let wiping = false;
 function persist() {
+  if (wiping) return;
   save.hour = world.hour;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* ignore */ }
 }
@@ -523,6 +525,7 @@ const G = {
   nibbled: false,
   dryT: 0, dryNext: 70, dryKey: '', nudgeTO: 0,
   biteWindow: 1,
+  hookTiming: 'good',
   rodElev: 0.75,
   rodElevT: 0.75,
   reelHeld: false,
@@ -687,6 +690,14 @@ function biterMouthTarget(f) {
   return new THREE.Vector3(G.target.x - Math.cos(h) * f.lenM * 0.5, -0.35 - f.lenM * 0.1, G.target.z + Math.sin(h) * f.lenM * 0.5);
 }
 
+/** the strike: early in the window is clean, late in it the fish may already be spitting the hook */
+function trySetHook(strength) {
+  const u = G.t / G.biteWindow;
+  if (!inHidden() && u > 0.55 && Math.random() < (u - 0.55) * 1.3) { fail('한 박자 늦었다… 바늘이 빠졌다'); return; }
+  G.hookTiming = inHidden() || u < 0.4 ? 'perfect' : u < 0.7 ? 'good' : 'late';
+  hookSet(strength);
+}
+
 function hookSet(strength) {
   const f = G.fish;
   const sp = f.sp;
@@ -713,13 +724,16 @@ function hookSet(strength) {
   };
   G.fight.maxDist = G.fight.dist + 25;
   if (inHidden()) G.fight.stamina = 0.35; // vortex fish come in already half tired
+  else if (G.hookTiming === 'perfect') G.fight.stamina = 0.9; // a clean strike tires the fish a little
+  else if (G.hookTiming === 'late') G.fight.tension = 0.6; // barely hooked: the line starts tight
   Haptics.hookSet();
   sound.splash(0.8);
   fx.splash(G.bobberPos, 0.8, 50);
   cam.shake = 0.6;
   setState('fight');
   const r = RARITY[sp.rarity];
-  toast(strength >= 7 ? '완벽한 챔질!' : '걸렸다!', 1.4, 'good');
+  toast(G.hookTiming === 'perfect' ? '완벽한 챔질!' : G.hookTiming === 'late' ? '겨우 걸었다!' : '걸렸다!', 1.4, G.hookTiming === 'late' ? '' : 'good');
+  G.hookTiming = 'good';
   $('fishHint').textContent = sp.rarity >= 4 ? '엄청난 힘이다…! 대물이다!' : sp.rarity >= 3 ? '묵직한 손맛! 범상치 않다' : '무언가 걸렸다!';
   $('fishHint').style.color = sp.rarity >= 4 ? r.color : '';
 }
@@ -1030,16 +1044,20 @@ function update(dt) {
           } else if (G.nibbles > 0) {
             G.nibbles--;
             G.nibbled = true;
-            G.bobberDip = -0.07;
+            // some taps pull the bobber down hard and look (and feel) almost like the real bite
+            const deep = !inHidden() && Math.random() < 0.25;
+            G.bobberDip = deep ? -0.22 : -0.07;
             Haptics.nibble();
-            sound.plop(0.25);
-            fx.ripple(G.bobberPos, 0.6, 0.9);
+            if (deep) setTimeout(() => Haptics.nibble(), 110);
+            sound.plop(deep ? 0.4 : 0.25);
+            fx.ripple(G.bobberPos, deep ? 0.85 : 0.6, 0.9);
             G.nibbleT = Math.random() < 0.25 ? rand(1.8, 3.4) : rand(0.45, 1.5); // irregular taps
             // little dart towards the bait
             f.group.position.x += Math.cos(f.data.heading) * 0.06;
             f.group.position.z -= Math.sin(f.data.heading) * 0.06;
           } else {
-            G.biteWindow = (0.5 + 0.75 * (1 - f.sp.wary) + (sens ? 0 : 0.35)) * (1 + 0.04 * STE('sen')) * (inHidden() ? 1.5 : 1);
+            // a short window, shorter for wary and rare fish (the sensor swing gets no extra time: it is quicker than a tap)
+            G.biteWindow = inHidden() ? 1.4 : Math.max(0.5, (0.4 + 0.5 * (1 - f.sp.wary) + (sens ? 0 : 0.25)) * (1 - 0.05 * f.sp.rarity) * (1 + 0.04 * STE('sen')));
             Haptics.bite();
             sound.splash(0.35);
             fx.ripple(G.bobberPos, 1.0, 1.2);
@@ -1063,7 +1081,7 @@ function update(dt) {
       const f = G.fish;
       animateSwim(f, dt, 1.4, 0.09);
       f.group.position.y += (-0.7 - f.group.position.y) * Math.min(1, dt * 3);
-      if (swing > 0) { hookSet(swing); break; }
+      if (swing > 0) { trySetHook(swing); break; }
       if (G.t > G.biteWindow) fail('미끼만 먹고 도망갔다… 타이밍을 노리세요');
       break;
     }
@@ -1506,7 +1524,7 @@ actionBtn.addEventListener('pointerdown', (e) => {
   else if (st === 'waiting' || st === 'approach' || st === 'nibble') {
     if (st !== 'waiting') { fail('물고기가 놀라 도망갔다'); return; }
     startRetrieve();
-  } else if (st === 'bite') hookSet(5);
+  } else if (st === 'bite') trySetHook(5);
   else if (st === 'snag') startHaul();
   else if (st === 'fight') G.reelHeld = true;
 });
@@ -1609,7 +1627,7 @@ function openPanel(id) {
   $(id).classList.add('show');
   if (id === 'panelDex') renderDex();
   if (id === 'panelShop') renderShop();
-  if (id === 'panelSettings') renderSettings();
+  if (id === 'panelSettings') { closeResetAsk(); renderSettings(); }
   if (id === 'panelMap') renderMap();
   if (id === 'panelLegend') renderLegend();
   if (id === 'panelSpot') renderSpots();
@@ -3314,9 +3332,35 @@ $('btnRest').addEventListener('click', () => {
   closePanel();
 });
 $('btnTestVib').addEventListener('click', () => Haptics.bite());
+// full reset: an in-app confirmation (no browser dialog), the real button unlocks after 3 seconds
+let resetTimer = 0;
+function closeResetAsk() { clearInterval(resetTimer); $('resetZone').classList.remove('ask'); }
 $('btnReset').addEventListener('click', () => {
-  if (!confirm('모든 기록과 코인을 초기화할까요?')) return;
-  localStorage.removeItem(SAVE_KEY);
+  const yes = $('btnResetYes');
+  let n = 3;
+  yes.disabled = true; yes.textContent = `정말 초기화 (${n})`;
+  $('resetZone').classList.add('ask');
+  requestAnimationFrame(() => $('resetConfirm').scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  Haptics.tick();
+  clearInterval(resetTimer);
+  resetTimer = setInterval(() => {
+    n--;
+    if (n > 0) { yes.textContent = `정말 초기화 (${n})`; return; }
+    clearInterval(resetTimer);
+    yes.disabled = false; yes.textContent = '정말 초기화';
+  }, 1000);
+});
+$('btnResetNo').addEventListener('click', closeResetAsk);
+$('btnResetYes').addEventListener('click', () => {
+  if ($('btnResetYes').disabled) return;
+  wiping = true; // nothing may write the old save back while the page reloads
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('nakssiwang')) keys.push(k); }
+    keys.forEach((k) => localStorage.removeItem(k));
+    sessionStorage.clear();
+  } catch (e) { /* ignore */ }
+  Haptics.stop();
   location.reload();
 });
 
