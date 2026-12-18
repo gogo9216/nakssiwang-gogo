@@ -14,6 +14,10 @@ export const LEGENDS = [
     story: '쿠로시오 난류를 타고 거대한 참다랑어가 지나간다.' },
   { id: 'hwacheon', name: '화천 얼음벌판', lat: 38.106, lon: 127.708, r: 7, fish: 'sturgeon', loc: 'glacier',
     story: '꽁꽁 언 강 아래, 1억 년을 살아온 갑옷 물고기가 잠들어 있다.' },
+  { id: 'cheonggye', name: '서울 청계천', lat: 37.5695, lon: 127.005, r: 3.5, fish: 'cg_chub', loc: 'valley',
+    story: '빌딩 숲 아래 되살아난 물길, 달 밝은 밤이면 은빛 왕피라미가 징검다리 사이를 스친다.' },
+  { id: 'yangjae', name: '서울 양재천', lat: 37.4805, lon: 127.048, r: 3, fish: 'yj_catfish', loc: 'lake',
+    story: '버드나무 늘어진 둔치 아래, 수십 년 묵은 대왕메기가 산다는 소문이 돈다.' },
 ];
 export const LEGEND_FISH = new Set(LEGENDS.map((l) => l.fish));
 

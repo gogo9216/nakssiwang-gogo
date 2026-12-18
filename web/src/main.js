@@ -1446,7 +1446,9 @@ function renderLegend() {
   if (rb) rb.onclick = () => { geo.status = 'idle'; startGPS(); renderLegend(); };
   const list = $('legendList');
   list.innerHTML = '';
-  for (const L of LEGENDS) {
+  const meNow = myPos();
+  const order = meNow ? [...LEGENDS].sort((a, b) => distKm(meNow, a) - distKm(meNow, b)) : LEGENDS; // nearest first
+  for (const L of order) {
     const sp = SPECIES.find((x) => x.id === L.fish);
     const loc = locationById(L.loc);
     const d = me ? distKm(me, L) : null;
