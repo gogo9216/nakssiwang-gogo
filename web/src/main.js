@@ -520,6 +520,8 @@ const G = {
   fish: null,
   nibbles: 0,
   nibbleT: 0,
+  nibbled: false,
+  dryT: 0, dryNext: 70, dryKey: '', nudgeTO: 0,
   biteWindow: 1,
   rodElev: 0.75,
   rodElevT: 0.75,
@@ -612,6 +614,48 @@ function pickSpecies() {
     if (sp.rarity >= 3) w *= 1 + 0.05 * STE('luk');
     return w;
   });
+}
+
+// ---------------------------------------------------------------- bite pacing
+// Waits are irregular (mostly 9-22 s, sometimes quick, sometimes long). Every spot also has a mood
+// (some are just quiet for a while) and fishing pressure: each fish caught there makes the rest
+// warier, recovering over a few minutes. Moving to another point is the cure for a dead spot.
+const spotHeat = new Map();
+function spotKey() {
+  if (SPOT.free && SPOT.def.id === 'free') return save.loc + ':free:' + Math.round(SPOT.base.x / 6) + ',' + Math.round(SPOT.base.z / 6);
+  return save.loc + ':' + SPOT.def.id;
+}
+function spotHeatNow() {
+  const k = spotKey(), now = performance.now() / 1000;
+  let h = spotHeat.get(k);
+  if (!h || now - h.born > 900) { h = { born: now, mood: 0.55 + Math.random() * 0.8, pressure: h ? h.pressure : 0, t: now }; spotHeat.set(k, h); }
+  h.pressure = Math.max(0, h.pressure - (now - h.t) / 180);
+  h.t = now;
+  return h;
+}
+function biteWait() {
+  if (inHidden()) return rand(0.2, 0.7);
+  const r = Math.random();
+  let w = r < 0.22 ? rand(3, 7) : r < 0.8 ? rand(7, 17) : rand(17, 36);
+  const h = spotHeatNow();
+  w *= (1 + 0.3 * h.pressure) / h.mood;
+  return w * curBait().speed / (1 + 0.03 * STE('sen'));
+}
+/** time without a bite at this spot; past a minute or so the game suggests moving */
+function trackDry(dt) {
+  if (inHidden()) { G.dryT = 0; return; }
+  const k = spotKey();
+  if (k !== G.dryKey) { G.dryKey = k; G.dryT = 0; G.dryNext = 70; }
+  if (G.panel || !['waiting', 'approach', 'nibble'].includes(G.state)) return;
+  G.dryT += dt;
+  if (G.dryT < G.dryNext) return;
+  G.dryNext = G.dryT + 90;
+  const quiet = spotHeatNow().mood < 0.85;
+  toast(quiet ? '🌫️ 오늘은 이 자리 물고기가 영 예민하네요…\n📍 다른 포인트로 옮기거나 걸어서 자리를 바꿔 보세요'
+    : '🎣 입질이 뜸하네요…\n📍 포인트를 옮기거나 걸어서 자리를 바꿔 보세요', 4.5, 'tip');
+  const b = $('btnSpot');
+  b.classList.remove('nudge'); void b.offsetWidth; b.classList.add('nudge');
+  clearTimeout(G.nudgeTO); G.nudgeTO = setTimeout(() => b.classList.remove('nudge'), 8000);
 }
 
 function spawnBiter() {
@@ -714,6 +758,7 @@ function startLanding() {
     best: !prev || isRecord || !prev.best ? rec : prev.best,
   };
   save.total++;
+  if (!inHidden()) spotHeatNow().pressure += 1;
   if (inHidden() && save.hidden) save.hidden.caught = (save.hidden.caught || 0) + 1;
   const xp = catchXP(sp, rec, isNew);
   const lvBefore = save.char.level;
@@ -939,7 +984,7 @@ function update(dt) {
           fx.splash(G.target, 0.5, 30);
           sound.splash(0.5);
           Haptics.land();
-          G.waitT = inHidden() ? rand(0.2, 0.7) : rand(2.5, 7.5) * (0.85 + Math.random() * 0.3) * curBait().speed / (1 + 0.03 * STE('sen'));
+          G.waitT = biteWait();
           G.bobberDip = 0;
           setState('waiting');
           toast(`${G.castDist.toFixed(1)}m · ${ZONE_NAME[G.zone]} · ${curBait().icon} ${curBait().name}`, 1.6);
@@ -965,8 +1010,9 @@ function update(dt) {
         f.group.position.y += (tgt.y - f.group.position.y) * Math.min(1, dt * 0.8);
         animateSwim(f, dt, 0.6, 0.05);
         if (d < 0.35 || G.t > 9) {
-          G.nibbles = inHidden() ? 0 : 1 + Math.floor(Math.random() * 3);
-          G.nibbleT = inHidden() ? 0.15 : rand(0.5, 1.2);
+          G.nibbles = inHidden() ? 0 : [1, 2, 2, 3, 3, 4, 5][Math.floor(Math.random() * 7)];
+          G.nibbleT = inHidden() ? 0.15 : rand(0.4, 1.8);
+          G.nibbled = false;
           setState('nibble');
         }
       } else {
@@ -974,13 +1020,21 @@ function update(dt) {
         animateSwim(f, dt, 0.3, 0.035);
         G.nibbleT -= dt;
         if (G.nibbleT <= 0) {
-          if (G.nibbles > 0) {
+          if (G.nibbles > 0 && !inHidden() && G.nibbled && Math.random() < 0.1 + 0.18 * f.sp.wary) {
+            // it lost interest: the bobber goes still and the wait starts over
+            fleeFish(f); G.fish = null; G.nibbled = false;
+            G.waitT = biteWait() * 0.7;
+            G.bobberDip = 0;
+            setState('waiting');
+            toast('…입질이 끊겼다. 물고기가 흥미를 잃었나 봐요', 2);
+          } else if (G.nibbles > 0) {
             G.nibbles--;
+            G.nibbled = true;
             G.bobberDip = -0.07;
             Haptics.nibble();
             sound.plop(0.25);
             fx.ripple(G.bobberPos, 0.6, 0.9);
-            G.nibbleT = rand(0.7, 1.6);
+            G.nibbleT = Math.random() < 0.25 ? rand(1.8, 3.4) : rand(0.45, 1.5); // irregular taps
             // little dart towards the bait
             f.group.position.x += Math.cos(f.data.heading) * 0.06;
             f.group.position.z -= Math.sin(f.data.heading) * 0.06;
@@ -990,6 +1044,7 @@ function update(dt) {
             sound.splash(0.35);
             fx.ripple(G.bobberPos, 1.0, 1.2);
             useBait();
+            G.nibbled = false; G.dryT = 0; G.dryNext = 70;
             setState('bite');
           }
         }
@@ -3277,6 +3332,7 @@ function frame(now) {
   // slow motion during the legendary leap (the cinematic itself runs on real time)
   G.timeScale = G.timeScale ?? 1;
   const dt = rdt * G.timeScale;
+  if (SPOT) trackDry(rdt);
   input.update(dt);
   const paused = G.panel !== null;
   let hourAdv = G.state === 'title' || paused ? 0 : dt / HOUR_SECONDS;
@@ -3357,6 +3413,7 @@ window.__debug = {
   avatar, renderer, scene, camera, sound,
   colliders: () => [...world.colGrid.values()].flat(),
   G, input, world, save,
+  pacing: () => ({ waits: Array.from({ length: 4000 }, biteWait), heat: spotHeatNow(), key: spotKey() }),
   cast: (p = 0.6) => doCast(p),
   swing: (v = 8) => input.swingQueue.push(v),
   reel: (on) => { G.reelHeld = on; },

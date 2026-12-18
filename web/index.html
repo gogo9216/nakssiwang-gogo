@@ -30,6 +30,7 @@
   #toast { position: fixed; top: 34%; left: 50%; transform: translate(-50%, -10px); padding: 10px 22px; font-size: 22px; font-weight: 800; border-radius: 30px; background: rgba(0,0,0,.55); opacity: 0; transition: opacity .25s, transform .25s; pointer-events: none; z-index: 6; text-shadow: 0 2px 4px rgba(0,0,0,.6); white-space: nowrap; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
   #toast.good { color: #9dffb0; }
+  #toast.tip { white-space: pre-line; text-align: center; font-size: 18px; line-height: 1.45; border-radius: 20px; color: #ffe6a8; }
   #toast.bad { color: #ff8a8a; }
   #toast.warn { color: #ffd35a; }
 
@@ -40,6 +41,8 @@
   #actionBtn.hot { background: radial-gradient(circle at 35% 30%, #ff7a50, #c0201a); animation: pulse .35s infinite alternate; width: 130px; height: 130px; font-size: 26px; }
   #actionBtn.reel { background: radial-gradient(circle at 35% 30%, #5cd67a, #1d7a3a); }
   @keyframes pulse { to { transform: scale(1.08); box-shadow: 0 0 30px #ff5a30; } }
+  #btnSpot.nudge { animation: spotNudge .9s ease-in-out infinite alternate; box-shadow: 0 0 0 2px #ffd27a, 0 0 22px rgba(255,200,90,.8); }
+  @keyframes spotNudge { to { transform: scale(1.15); } }
 
   /* ---------- cast power */
   #power { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); width: 280px; height: 18px; padding: 3px; display: none; z-index: 4; }
