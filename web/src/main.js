@@ -44,7 +44,7 @@ function defaultSave() {
     coins: START_COINS, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
     loc: 'lake', unlocked: ['lake'], tanks: [[]], tankIdx: 0, spot: {}, spotsOwned: [], walkPos: {}, decorOwned: [], tankDecor: [[]],
     bait: 'worm', baits: {}, char: defaultChar(), skills: {}, slots: [], mats: {}, hidden: null, hiddenVisits: 0, recipes: [],
-    settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium' },
+    settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium', saver: true },
   };
 }
 function loadSave() {
@@ -157,6 +157,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.95;
 renderer.shadowMap.enabled = Q.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false; // redrawn on a budget in frame() (most casters barely move)
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 1200);
 camera.rotation.order = 'YXZ';
@@ -359,6 +360,9 @@ function applySettings() {
   sound.setEnabled(s.sound);
   input.useSensors = s.sensors;
   input.sensitivity = s.sens;
+  // the phone's motion sensors only run while motion controls are on
+  try { if (window.FishingNative && window.FishingNative.setSensorsActive) window.FishingNative.setSensorsActive(!!s.sensors); } catch (e) { /* older app */ }
+  document.body.classList.toggle('saver', !!s.saver);
   rod.setStyle(RODS[save.rod]);
 }
 applySettings();
@@ -3295,16 +3299,18 @@ function renderSettings() {
   $('setVibStr').value = s.vibStrength;
   $('setSound').checked = s.sound;
   $('setSensors').checked = s.sensors;
+  $('setSaver').checked = !!s.saver;
   $('setSens').value = s.sens;
   $('setQuality').value = QNAME;
   const on = sensorsOn();
-  $('sensorStatus').textContent = on ? `✅ 모션 센서 감지됨 (${input.mode === 'native' ? '안드로이드 네이티브' : '브라우저'})` : '⚠ 모션 센서를 찾을 수 없어 터치 조작을 사용합니다';
+  $('sensorStatus').textContent = !s.sensors ? '📴 모션 센서 꺼짐 · 터치 조작 사용 (센서 전원도 꺼져 배터리를 아껴요)' : on ? `✅ 모션 센서 감지됨 (${input.mode === 'native' ? '안드로이드 네이티브' : '브라우저'})` : '⚠ 모션 센서를 찾을 수 없어 터치 조작을 사용합니다';
 }
 $('setVib').addEventListener('change', (e) => { save.settings.vib = e.target.checked; applySettings(); persist(); if (e.target.checked) Haptics.bite(); });
 $('setVibStr').addEventListener('input', (e) => { save.settings.vibStrength = +e.target.value; applySettings(); });
 $('setVibStr').addEventListener('change', () => { persist(); Haptics.buzz(120, 255); });
 $('setSound').addEventListener('change', (e) => { save.settings.sound = e.target.checked; applySettings(); persist(); });
 $('setSensors').addEventListener('change', (e) => { save.settings.sensors = e.target.checked; applySettings(); persist(); renderSettings(); });
+$('setSaver').addEventListener('change', (e) => { save.settings.saver = e.target.checked; applySettings(); persist(); toast(e.target.checked ? '🔋 배터리 절약: 30fps' : '⚡ 부드럽게: 최대 60fps', 1.6); });
 $('setSens').addEventListener('input', (e) => { save.settings.sens = +e.target.value; applySettings(); persist(); });
 $('setQuality').addEventListener('change', (e) => {
   save.settings.quality = e.target.value;
@@ -3370,8 +3376,18 @@ let last = performance.now();
 let saveT = 0;
 let clockT = 0;
 let sndHourT = 0;
+// ---- power: frame budget
+// Battery saver (default on): 30 fps everywhere. Otherwise 60 fps at most (phones with 90/120 Hz
+// screens would otherwise draw twice as often for no visible gain), 30 fps while just waiting.
+let shadowN = 0, baitAcc = 0, panelDrawn = false;
+function targetFps() {
+  if (save.settings.saver) return 30;
+  return ['fight', 'charging', 'casting', 'walk', 'legendLanding', 'bite', 'retrieve'].includes(G.state) || G.panel === 'panelAqua' ? 60 : 30;
+}
 function frame(now) {
   requestAnimationFrame(frame);
+  if (document.hidden) { last = now; return; }
+  if (now - last < 1000 / targetFps() - 3) return; // skip this vsync, nothing is drawn
   const rdt = Math.min(0.05, (now - last) / 1000);
   last = now;
   // slow motion during the legendary leap (the cinematic itself runs on real time)
@@ -3405,20 +3421,33 @@ function frame(now) {
     aquarium.update(dt);
     if (aquaDefer > 0) aquaDefer--;
     else {
+      renderer.shadowMap.needsUpdate = true;
       aquarium.render(renderer);
       $('aquaLoading').classList.remove('show');
     }
   } else {
     // one invisible draw of the (pre-compiled) tank uploads its textures; the world frame below overwrites it
     if (aquaWarm.state === 'draw' && !['fight', 'bite', 'charging', 'casting'].includes(G.state)) {
+      renderer.shadowMap.needsUpdate = true;
       aquarium.render(renderer);
       aquaWarm.state = 'done';
+      panelDrawn = false;
     }
-    world.prerender(renderer, camera, (on) => avatar.setReflect(on));
-    renderer.render(scene, camera);
-    // live close-up of the bait inside the bait button
-    if (['ready', 'walk', 'waiting'].includes(G.state) && !document.body.classList.contains('cine')) {
-      baitClose.render(renderer, $('baitView').getBoundingClientRect(), dt, save.bait);
+    // a full-screen panel (shop, inventory, dex...) covers the world: keep its last frame instead of redrawing it
+    const covered = G.panel !== null && G.state !== 'title';
+    if (!covered || !panelDrawn) {
+      // shadows: every frame in fast action, otherwise every 3rd frame (trees and terrain never move)
+      if (!save.settings.saver && ['fight', 'casting', 'walk'].includes(G.state)) renderer.shadowMap.needsUpdate = true;
+      else if (++shadowN >= 3 || panelDrawn !== covered) { shadowN = 0; renderer.shadowMap.needsUpdate = true; }
+      world.prerender(renderer, camera, (on) => avatar.setReflect(on));
+      renderer.render(scene, camera);
+      panelDrawn = covered;
+      // live close-up of the bait inside the bait button, at 15 fps
+      baitAcc += dt;
+      if (['ready', 'walk', 'waiting'].includes(G.state) && !document.body.classList.contains('cine') && (baitAcc >= 1 / 15 || covered)) {
+        baitClose.render(renderer, $('baitView').getBoundingClientRect(), baitAcc, save.bait);
+        baitAcc = 0;
+      }
     }
   }
   watchFps(dt);
@@ -3432,7 +3461,7 @@ function watchFps(dt) {
   if (fpsT < 4) return;
   const fps = fpsN / fpsT;
   fpsT = 0; fpsN = 0;
-  slowStreak = fps < 26 ? slowStreak + 1 : 0;
+  slowStreak = fps < targetFps() * 0.8 ? slowStreak + 1 : 0;
   if (slowStreak >= 2 && ['title', 'ready', 'walk', 'waiting'].includes(G.state) && QNAME !== 'low' && !save.settings.qualityLocked && !window.__debug.noAutoQuality) {
     save.settings.quality = QNAME === 'high' ? 'medium' : 'low';
     save.settings.qualityLocked = true; // only once, so the player's later choice sticks

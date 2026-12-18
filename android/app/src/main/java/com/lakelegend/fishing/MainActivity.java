@@ -53,6 +53,8 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
     private final float[] gyro = {0f, 0f, 0f};
     private final float[] lowPassAccel = {0f, 9.81f, 0f};
     private volatile boolean hasGyro = false;
+    private volatile boolean sensorsWanted = true; // off when the player turns motion controls off (saves battery)
+    private boolean sensorsRunning = false;
     private volatile long lastSensorTime = 0;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -119,16 +121,7 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
     @Override
     protected void onResume() {
         super.onResume();
-        if (sensorManager != null) {
-            if (gravitySensor != null) {
-                sensorManager.registerListener(this, gravitySensor, SensorManager.SENSOR_DELAY_GAME);
-            } else if (accelSensor != null) {
-                sensorManager.registerListener(this, accelSensor, SensorManager.SENSOR_DELAY_GAME);
-            }
-            if (gyroSensor != null) {
-                sensorManager.registerListener(this, gyroSensor, SensorManager.SENSOR_DELAY_GAME);
-            }
-        }
+        if (sensorsWanted) startSensors();
         if (locationWanted) startLocationUpdates();
         if (webView != null) {
             webView.onResume();
@@ -138,7 +131,7 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
 
     @Override
     protected void onPause() {
-        if (sensorManager != null) sensorManager.unregisterListener(this);
+        stopSensors();
         if (vibrator != null) vibrator.cancel();
         stopLocationUpdates();
         if (webView != null) {
@@ -146,6 +139,24 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
             webView.onPause();
         }
         super.onPause();
+    }
+
+    private void startSensors() {
+        if (sensorManager == null || sensorsRunning) return;
+        if (gravitySensor != null) {
+            sensorManager.registerListener(this, gravitySensor, SensorManager.SENSOR_DELAY_GAME);
+        } else if (accelSensor != null) {
+            sensorManager.registerListener(this, accelSensor, SensorManager.SENSOR_DELAY_GAME);
+        }
+        if (gyroSensor != null) {
+            sensorManager.registerListener(this, gyroSensor, SensorManager.SENSOR_DELAY_GAME);
+        }
+        sensorsRunning = true;
+    }
+
+    private void stopSensors() {
+        if (sensorManager != null && sensorsRunning) sensorManager.unregisterListener(this);
+        sensorsRunning = false;
     }
 
     @Override
@@ -286,6 +297,13 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
 
     /** Methods callable from JavaScript as window.FishingNative.xxx(). */
     private class Bridge {
+
+        /** motion controls on/off: the sensors only run while they are used */
+        @JavascriptInterface
+        public void setSensorsActive(boolean on) {
+            sensorsWanted = on;
+            runOnUiThread(() -> { if (on) startSensors(); else stopSensors(); });
+        }
 
         @JavascriptInterface
         public String getSensors() {
