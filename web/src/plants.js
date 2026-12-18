@@ -219,6 +219,18 @@ class Batch {
 const inward = (x, z, R, spread) => Math.atan2(-x * 0.6, -z - 0.1) + (R() - 0.5) * spread;
 const tint = (R, h = 0, l = 0) => new THREE.Color().setHSL(0.25 + h + (R() - 0.5) * 0.03, 0.15, 0.5).lerp(new THREE.Color(1, 1, 1), 0.75).multiplyScalar(0.85 + R() * 0.3 + l);
 
+/** plant kinds the player can switch on and off per tank (all on by default) */
+export const PLANTS = [
+  { id: 'val', icon: '🌾', name: '발리스네리아' },
+  { id: 'sword', icon: '🌿', name: '아마존 소드' },
+  { id: 'crypt', icon: '🍃', name: '크립토코리네' },
+  { id: 'anub', icon: '🪨', name: '아누비아스' },
+  { id: 'fern', icon: '🪵', name: '자바고사리' },
+  { id: 'stem', icon: '🌺', name: '붉은 유경수초' },
+  { id: 'carpet', icon: '🟩', name: '몬테카를로 카펫' },
+  { id: 'float', icon: '🍀', name: '부상수초' },
+];
+
 /**
  * Builds all plants of the tank. env: { sandY, SURF, BOT, TW, TD, lite, rocks: [[x,z,r]], woodPoints: [Vector3] }
  * Returns { group, floaters } (floaters = floating leaves for gentle drift).
@@ -323,17 +335,17 @@ export function buildPlants(env) {
 
   const tx = {};
   for (const k in LEAVES) tx[k] = LEAVES[k]();
-  for (const [b, map, o] of [
-    [val, tx.val, { glow: 0.2, roughness: 0.6 }],
-    [sword, tx.sword, { glow: 0.12, roughness: 0.45 }],
-    [crypt, tx.crypt, { glow: 0.08, roughness: 0.5 }],
-    [anub, tx.anubias, { glow: 0.03, roughness: 0.3 }],
-    [fern, tx.fern, { glow: 0.08, roughness: 0.5 }],
-    [stem, tx.stem, { glow: 0.16, roughness: 0.55 }],
-    [stalk, tx.stem, { glow: 0.05 }],
+  for (const [b, map, o, id] of [
+    [val, tx.val, { glow: 0.2, roughness: 0.6 }, 'val'],
+    [sword, tx.sword, { glow: 0.12, roughness: 0.45 }, 'sword'],
+    [crypt, tx.crypt, { glow: 0.08, roughness: 0.5 }, 'crypt'],
+    [anub, tx.anubias, { glow: 0.03, roughness: 0.3 }, 'anub'],
+    [fern, tx.fern, { glow: 0.08, roughness: 0.5 }, 'fern'],
+    [stem, tx.stem, { glow: 0.16, roughness: 0.55 }, 'stem'],
+    [stalk, tx.stem, { glow: 0.05 }, 'stem'],
   ]) {
     const m = b.mesh(map, o);
-    if (m) group.add(m);
+    if (m) { m.userData.plant = id; group.add(m); }
   }
 
   // ---- carpet of tiny round leaves in the foreground (instanced)
@@ -357,6 +369,7 @@ export function buildPlants(env) {
     carpet.setColorAt(i, col.setRGB(1, 1, 1).multiplyScalar(0.55 + layer * 12 + R() * 0.25));
   }
   carpet.receiveShadow = true;
+  carpet.userData.plant = 'carpet';
   group.add(carpet);
   // dense dark runners and lower leaves beneath, so the carpet reads as one mat
   const bN = lite ? 500 : 1400;
@@ -373,6 +386,7 @@ export function buildPlants(env) {
     bed.setColorAt(i, col.setHSL(0.26 + R() * 0.05, 0.55, 0.07 + R() * 0.05));
   }
   bed.receiveShadow = true;
+  bed.userData.plant = 'carpet';
   group.add(bed);
 
   // ---- floating plants on the surface (cast dappled shadows)
@@ -390,6 +404,7 @@ export function buildPlants(env) {
   }
   floaters.castShadow = true;
   floaters.userData.leaves = fl;
+  floaters.userData.plant = 'float';
   group.add(floaters);
   return { group, floaters };
 }

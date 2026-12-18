@@ -494,6 +494,7 @@ export class Aquarium {
       carpetPatches: [[-0.35, 0.5, 0.65], [0.85, 0.55, 0.5], [-1.5, 0.6, 0.4], [1.75, 0.62, 0.32], [0.25, 0.68, 0.4]],
     });
     s.add(plantSet.group);
+    this.plantGroup = plantSet.group;
     this.floaters = plantSet.floaters;
 
     // loose gravel in the foreground
@@ -687,6 +688,12 @@ export class Aquarium {
       this.dbPos[i * 3 + 2] = p.z + (Math.random() - 0.5) * spread * 2;
       this.dbSize[i] = 0.01 + Math.random() * Math.random() * 0.03;
     }
+  }
+
+  /** hide the plant kinds the player switched off in this tank */
+  setPlants(off = []) {
+    const o = new Set(off);
+    for (const m of this.plantGroup.children) m.visible = !o.has(m.userData.plant);
   }
 
   /** place the owned decorations that are switched on; ids not listed are taken out */

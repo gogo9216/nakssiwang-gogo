@@ -12,6 +12,7 @@ import { Input } from './input.js';
 import { Haptics } from './haptics.js';
 import { Avatar } from './avatar.js';
 import { DECOR, decorById } from './decor.js';
+import { PLANTS } from './plants.js';
 import { LEGENDS, LEGEND_FISH, distKm, bearingWord, koreaMapSVG } from './legend.js';
 import { LegendFX } from './legendfx.js';
 import { BAITS, baitById, favoriteBait } from './bait.js';
@@ -68,6 +69,9 @@ if (Array.isArray(save.decorOn)) { if (!save.tankDecor || !save.tankDecor.some((
 if (!Array.isArray(save.tankDecor)) save.tankDecor = [[]];
 while (save.tankDecor.length < save.tanks.length) save.tankDecor.push([]);
 // save.decorOn: decorations of the tank on show (not stored, tankDecor is)
+if (!Array.isArray(save.tankPlantsOff)) save.tankPlantsOff = [];
+while (save.tankPlantsOff.length < save.tanks.length) save.tankPlantsOff.push([]);
+Object.defineProperty(save, 'plantsOff', { get: () => save.tankPlantsOff[save.tankIdx] || [], set: (v) => { save.tankPlantsOff[save.tankIdx] = v; }, enumerable: false, configurable: true });
 Object.defineProperty(save, 'decorOn', { get: () => save.tankDecor[save.tankIdx], set: (v) => { save.tankDecor[save.tankIdx] = v; }, enumerable: false, configurable: true });
 // character (RPG): level, XP, stat points
 if (!save.char || !save.char.stats) {
@@ -2753,7 +2757,7 @@ function openAquarium() {
   $('panelAqua').classList.add('show');
   document.body.classList.add('aquaOpen');
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
-  aquarium.setDecor(save.decorOn);
+  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff);
   aquarium.resize(window.innerWidth, window.innerHeight);
   renderAquaList();
   renderDecorBar();
@@ -2768,7 +2772,7 @@ let aquaWarm = { state: 'idle', key: '' };
 function warmAquarium() {
   if (aquaWarm.state === 'busy' || G.panel === 'panelAqua') return;
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
-  aquarium.setDecor(save.decorOn);
+  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff);
   const key = aquarium.fishKey + '#' + aquarium.decorKey;
   if (aquaWarm.key === key && aquaWarm.state === 'done') return;
   aquaWarm.state = 'busy';
@@ -2779,12 +2783,24 @@ function warmAquarium() {
 function renderDecorBar() {
   const bar = $('decorList');
   bar.innerHTML = '';
+  const head = (html) => { const h = document.createElement('div'); h.className = 'decorEmpty'; h.innerHTML = html; bar.appendChild(h); };
+  // plants: every tank has them all; pick which ones grow in this tank
+  head(`<b>어항 ${save.tankIdx + 1}</b> 꾸미기 · 어항마다 따로 배치돼요<br>🌱 <b>수초</b> <small>(${PLANTS.length - save.plantsOff.length}/${PLANTS.length})</small>`);
+  for (const pl of PLANTS) {
+    const on = !save.plantsOff.includes(pl.id);
+    const b = document.createElement('button');
+    b.className = 'decorChip plantChip' + (on ? ' on' : '');
+    b.innerHTML = `<span>${pl.icon}</span>${pl.name}`;
+    b.onclick = () => {
+      save.plantsOff = on ? [...save.plantsOff, pl.id] : save.plantsOff.filter((x) => x !== pl.id);
+      aquarium.setPlants(save.plantsOff);
+      persist(); renderDecorBar(); sound.plop(0.4); Haptics.tick();
+    };
+    bar.appendChild(b);
+  }
   const owned = DECOR.filter((d) => save.decorOwned.includes(d.id));
-  if (!owned.length) { bar.innerHTML = '<div class="decorEmpty">🛒 상점의 <b>어항 꾸미기</b>에서 용품을 사면 여기서 배치할 수 있어요</div>'; return; }
-  const hd = document.createElement('div');
-  hd.className = 'decorEmpty';
-  hd.innerHTML = `<b>어항 ${save.tankIdx + 1}</b> 꾸미기 · 어항마다 따로 배치돼요`;
-  bar.appendChild(hd);
+  if (!owned.length) { head('🛒 상점의 <b>어항 꾸미기</b>에서 용품을 사면 여기서 배치할 수 있어요'); return; }
+  head('🏺 <b>장식</b>');
   for (const d of owned) {
     const on = save.decorOn.includes(d.id);
     const b = document.createElement('button');
@@ -2792,7 +2808,7 @@ function renderDecorBar() {
     b.innerHTML = `<span>${d.icon}</span>${d.name}`;
     b.onclick = () => {
       save.decorOn = on ? save.decorOn.filter((x) => x !== d.id) : [...save.decorOn, d.id];
-      aquarium.setDecor(save.decorOn);
+      aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff);
       persist(); renderDecorBar(); sound.plop(0.5); Haptics.tick();
     };
     bar.appendChild(b);
@@ -2849,6 +2865,7 @@ function buyTank() {
   save.coins -= price;
   save.tanks.push([]);
   save.tankDecor.push([]);
+  save.tankPlantsOff.push([]);
   if (G.panel === 'panelAqua') save.tankIdx = n;
   persist(); sound.coin(); Haptics.catch(); updateHud(true);
   toast(`🐠 어항 ${n + 1}을(를) 샀어요! 물고기 ${TANK_CAP}마리를 더 키울 수 있어요`, 2.2, 'good');
@@ -2857,7 +2874,7 @@ function buyTank() {
 }
 function refreshAqua() {
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
-  aquarium.setDecor(save.decorOn);
+  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff);
   renderAquaList();
   renderDecorBar();
 }
