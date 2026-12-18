@@ -1803,6 +1803,46 @@ function renderInventory() {
       updateBaitBtn(); sellDone(unit * n, `${b.icon} ${b.name}${b.reusable ? '' : ` ${n}개`}`);
     })]));
   }
+  // fish kept in the tanks: sell one by one, or a whole tank at once
+  const total = tankTotal();
+  hd(`🐠 어항 물고기 ${total}마리`);
+  if (!total) {
+    const e = document.createElement('div');
+    e.className = 'invEmpty';
+    e.textContent = '어항이 비어 있어요. 잡은 물고기를 어항에 넣으면 여기서 팔 수 있어요.';
+    d.appendChild(e);
+  }
+  save.tanks.forEach((tank, ti) => {
+    if (!tank.length) return;
+    const sum = tank.reduce((a, rec) => a + appraise(rec, SPECIES.find((x) => x.id === rec.id)).value, 0);
+    const th = document.createElement('div');
+    th.className = 'invTankHead';
+    th.innerHTML = `<span>어항 ${ti + 1} <small>${tank.length}/${TANK_CAP}</small></span>`;
+    th.appendChild(sellButton(`모두 판매 +${sum.toLocaleString()}`, false, true, () => {
+      const n = tank.length;
+      save.tanks[ti] = [];
+      setTimeout(warmAquarium, 1500);
+      sellDone(sum, `🐠 어항 ${ti + 1}의 물고기 ${n}마리`);
+    }));
+    d.appendChild(th);
+    // most valuable first
+    const rows = tank.map((rec, i) => { const sp = SPECIES.find((x) => x.id === rec.id); return { rec, i, sp, v: appraise(rec, sp).value }; }).sort((a, b) => b.v - a.v);
+    for (const { rec, sp, v } of rows) {
+      const r = RARITY[sp.rarity];
+      const el = document.createElement('button');
+      el.className = 'baitItem invFish' + (sp.special ? ' special' : '');
+      el.innerHTML = `<span class="fishPic"><img src="${thumbs[sp.id] || thumbOf(sp)}" alt=""></span><span class="bn"><b style="color:${r.color}">${sp.name}${rec.ancient ? ' ⚜' : ''}</b><small>${rec.len.toFixed(1)}cm · ${fmtWeight(fishWeightG(sp, rec.len))} · ${sp.special ? '합성 특이종' : r.name}</small></span>`;
+      el.onclick = () => { const k = save.tanks[ti].indexOf(rec); if (k >= 0) { save.tankIdx = ti; showTankFish(k); } };
+      // rare fish ask for a second tap
+      d.appendChild(invLine(el, [sellButton(`판매<small>+${v.toLocaleString()}</small>`, false, sp.rarity >= 4 || rec.ancient || !!sp.special, () => {
+        const k = save.tanks[ti].indexOf(rec);
+        if (k < 0) return;
+        save.tanks[ti].splice(k, 1);
+        setTimeout(warmAquarium, 1500);
+        sellDone(v, `🐠 ${sp.name} ${rec.len.toFixed(0)}cm`);
+      })]));
+    }
+  });
   hd('🌀 재료');
   for (const m of MATERIALS) {
     const have = save.mats[m.id] || 0;
@@ -1863,6 +1903,7 @@ function sellDone(coins, what) {
   toast(`${what} 판매 · 💰 +${coins.toLocaleString()}`, 1.8, 'good');
   updateHud(true); updateInvBtn();
   renderInventory();
+  if (G.panel === 'panelAqua') refreshAqua();
 }
 function toggleInventory() {
   const dr = $('invDrawer');
@@ -3016,7 +3057,7 @@ window.__debug = {
   },
   travel: (id) => { if (!save.unlocked.includes(id)) save.unlocked.push(id); travel(id); },
   aqua: () => openAquarium(),
-  legend: () => openPanel('panelLegend'), checkLegend, geo, pickSpecies: () => pickSpecies(),
+  legend: () => openPanel('panelLegend'), checkLegend, geo, pickSpecies: () => pickSpecies(), aquarium,
   aquarium,
   forceSpecies: (id) => { const sp = SPECIES.find((s) => s.id === id); pickSpeciesOverride = sp; },
 };

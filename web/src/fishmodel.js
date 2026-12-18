@@ -450,18 +450,21 @@ export function patchSwim(material, uniforms) {
     shader.uniforms.uFreq = uniforms.uFreq;
     shader.uniforms.uEel = uniforms.uEel;
     shader.uniforms.uBend = uniforms.uBend;
-    shader.vertexShader = 'uniform float uTime;\nuniform float uAmp;\nuniform float uFreq;\nuniform float uEel;\nuniform float uBend;\n' +
+    shader.uniforms.uVert = uniforms.uVert || { value: 0 };
+    shader.vertexShader = 'uniform float uTime;\nuniform float uAmp;\nuniform float uFreq;\nuniform float uEel;\nuniform float uBend;\nuniform float uVert;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `vec3 transformed = vec3(position);
         float sw = clamp(0.5 - position.x, 0.0, 1.15);
         float ww = mix(sw * sw * 0.9 + 0.06 * sw, 0.12 + sw * 0.75, uEel);
         float kk = mix(5.2, 11.0, uEel);
-        transformed.z += sin(uTime * uFreq - sw * kk) * uAmp * ww + uBend * sw * sw;
+        float wave = sin(uTime * uFreq - sw * kk) * uAmp * ww;
+        transformed.z += wave * (1.0 - uVert) + uBend * sw * sw;
+        transformed.y += wave * uVert * 1.3;
         transformed.x -= abs(uBend) * sw * sw * 0.15;`
       );
   };
-  material.customProgramCacheKey = () => 'swim3';
+  material.customProgramCacheKey = () => 'swim4';
 }
 
 // ------------------------------------------------------------ asset cache
@@ -473,13 +476,13 @@ function buildSpeciesAssets(sp) {
   const body = buildBody(sp, P);
 
   const finGeos = [];
-  const tail = tailFin(sp, P);
+  const tail = sp.special === 'mermaid' ? null : tailFin(sp, P);
   if (tail) finGeos.push(tail);
   for (const f of sp.fins.dorsal || []) finGeos.push(medianFin(P, f, true));
   for (const f of sp.fins.anal || []) finGeos.push(medianFin(P, f, false));
   if (sp.fins.adipose) finGeos.push(medianFin(P, [0.8, 0.86, 0.05, 0.01, 0.4], true));
-  if (sp.shape.flat) {
-    // flatfish: no visible paired fins
+  if (sp.shape.flat || sp.special === 'mermaid') {
+    // flatfish: no visible paired fins (mermaid: flukes are added as special parts)
   } else if (sp.shape.tail !== 'none') {
     const ps = Math.max(P.H, 0.12) * 0.55;
     for (const side of [1, -1]) {
@@ -491,6 +494,11 @@ function buildSpeciesAssets(sp) {
     for (const side of [1, -1]) finGeos.push(pairedFin(P, 0.12, 0.035, 0.0, side, 0.6, 0.2));
   }
   // make every fin two-sided by geometry so normals light both faces
+  if (!finGeos.length) { // (mermaid) no fish fins: a speck hidden inside the body keeps the mesh valid
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.001, 0, 0, 0, 0.001, 0], 3));
+    finGeos.push(g);
+  }
   const fins = mergeGeometries(finGeos.map((g) => g.toNonIndexed ? g.toNonIndexed() : g), false);
   fins.computeVertexNormals();
 
@@ -645,64 +653,294 @@ function buildSpecialParts(sp, inner, uniforms, add, setParent) {
     add(new THREE.TorusGeometry(0.07, 0.008, 8, 32), specialMat(uniforms, { color: '#ffd84a', emissive: '#ffb000', emissiveIntensity: 0.9, metalness: 0.8, roughness: 0.2 }), 0.33, 0.26, 0).rotation.x = Math.PI / 2;
     return;
   }
-  if (sp.special === 'mermaid') {
-    // the fish body is the tail; a swimming human upper body continues from the nose (+x)
-    const skin = specialMat(uniforms, { color: '#f2c9a8', roughness: 0.55, clearcoat: 0.15, sheen: 0.5, sheenColor: new THREE.Color('#ffd8c8') });
-    const hairMat = specialMat(uniforms, { color: '#d0306a', roughness: 0.4, clearcoat: 0.6, sheen: 1, sheenColor: new THREE.Color('#ff9ac8') });
-    const shellMat = specialMat(uniforms, { color: '#c8a0ff', roughness: 0.25, metalness: 0.4, iridescence: 1, iridescenceIOR: 1.7 });
-    const scaleBand = specialMat(uniforms, { color: '#3ad0c0', roughness: 0.3, metalness: 0.5, iridescence: 0.8 });
-    // the human half is laid out about the hips (x 0.45) and scaled up to match the long tail
-    const upper = new THREE.Group();
-    upper.position.set(0.4, 0, 0);
-    upper.scale.setScalar(1.55);
-    inner.add(upper);
-    setParent(upper, 0.45);
-    add(ellipsoid(0.13, 0.085, 0.1), scaleBand, 0.46, 0, 0); // hips, scaled like the tail
-    add(ellipsoid(0.13, 0.072, 0.085), skin, 0.6, 0.005, 0); // waist
-    add(ellipsoid(0.12, 0.085, 0.115), skin, 0.73, 0.01, 0); // chest
-    for (const z of [-0.045, 0.045]) add(ellipsoid(0.04, 0.035, 0.04, 14), shellMat, 0.75, -0.072, z); // shell top
-    add(new THREE.CylinderGeometry(0.03, 0.035, 0.08, 12), skin, 0.84, 0.02, 0).rotation.z = Math.PI / 2; // neck
-    const head = add(ellipsoid(0.07, 0.075, 0.065), skin, 0.92, 0.04, 0);
-    head.rotation.z = 0.25;
-    // face: eyes and a little smile on the front of the head, looking forward
-    const eyeM = new THREE.MeshStandardMaterial({ color: '#1a2a4a', roughness: 0.2 });
-    patchSwim(eyeM, uniforms);
-    for (const z of [-0.026, 0.026]) add(new THREE.SphereGeometry(0.011, 10, 8), eyeM, 0.975, 0.06, z);
-    const lip = add(new THREE.TorusGeometry(0.014, 0.003, 6, 12, Math.PI), specialMat(uniforms, { color: '#d0506a' }), 0.985, 0.02, 0);
-    lip.rotation.y = Math.PI / 2; lip.rotation.x = Math.PI;
-    // arms along the sides, hands reaching back towards the hips
-    for (const z of [-1, 1]) {
-      const up = add(new THREE.CapsuleGeometry(0.022, 0.14, 4, 10), skin, 0.69, -0.01, z * 0.12);
-      up.rotation.z = Math.PI / 2 + 0.25; up.rotation.x = z * 0.2;
-      const lo = add(new THREE.CapsuleGeometry(0.019, 0.13, 4, 10), skin, 0.55, -0.045, z * 0.13);
-      lo.rotation.z = Math.PI / 2 - 0.15;
+  if (sp.special === 'mermaid') buildMermaid(inner, uniforms, add, setParent);
+}
+
+// ------------------------------------------------------------- mermaid
+const cr = (p0, p1, p2, p3, t) => 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
+/** smooth body from cross sections [x, yc, ryTop, ryBot, rz] along +x (Catmull-Rom between them) */
+function loft(secs, nLen = 48, nRad = 28) {
+  const pos = [], idx = [];
+  const S = secs.length;
+  for (let i = 0; i <= nLen; i++) {
+    const u = (i / nLen) * (S - 1);
+    const k = Math.min(Math.floor(u), S - 2), t = u - k;
+    const g = (j) => (q) => cr(secs[Math.max(0, k - 1)][j], secs[k][j], secs[k + 1][j], secs[Math.min(S - 1, k + 2)][j], q);
+    const [x, yc, rt, rb, rz] = [0, 1, 2, 3, 4].map((j) => g(j)(t));
+    for (let r = 0; r <= nRad; r++) {
+      const a = (r / nRad) * Math.PI * 2;
+      const sa = Math.sin(a);
+      pos.push(x, yc + sa * (sa > 0 ? rt : rb), Math.cos(a) * rz);
     }
-    // long flowing hair: tapered tubes from the head sweeping back over the shoulders
-    for (let k = 0; k < 11; k++) {
-      const a = (k / 10 - 0.5) * 2.2;
-      const z0 = Math.sin(a) * 0.05, y0 = 0.07 + Math.cos(a) * 0.035;
-      const len = 0.38 + Math.random() * 0.14;
-      const pts = [];
-      for (let i = 0; i <= 6; i++) {
-        const u = i / 6;
-        pts.push(new THREE.Vector3(0.95 - u * len, y0 - u * 0.03 + Math.sin(u * 5 + k) * 0.015, z0 * (1 + u * 1.6) + Math.sin(u * 4 + k * 1.7) * 0.02));
-      }
-      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 18, 0.016, 6, false);
-      const p2 = tube.attributes.position, uv = tube.attributes.uv;
-      const c = new THREE.Vector3();
-      // taper: pull each ring towards its centreline near the tip
-      for (let i = 0; i < p2.count; i++) {
-        const u = uv.getX(i);
-        new THREE.CatmullRomCurve3(pts).getPoint(u, c);
-        p2.setXYZ(i, c.x + (p2.getX(i) - c.x) * (1 - u * 0.8), c.y + (p2.getY(i) - c.y) * (1 - u * 0.8), c.z + (p2.getZ(i) - c.z) * (1 - u * 0.8));
-      }
-      tube.computeVertexNormals();
-      add(tube, hairMat);
-    }
-    add(ellipsoid(0.075, 0.07, 0.07), hairMat, 0.905, 0.065, 0); // crown of the head
-    // a pearl hair ornament
-    add(new THREE.SphereGeometry(0.014, 12, 10), shellMat, 0.9, 0.12, 0.04);
   }
+  for (let i = 0; i < nLen; i++) for (let r = 0; r < nRad; r++) {
+    const a = i * (nRad + 1) + r, b = a + nRad + 1;
+    idx.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+/** tube through points whose radius follows rad(u), u = 0..1 along it */
+function taperTube(points, rad, seg = 24, radial = 10) {
+  const curve = new THREE.CatmullRomCurve3(points);
+  const g = new THREE.TubeGeometry(curve, seg, 1, radial, false);
+  const p = g.attributes.position, uv = g.attributes.uv, c = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    const u = uv.getX(i);
+    curve.getPoint(u, c);
+    const r = rad(u);
+    p.setXYZ(i, c.x + (p.getX(i) - c.x) * r, c.y + (p.getY(i) - c.y) * r, c.z + (p.getZ(i) - c.z) * r);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+function flukeTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const x = c.getContext('2d');
+  const gr = x.createLinearGradient(0, 0, 256, 0);
+  gr.addColorStop(0, '#1aa8a0'); gr.addColorStop(0.55, '#5a8ae0'); gr.addColorStop(1, '#b080f0');
+  x.fillStyle = gr; x.fillRect(0, 0, 256, 256);
+  // fin rays fanning out from the root
+  x.strokeStyle = 'rgba(255,255,255,.35)'; x.lineWidth = 1.6;
+  for (let i = 0; i <= 26; i++) { x.beginPath(); x.moveTo(0, 128); x.lineTo(256, (i / 26) * 256); x.stroke(); }
+  x.strokeStyle = 'rgba(20,40,80,.25)'; x.lineWidth = 0.8;
+  for (let i = 0; i <= 26; i++) { x.beginPath(); x.moveTo(0, 128); x.lineTo(256, (i / 26) * 256 + 4); x.stroke(); }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function buildMermaid(inner, uniforms, add, setParent) {
+  const M = (o) => specialMat(uniforms, o);
+  const skin = M({ color: '#ecc2a4', roughness: 0.48, clearcoat: 0.18, clearcoatRoughness: 0.5, sheen: 0.6, sheenColor: new THREE.Color('#ffc8b4'), sheenRoughness: 0.5 });
+  const hairCols = ['#7a2414', '#9a3018', '#b8441e', '#6a1c10'].map((c) => M({ color: c, roughness: 0.38, clearcoat: 0.5, clearcoatRoughness: 0.3, sheen: 1, sheenColor: new THREE.Color('#ff9a6a') }));
+  const scaleM = M({ color: '#1fa89a', roughness: 0.25, metalness: 0.55, iridescence: 0.9, iridescenceIOR: 1.7, clearcoat: 0.8 });
+  const shellM = M({ color: '#f2c8e0', roughness: 0.3, metalness: 0.15, iridescence: 1, iridescenceIOR: 1.8, clearcoat: 1 });
+  const pearlM = M({ color: '#fbf6f0', roughness: 0.15, metalness: 0.1, iridescence: 1, clearcoat: 1 });
+
+  // --- horizontal flukes on the tail end (fish frame), translucent with fin rays
+  const flukeM = M({ map: flukeTexture(), transparent: true, opacity: 0.88, roughness: 0.35, clearcoat: 0.6, depthWrite: false });
+  for (const s of [1, -1]) {
+    const sh = new THREE.Shape();
+    sh.moveTo(0, 0);
+    sh.bezierCurveTo(0.06, 0.05 * s, 0.16, 0.2 * s, 0.3, 0.3 * s);
+    sh.bezierCurveTo(0.27, 0.2 * s, 0.24, 0.12 * s, 0.26, 0.06 * s);
+    sh.bezierCurveTo(0.2, 0.05 * s, 0.12, 0.02 * s, 0.1, 0);
+    const g = new THREE.ShapeGeometry(sh, 16);
+    // uv across the fan for the ray texture
+    const p = g.attributes.position, uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) uv.setXY(i, Math.hypot(p.getX(i), p.getY(i)) / 0.42, 0.5 + Math.atan2(p.getY(i), p.getX(i)) / 2.2);
+    g.rotateX(Math.PI / 2); // lie flat: shape y becomes z
+    g.rotateZ(Math.PI); // point backwards
+    g.scale(1.45, 1, 1.45);
+    g.translate(-0.46, 0, 0);
+    add(g, flukeM);
+  }
+  // small trailing frills on the hips
+  for (const s of [1, -1]) {
+    const sh = new THREE.Shape();
+    sh.moveTo(0, 0); sh.quadraticCurveTo(-0.06, 0.07, -0.16, 0.05); sh.quadraticCurveTo(-0.08, 0.02, -0.05, -0.01);
+    const g = new THREE.ShapeGeometry(sh, 8);
+    g.rotateX(s * 1.25);
+    g.translate(0.3, -0.03, s * 0.08);
+    add(g, flukeM);
+  }
+
+  // --- human half, laid out about the hips and scaled to the tail
+  const up = new THREE.Group();
+  up.position.set(0.4, 0, 0);
+  up.scale.setScalar(1.6);
+  inner.add(up);
+  setParent(up, 0);
+  // torso: hips -> waist -> ribs -> chest -> shoulders -> neck  [x, yc, top, bottom, side]
+  const torso = [
+    [-0.34, 0.0, 0.03, 0.03, 0.038],
+    [-0.27, 0.0, 0.037, 0.037, 0.047],
+    [-0.2, 0.0, 0.043, 0.043, 0.055],
+    [-0.13, 0.0, 0.051, 0.052, 0.067],
+    [-0.07, 0.0, 0.058, 0.058, 0.08],
+    [-0.02, 0.0, 0.064, 0.066, 0.095],
+    [0.03, 0.002, 0.06, 0.062, 0.088],
+    [0.075, 0.004, 0.052, 0.054, 0.072],
+    [0.12, 0.006, 0.056, 0.06, 0.08],
+    [0.17, 0.008, 0.062, 0.066, 0.09],
+    [0.215, 0.01, 0.06, 0.06, 0.1],
+    [0.25, 0.014, 0.05, 0.048, 0.106],
+    [0.275, 0.02, 0.032, 0.03, 0.06],
+    [0.3, 0.026, 0.021, 0.021, 0.022],
+    [0.335, 0.032, 0.02, 0.02, 0.02],
+  ];
+  add(loft(torso.slice(0, 8)), scaleM); // scaled hips flowing smoothly into the tail
+  add(loft(torso.slice(6)), skin);
+  // a fringe of overlapping scales where tail meets skin
+  const scaleG = new THREE.CircleGeometry(0.016, 10, -Math.PI / 2, Math.PI);
+  for (let row = 0; row < 2; row++) {
+    const x0 = 0.045 + row * 0.012, n = 16;
+    for (let i = 0; i < n; i++) {
+      const a = ((i + row * 0.5) / n) * Math.PI * 2;
+      const ry = Math.sin(a) > 0 ? 0.059 : 0.061, rz = 0.084;
+      const nrm = new THREE.Vector3(0, Math.sin(a) / ry, Math.cos(a) / rz).normalize();
+      const tan = new THREE.Vector3().crossVectors(nrm, new THREE.Vector3(1, 0, 0)).normalize();
+      const g = scaleG.clone().applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), tan, nrm));
+      g.translate(x0 - row * 0.012, 0.003 + Math.sin(a) * (ry + 0.002), Math.cos(a) * (rz + 0.002));
+      add(g, scaleM);
+    }
+  }
+  // shoulders, collarbones
+  for (const s of [1, -1]) add(new THREE.SphereGeometry(0.023, 16, 12), skin, 0.245, 0.006, s * 0.1);
+  // seashell top with ridges, and a string of pearls around the ribs
+  for (const s of [1, -1]) {
+    const g = new THREE.SphereGeometry(0.034, 24, 10, 0, Math.PI * 2, 0, Math.PI / 2);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const ang = Math.atan2(p.getZ(i), p.getX(i));
+      const k = 1 + 0.07 * Math.abs(Math.sin(ang * 6));
+      p.setXYZ(i, p.getX(i) * k, p.getY(i) * 0.75, p.getZ(i) * k);
+    }
+    g.computeVertexNormals();
+    g.rotateX(Math.PI); // open side towards the body
+    add(g, shellM, 0.185, -0.058, s * 0.04);
+  }
+  const ring = [];
+  for (let i = 0; i <= 24; i++) { const a = (i / 24) * Math.PI * 2; ring.push(new THREE.Vector3(0.19, 0.008 + Math.sin(a) * 0.066, Math.cos(a) * 0.093)); }
+  add(taperTube(ring, () => 0.0035, 48, 6), pearlM);
+  // belly button
+  add(new THREE.SphereGeometry(0.004, 8, 6), M({ color: '#c8907a' }), 0.07, -0.055, 0);
+
+  // --- arms: one reaching forward past the head, one resting along the side
+  const arm = (pts, side) => {
+    add(taperTube(pts, (u) => (u < 0.45 ? 0.0175 - u * 0.011 : u < 0.55 ? 0.0126 : 0.0134 - (u - 0.55) * 0.009), 32, 12), skin);
+    // hand: palm + thumb + fingers, along the last segment
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    const dir = new THREE.Vector3().subVectors(b, a).normalize();
+    const hand = new THREE.Group();
+    hand.position.copy(b);
+    hand.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);
+    const palm = new THREE.Mesh(ellipsoid(0.022, 0.007, 0.016, 14), skin);
+    palm.position.x = 0.012;
+    hand.add(palm);
+    for (let f = 0; f < 4; f++) {
+      const fg = new THREE.CapsuleGeometry(0.0032, 0.024 - Math.abs(f - 1.5) * 0.003, 3, 6);
+      fg.rotateZ(-Math.PI / 2);
+      const fm = new THREE.Mesh(fg, skin);
+      fm.position.set(0.042, -0.002, (f - 1.5) * 0.0075);
+      fm.rotation.y = (f - 1.5) * 0.08;
+      hand.add(fm);
+    }
+    const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.0038, 0.016, 3, 6), skin);
+    th.rotation.z = -Math.PI / 2; th.rotation.y = side * 0.7;
+    th.position.set(0.016, -0.002, side * 0.017);
+    hand.add(th);
+    hand.updateMatrixWorld(true);
+    up.add(hand);
+  };
+  arm([new THREE.Vector3(0.245, -0.004, 0.1), new THREE.Vector3(0.31, -0.03, 0.125), new THREE.Vector3(0.375, -0.052, 0.115), new THREE.Vector3(0.435, -0.06, 0.09), new THREE.Vector3(0.475, -0.058, 0.078)], 1);
+  arm([new THREE.Vector3(0.245, 0.0, -0.1), new THREE.Vector3(0.18, -0.03, -0.12), new THREE.Vector3(0.11, -0.05, -0.115), new THREE.Vector3(0.05, -0.052, -0.1), new THREE.Vector3(0.015, -0.05, -0.092)], -1);
+
+  // --- head, lifted to look ahead
+  const H = new THREE.Group();
+  H.position.set(0.37, 0.046, 0);
+  H.rotation.z = 0.28;
+  up.add(H);
+  setParent(H, 0);
+  add(ellipsoid(0.058, 0.064, 0.05, 28), skin, -0.006, 0.006, 0); // cranium
+  add(ellipsoid(0.04, 0.036, 0.04, 20), skin, 0.02, -0.03, 0); // jaw
+  add(ellipsoid(0.018, 0.016, 0.03, 14), skin, 0.036, -0.044, 0); // chin
+  for (const s of [1, -1]) add(ellipsoid(0.017, 0.012, 0.012, 12), skin, 0.03, -0.012, s * 0.026); // cheeks
+  // nose
+  const nose = new THREE.SphereGeometry(1, 14, 10);
+  nose.scale(0.009, 0.014, 0.0062);
+  nose.rotateZ(0.35);
+  add(nose, skin, 0.052, -0.004, 0);
+  // eyes: white, iris, pupil, upper lid line, brow
+  const white = M({ color: '#f8f4f0', roughness: 0.15, clearcoat: 1 });
+  const iris = M({ color: '#2f7a8a', roughness: 0.2, clearcoat: 1, metalness: 0.1 });
+  const pupil = M({ color: '#0a0a10', roughness: 0.1, clearcoat: 1 });
+  const lash = M({ color: '#2a1410', roughness: 0.6 });
+  const brow = M({ color: '#5a1c10', roughness: 0.7 });
+  for (const s of [1, -1]) {
+    add(ellipsoid(0.0085, 0.0062, 0.0105, 14), white, 0.044, 0.013, s * 0.021);
+    add(new THREE.SphereGeometry(0.0052, 12, 10), iris, 0.0505, 0.013, s * 0.021);
+    add(new THREE.SphereGeometry(0.0026, 10, 8), pupil, 0.0545, 0.013, s * 0.021);
+    const lid = taperTube([new THREE.Vector3(0.047, 0.016, s * 0.012), new THREE.Vector3(0.052, 0.021, s * 0.021), new THREE.Vector3(0.046, 0.017, s * 0.031)], () => 0.0014, 10, 5);
+    add(lid, lash);
+    add(taperTube([new THREE.Vector3(0.05, 0.026, s * 0.01), new THREE.Vector3(0.052, 0.031, s * 0.021), new THREE.Vector3(0.044, 0.029, s * 0.033)], (u) => 0.0022 * (1 - u * 0.5), 10, 5), brow);
+  }
+  // lips
+  const lipM = M({ color: '#c8606a', roughness: 0.3, clearcoat: 0.8 });
+  add(ellipsoid(0.006, 0.0042, 0.013, 12), lipM, 0.051, -0.03, 0);
+  add(ellipsoid(0.0058, 0.0048, 0.012, 12), lipM, 0.048, -0.037, 0);
+  // hair: a cap over the scalp and long strands flowing back over the shoulders and down the back
+  add(ellipsoid(0.06, 0.066, 0.052, 28), M({ color: '#7a2414', roughness: 0.75, sheen: 1, sheenColor: new THREE.Color('#ff9a6a') }), -0.01, 0.009, 0);
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  // side-swept front locks: from a parting on top, over the hairline and temples, back past the ears
+  const capC = new THREE.Vector3(-0.01, 0.009, 0), capR = new THREE.Vector3(0.06, 0.066, 0.052);
+  const crC = new THREE.Vector3(-0.006, 0.006, 0), crR = new THREE.Vector3(0.058, 0.064, 0.05), O = new THREE.Vector3(-0.008, 0.008, 0);
+  const proj = (p, c, r, lift) => p.clone().sub(c).divide(r).normalize().multiplyScalar(1 + lift).multiply(r).add(c);
+  const onCap = (p, lift) => { const a = proj(p, capC, capR, lift), b = proj(p, crC, crR, lift); return a.distanceTo(O) > b.distanceTo(O) ? a : b; };
+  for (let k = 0; k < 64; k++) {
+    const s = k % 2 ? 1 : -1, f = rnd(), lift = 0.03 + rnd() * 0.03;
+    const a = new THREE.Vector3(0.03 - f * 0.05, 0.075, s * 0.003);
+    const b = new THREE.Vector3(0.056 - f * 0.01, 0.036 + f * 0.006, s * (0.006 + f * 0.03));
+    const c = new THREE.Vector3(0.022 - f * 0.026, -0.012 + f * 0.01, s * 0.06);
+    const d = new THREE.Vector3(-0.03 - f * 0.025, -0.05 + f * 0.012, s * 0.05);
+    const pts = [];
+    for (let i = 0; i <= 12; i++) {
+      const u = i / 12, v = u * 3, j = Math.min(2, Math.floor(v)), t = v - j;
+      const P = [a, b, c, d];
+      pts.push(onCap(P[j].clone().lerp(P[j + 1], t * t * (3 - 2 * t)), lift));
+    }
+    add(taperTube(pts, (u) => 0.0055 * (1 - u * 0.6), 24, 5), hairCols[k % hairCols.length]);
+  }
+  // crown: strands combed from the parting back over the top of the head
+  for (let k = 0; k < 56; k++) {
+    const s = k % 2 ? 1 : -1, f = rnd(), w = rnd(), lift = 0.03 + rnd() * 0.04;
+    const P = [new THREE.Vector3(0.04 - f * 0.07, 0.075, s * 0.003), new THREE.Vector3(-0.015 - f * 0.02, 0.072, s * (0.01 + w * 0.04)), new THREE.Vector3(-0.07, 0.025, s * (0.012 + w * 0.04)), new THREE.Vector3(-0.08, -0.025, s * (0.01 + w * 0.035))];
+    const pts = [];
+    for (let i = 0; i <= 12; i++) {
+      const u = i / 12, v = u * 3, j = Math.min(2, Math.floor(v)), t = v - j;
+      pts.push(onCap(P[j].clone().lerp(P[j + 1], t * t * (3 - 2 * t)), lift));
+    }
+    add(taperTube(pts, () => 0.0052, 24, 5), hairCols[k % hairCols.length]);
+  }
+  setParent(up, 0);
+  // the back's surface (top of the torso cross sections), so strands lie on it
+  const secAt = (x) => {
+    if (x <= torso[0][0]) return torso[0];
+    for (let i = 0; i < torso.length - 1; i++) {
+      const a = torso[i], b = torso[i + 1];
+      if (x <= b[0]) { const t = (x - a[0]) / (b[0] - a[0]); return a.map((v, j) => v + (b[j] - v) * t); }
+    }
+    return torso[torso.length - 1];
+  };
+  const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let k = 0; k < 120; k++) {
+    // root on the back and top of the scalp (head frame), carried into the body frame
+    const th = (rnd() - 0.5) * 2.8, ph = 0.2 + rnd() * 1.45;
+    const root = new THREE.Vector3(-Math.cos(ph) * 0.052 + 0.008, Math.sin(ph) * 0.06 + 0.012, Math.sin(th) * 0.05 * Math.sin(ph + 0.3));
+    root.applyEuler(H.rotation).add(H.position);
+    const len = 0.24 + rnd() * 0.16, layer = rnd();
+    const zEnd = root.z * 1.9 + (rnd() - 0.5) * 0.03;
+    const pts = [];
+    for (let i = 0; i <= 10; i++) {
+      const u = i / 10;
+      const x = root.x - u * len;
+      const sec = secAt(x);
+      let z = root.z + (zEnd - root.z) * smooth(0, 0.6, u) + Math.sin(u * 6 + k) * 0.006 * u;
+      const rz = sec[4] * 1.04;
+      z = Math.max(-rz * 0.97, Math.min(rz * 0.97, z));
+      const ySurf = sec[1] + sec[2] * Math.sqrt(Math.max(0, 1 - (z / rz) ** 2)) + 0.005 + layer * 0.006;
+      const y = root.y + (ySurf - root.y) * smooth(0, 0.42, u) + Math.sin(u * 9 + k * 0.7) * 0.003;
+      pts.push(new THREE.Vector3(x, y, z));
+    }
+    add(taperTube(pts, (u) => 0.0068 * (1 - u * 0.8), 30, 6), hairCols[k % hairCols.length]);
+  }
+  // a pearl hair pin
+  add(new THREE.SphereGeometry(0.009, 14, 10), pearlM, 0.35, 0.115, 0.04);
 }
 
 export function createFish(sp, lengthCm) {
@@ -712,6 +950,7 @@ export function createFish(sp, lengthCm) {
     uAmp: { value: 0.05 },
     uFreq: { value: 7 },
     uEel: { value: sp.swimEel || 0 },
+    uVert: { value: sp.special === 'mermaid' ? 1 : 0 }, // mermaids kick up and down like dolphins
     uBend: { value: 0 },
     uTintOn: { value: 1 },
   };
