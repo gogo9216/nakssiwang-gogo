@@ -1781,7 +1781,10 @@ function renderInventory() {
       <small class="sk" style="color:${r.skill ? r.skill.color : 'inherit'}">${r.skill ? `${r.skill.icon} ${r.skill.name} · 재사용 ${r.skill.cd}초` : '고유 기술 없음'}</small></span>
       <span class="eqMark">${save.rod === r.id ? '장착 중' : '장착'}</span>`;
     el.onclick = () => equipRod(r.id);
-    d.appendChild(el);
+    const sp = rodSellPrice(r);
+    d.appendChild(invLine(el, [sellButton(r.id === 0 ? '기본 장비' : save.rod === r.id ? '장착 중' : `판매<small>+${sp.toLocaleString()}</small>`, r.id === 0 || save.rod === r.id, true, () => {
+      save.owned = save.owned.filter((x) => x !== r.id); sellDone(sp, `🎣 ${r.name}`);
+    })]));
   }
   hd('🪱 미끼');
   for (const b of BAITS) {
@@ -1791,9 +1794,28 @@ function renderInventory() {
     el.className = 'baitItem' + (save.bait === b.id ? ' on' : '');
     el.innerHTML = `<span class="bi">${b.icon}</span><span class="bn"><b>${b.name}</b><small>${left === Infinity ? (b.reusable ? '영구' : '무제한') : left + '개'} · ${b.good}</small></span>`;
     el.onclick = () => { setBait(b.id); renderInventory(); };
-    d.appendChild(el);
+    if (b.id === 'worm') { d.appendChild(el); continue; }
+    const unit = b.reusable ? Math.floor(b.price * 0.5) : Math.max(1, Math.floor((b.price / b.pack) * 0.5));
+    const n = b.reusable ? 1 : left;
+    d.appendChild(invLine(el, [sellButton(`${b.reusable ? '판매' : `${n}개 판매`}<small>+${(unit * n).toLocaleString()}</small>`, false, true, () => {
+      save.baits[b.id] = 0;
+      if (save.bait === b.id) save.bait = 'worm';
+      updateBaitBtn(); sellDone(unit * n, `${b.icon} ${b.name}${b.reusable ? '' : ` ${n}개`}`);
+    })]));
   }
   hd('🌀 재료');
+  for (const m of MATERIALS) {
+    const have = save.mats[m.id] || 0;
+    if (!have) continue;
+    const el = document.createElement('div');
+    el.className = 'baitItem matItem';
+    el.innerHTML = `<span class="bi">${m.icon}</span><span class="bn"><b style="color:${m.color}">${m.name} ×${have}</b><small>${m.desc}</small></span>`;
+    const col = document.createElement('div');
+    col.className = 'sellCol';
+    col.append(sellButton(`1개<small>+${m.price}</small>`, false, false, () => { save.mats[m.id]--; sellDone(m.price, `${m.icon} ${m.name}`); }));
+    if (have > 1) col.append(sellButton(`모두<small>+${(m.price * have).toLocaleString()}</small>`, false, true, () => { save.mats[m.id] = 0; sellDone(m.price * have, `${m.icon} ${m.name} ${have}개`); }));
+    d.appendChild(invLine(el, [col]));
+  }
   d.appendChild(recipeBox(true));
   const lab = document.createElement('button');
   lab.className = 'baitItem labLink';
@@ -1807,6 +1829,40 @@ function renderInventory() {
   more.innerHTML = `<span class="bi">🛒</span><span class="bn"><b>상점에서 더 보기</b><small>${next ? `다음 낚싯대: ${next.name} (Lv.${next.lv} · 💰${next.price.toLocaleString()})` : '모든 낚싯대를 모았어요!'}</small></span>`;
   more.onclick = () => { $('invDrawer').classList.remove('show'); openPanel('panelShop'); setTimeout(() => $('shopRodHead')?.scrollIntoView({ block: 'start' }), 50); };
   d.appendChild(more);
+}
+// ---- selling items from the inventory (rods, baits, materials); big sales ask for a second tap
+const rodSellPrice = (r) => Math.floor(r.price * 0.5);
+function invLine(item, extras) {
+  const row = document.createElement('div');
+  row.className = 'invLine';
+  row.append(item, ...extras);
+  return row;
+}
+function sellButton(html, disabled, confirm, act) {
+  const b = document.createElement('button');
+  b.className = 'sellBtn';
+  b.innerHTML = html;
+  b.disabled = disabled;
+  b.onclick = (e) => {
+    e.stopPropagation();
+    if (confirm && !b.classList.contains('confirm')) {
+      b.classList.add('confirm');
+      b.innerHTML = '정말<small>판매할까요?</small>';
+      setTimeout(() => { if (b.isConnected && b.classList.contains('confirm')) { b.classList.remove('confirm'); b.innerHTML = html; } }, 4000);
+      return;
+    }
+    act();
+  };
+  return b;
+}
+function sellDone(coins, what) {
+  save.coins += coins;
+  persist();
+  sound.coin();
+  Haptics.tick && Haptics.tick();
+  toast(`${what} 판매 · 💰 +${coins.toLocaleString()}`, 1.8, 'good');
+  updateHud(true); updateInvBtn();
+  renderInventory();
 }
 function toggleInventory() {
   const dr = $('invDrawer');
@@ -2337,7 +2393,7 @@ function renderDex() {
       const nT = tankN[sp.id] || 0;
       const r = RARITY[sp.rarity];
       const el = document.createElement('div');
-      el.className = 'dexItem' + (nT ? ' inTank' : log ? ' got' : ' unknown');
+      el.className = 'dexItem' + (nT ? ' inTank' : log ? ' got' : ' unknown') + (sp.special && !nT ? ' special' : '');
       el.style.setProperty('--rc', r.color);
       el.innerHTML = `<span class="dexMark">${nT ? `🐠 ×${nT}` : log ? '✔' : '◌'}</span><img data-sp="${sp.id}" src="${thumbs[sp.id] || PLACEHOLDER}" alt="">
         <div class="dn" style="color:${r.color}">${sp.name}</div>
