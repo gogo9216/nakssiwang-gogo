@@ -79,12 +79,18 @@ export function tooltipHTML(rec, sp, opts = {}) {
   const aspect = sp.aspect
     ? `<div class="aspect ${sp.rarity === 5 ? 'unique' : ''}"><i>✦</i> ${sp.aspect.replace(/^([^:]+):/, '<b>$1</b>:')}</div>` : '';
   const badge = opts.badge ? `<div class="badge">${opts.badge}</div>` : '';
-  return `<div class="d4 ${rec.ancient ? 'ancient' : ''}" style="--rc:${r.color}">
+  // card face: GPS legends keep the dark legendary card, rare (or ancient) fish get gold, the rest silver
+  const tier = LEGEND_FISH.has(sp.id) ? 'tier-legend' : (sp.rarity >= 3 || rec.ancient) ? 'tier-gold' : 'tier-silver';
+  const pic = opts.img ? `<div class="pic"><img src="${opts.img}" alt=""><span>${rec.len.toFixed(0)}cm</span></div>` : '';
+  return `<div class="d4 ${tier} ${rec.ancient ? 'ancient' : ''} ${pic ? 'hasPic' : ''}" style="--rc:${r.color}">
     <div class="hdr">
-      ${badge}
-      <div class="nm">${rec.ancient ? '<span class="anc">고대의</span> ' : ''}${sp.name}</div>
-      <div class="ty">${rec.ancient ? '고대 ' : ''}${r.name} ${kind}</div>
-      <div class="ip"><b>${ap.power}</b> 물고기 파워</div>
+      <div class="hdTxt">
+        ${badge}
+        <div class="nm">${rec.ancient ? '<span class="anc">고대의</span> ' : ''}${sp.name}</div>
+        <div class="ty">${rec.ancient ? '고대 ' : ''}${r.name} ${kind}</div>
+        <div class="ip"><b>${ap.power}</b> 물고기 파워</div>
+      </div>
+      ${pic}
     </div>
     <div class="bd">
       <div class="big">${rec.len.toFixed(1)}<span> cm</span></div>

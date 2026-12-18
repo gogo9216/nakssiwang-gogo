@@ -712,7 +712,7 @@ function showCard() {
   const badge = legendary ? `📍 전설 포획 · ${c.rec.legendPlace}` : c.rec.ancient ? '⚜ 고대 개체 발견!' : c.isNew ? '🆕 새로운 어종!' : c.isRecord ? '🏆 최고 기록 갱신!' : '';
   $('card').classList.toggle('legendCard', legendary);
   const full = save.tank.length >= TANK_MAX;
-  $('card').innerHTML = tooltipHTML(c.rec, c.sp, { badge }) + `<div class="d4btns">
+  $('card').innerHTML = tooltipHTML(c.rec, c.sp, { badge, img: thumbOf(c.sp) }) + `<div class="d4btns">
       <button id="cardSell" class="d4btn gold">판매 <b>+${c.value.toLocaleString()}</b></button>
       <button id="cardKeep" class="d4btn" ${full ? 'disabled' : ''}>🐠 어항에 넣기 <small>${save.tank.length}/${TANK_MAX}</small></button>
     </div>`;
@@ -1492,8 +1492,8 @@ const THUMB_KEY = 'nakssiwang-thumbs-v2-' + SPECIES.length;
 const thumbs = (() => { try { return JSON.parse(localStorage.getItem(THUMB_KEY)) || {}; } catch (e) { return {}; } })();
 const thumbGen = { r: null, s: null, cm: null, c: null, t: 0, failed: false };
 function thumbsMissing() { return SPECIES.filter((sp) => !thumbs[sp.id]); }
-function thumbStep() {
-  const todo = thumbsMissing();
+function thumbStep(only) {
+  const todo = only ? [only] : thumbsMissing();
   if (!todo.length || thumbGen.failed) return false;
   const T = thumbGen;
   if (!T.r) {
@@ -1527,11 +1527,16 @@ function thumbStep() {
   disposeFish(f);
   const img = document.querySelector(`#dexGrid img[data-sp="${sp.id}"]`);
   if (img) img.src = thumbs[sp.id];
-  if (todo.length === 1) {
+  if (!thumbsMissing().length) {
     try { localStorage.setItem(THUMB_KEY, JSON.stringify(thumbs)); } catch (e) { /* storage full: they are drawn again next time */ }
     T.r.dispose(); T.r.forceContextLoss(); T.r = null;
   }
   return true;
+}
+/** picture of a species for the info cards (drawn on the spot if the background job has not reached it) */
+function thumbOf(sp) {
+  if (!thumbs[sp.id]) thumbStep(sp);
+  return thumbs[sp.id] || '';
 }
 /** called every frame: draw one thumbnail now and then while nothing demanding is going on */
 function updateThumbs(dt) {
@@ -1570,7 +1575,7 @@ function renderDex() {
         const hours = sp.hours.map(([a, b]) => `${a}~${b}시`).join(', ');
         const where = sp.locs.map((l) => locationById(l).name).join(', ');
         if (log && log.best) {
-          showTooltipModal(tooltipHTML(log.best, sp, { badge: '🏆 최고 기록', footer: `<div class="d4note">활동 시간 ${hours} · ${ZONE_NAME[sp.zone]} · 총 ${log.n}마리</div>` }));
+          showTooltipModal(tooltipHTML(log.best, sp, { img: thumbOf(sp), badge: '🏆 최고 기록', footer: `<div class="d4note">활동 시간 ${hours} · ${ZONE_NAME[sp.zone]} · 총 ${log.n}마리</div>` }));
         } else if (log) {
           $('dexDetail').innerHTML = `<b style="color:${r.color}">${sp.name}</b> · ${sp.desc}<br><small>${where} · ${hours} · 최대 ${log.maxLen.toFixed(1)}cm</small>`;
         } else {
@@ -1789,7 +1794,7 @@ function showTankFish(i) {
   if (!rec) return;
   const sp = SPECIES.find((s) => s.id === rec.id);
   const ap = appraise(rec, sp);
-  showTooltipModal(tooltipHTML(rec, sp), `<div class="d4btns">
+  showTooltipModal(tooltipHTML(rec, sp, { img: thumbOf(sp) }), `<div class="d4btns">
     <button class="d4btn gold" id="tankSell">판매 <b>+${ap.value.toLocaleString()}</b></button>
     <button class="d4btn" id="tankRelease">🌊 방생하기</button></div>`);
   $('tankSell').onclick = () => { save.tank.splice(i, 1); save.coins += ap.value; persist(); sound.coin(); hideTooltipModal(); refreshAqua(); updateHud(true); };
