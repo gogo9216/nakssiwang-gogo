@@ -1533,10 +1533,43 @@ function thumbStep(only) {
   }
   return true;
 }
-/** picture of a species for the info cards (drawn on the spot if the background job has not reached it) */
+/** picture of a species for the info cards: a larger render framed tightly around the fish (kept for the session) */
+const cardPics = {};
 function thumbOf(sp) {
-  if (!thumbs[sp.id]) thumbStep(sp);
-  return thumbs[sp.id] || '';
+  if (cardPics[sp.id]) return cardPics[sp.id];
+  try {
+    const c = document.createElement('canvas');
+    c.width = 560; c.height = 300;
+    const r = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true });
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.setClearColor(0x000000, 0);
+    const s = new THREE.Scene();
+    s.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.4));
+    const dl = new THREE.DirectionalLight(0xffffff, 2.2);
+    dl.position.set(0.4, 1, 1);
+    s.add(dl);
+    const f = createFish(sp, 100);
+    f.group.rotation.y = Math.PI; // head to the left
+    f.group.rotation.x = 0.12;
+    f.inner.rotation.x = f.showRotX;
+    f.uniforms.uAmp.value = 0.03;
+    s.add(f.group);
+    f.group.updateMatrixWorld(true);
+    // fit the camera to the fish so it fills the frame
+    const box = new THREE.Box3().setFromObject(f.group);
+    const ctr = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+    const cm = new THREE.PerspectiveCamera(30, c.width / c.height, 0.01, 50);
+    const t = Math.tan(THREE.MathUtils.degToRad(15));
+    const dist = Math.max(size.x / (2 * t * cm.aspect), size.y / (2 * t)) / 0.9 + size.z / 2;
+    cm.position.set(ctr.x, ctr.y + dist * 0.03, ctr.z + dist);
+    cm.lookAt(ctr);
+    r.render(s, cm);
+    cardPics[sp.id] = c.toDataURL('image/webp', 0.9);
+    s.remove(f.group);
+    disposeFish(f);
+    r.dispose(); r.forceContextLoss();
+  } catch (e) { return thumbs[sp.id] || ''; }
+  return cardPics[sp.id];
 }
 /** called every frame: draw one thumbnail now and then while nothing demanding is going on */
 function updateThumbs(dt) {
