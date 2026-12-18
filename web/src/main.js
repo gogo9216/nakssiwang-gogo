@@ -1889,6 +1889,11 @@ function recipeBox(inInv) {
     dev.textContent = '🛠 개발용: 재료 채우기';
     dev.onclick = () => { for (const [id, n] of Object.entries(PORTAL_RECIPE)) save.mats[id] = Math.max(save.mats[id] || 0, n); persist(); renderInventory(); };
     row.appendChild(dev);
+    const devR = document.createElement('button');
+    devR.className = 'devBtn';
+    devR.textContent = `🛠 개발용: 레시피 모두 받기 (${save.recipes.length}/${RECIPES.length})`;
+    devR.onclick = () => { devGiveRecipes(); renderInventory(); };
+    row.appendChild(devR);
   }
   box.appendChild(row);
   return box;
@@ -2045,10 +2050,25 @@ function renderLab() {
     el.appendChild(b);
     list.appendChild(el);
   }
+  const dev = document.createElement('div');
+  dev.className = 'labDev';
+  dev.innerHTML = `<button class="devBtn" id="labDevR">🛠 개발용: 레시피 모두 받기 (${save.recipes.length}/${RECIPES.length})</button><button class="devBtn" id="labDevM">🛠 개발용: 합성 재료 채우기</button>`;
+  list.appendChild(dev);
+  dev.querySelector('#labDevR').onclick = () => { devGiveRecipes(); renderLab(); };
+  dev.querySelector('#labDevM').onclick = () => {
+    for (const r of RECIPES) for (const [id, n] of Object.entries(r.mats)) save.mats[id] = Math.max(save.mats[id] || 0, n);
+    persist(); renderLab(); toast('🛠 합성에 필요한 재료를 채웠어요 (물고기는 어항에 넣어 두세요)', 2.4);
+  };
   const tip = document.createElement('div');
   tip.className = 'labTip';
   tip.innerHTML = '💡 필요한 물고기는 <b>🐠 어항</b>에 넣어 둔 것에서 가져가요 (가장 작은 개체부터). 재료는 찌가 스르르 잠길 때 건질 수 있어요.';
   list.appendChild(tip);
+}
+function devGiveRecipes() {
+  const before = save.recipes.length;
+  for (const r of RECIPES) if (!save.recipes.includes(r.id)) save.recipes.push(r.id);
+  persist();
+  toast(before < RECIPES.length ? `🛠 📜 레시피 ${RECIPES.length - before}개를 받았어요 · 🧪 합성 실험실에서 확인하세요` : '📜 레시피를 이미 모두 가지고 있어요', 2.4);
 }
 function craft(r) {
   if (!craftable(r)) return;
