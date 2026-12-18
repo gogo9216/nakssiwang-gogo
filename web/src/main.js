@@ -14,6 +14,7 @@ import { LEGENDS, LEGEND_FISH, distKm, bearingWord, koreaMapSVG } from './legend
 import { LegendFX } from './legendfx.js';
 import { BAITS, baitById, favoriteBait } from './bait.js';
 import { BaitRig, BaitCloseup } from './baitmodel.js';
+import { STATS, STAT_MAX, MAX_LEVEL, xpToNext, catchXP, levelReq, defaultChar, addXP } from './rpg.js';
 import { Sound } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -30,8 +31,8 @@ const TEST_COINS = 200000;
 function defaultSave() {
   return {
     coins: TEST_COINS, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
-    loc: 'lake', unlocked: ['lake'], tanks: [[]], tankIdx: 0, spot: {}, spotsOwned: [], walkPos: {}, decorOwned: [], decorOn: [],
-    bait: 'worm', baits: {},
+    loc: 'lake', unlocked: ['lake'], tanks: [[]], tankIdx: 0, spot: {}, spotsOwned: [], walkPos: {}, decorOwned: [], tankDecor: [[]],
+    bait: 'worm', baits: {}, char: defaultChar(),
     settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium' },
   };
 }
@@ -52,6 +53,32 @@ if (!Array.isArray(save.tanks) || !save.tanks.length) save.tanks = [[]];
 if (!(save.tankIdx < save.tanks.length)) save.tankIdx = 0;
 // save.tank is the tank shown in the aquarium (not stored, the tanks are)
 Object.defineProperty(save, 'tank', { get: () => save.tanks[save.tankIdx], enumerable: false, configurable: true });
+// every tank is decorated on its own; older saves had one shared list, which goes to tank 1
+if (Array.isArray(save.decorOn)) { if (!save.tankDecor || !save.tankDecor.some((d) => d.length)) save.tankDecor = [save.decorOn]; delete save.decorOn; }
+if (!Array.isArray(save.tankDecor)) save.tankDecor = [[]];
+while (save.tankDecor.length < save.tanks.length) save.tankDecor.push([]);
+// save.decorOn: decorations of the tank on show (not stored, tankDecor is)
+Object.defineProperty(save, 'decorOn', { get: () => save.tankDecor[save.tankIdx], set: (v) => { save.tankDecor[save.tankIdx] = v; }, enumerable: false, configurable: true });
+// character (RPG): level, XP, stat points
+if (!save.char || !save.char.stats) {
+  // saves from before levels existed: earn the XP of the fish already caught
+  save.char = defaultChar();
+  let xp = 0;
+  for (const [id, lg] of Object.entries(save.log || {})) {
+    const sp = SPECIES.find((x) => x.id === id);
+    if (!sp || !lg.n) continue;
+    const mid = { len: (sp.len[0] + sp.len[1]) / 2 };
+    xp += catchXP(sp, mid, true) + catchXP(sp, mid, false) * (lg.n - 1);
+  }
+  if (xp) addXP(save.char, xp);
+}
+const ST = (id) => save.char.stats[id] || 0;
+const lockedFor = (sp) => save.char.level < levelReq(sp);
+/** the rod with the angler's strength and technique applied */
+function effRod() {
+  const r = RODS[save.rod];
+  return { ...r, power: r.power * (1 + 0.03 * ST('str')), reel: r.reel * (1 + 0.03 * ST('str')), tolerance: r.tolerance * (1 + 0.025 * ST('dex')) };
+}
 const tankTotal = () => save.tanks.reduce((n, t) => n + t.length, 0);
 /** tank to put a new catch in: the one on show if it has room, else the first with room */
 function tankWithRoom() {
@@ -526,6 +553,8 @@ function pickSpecies() {
     }
     if (save.rod < sp.minRod) w *= 0.45;
     w *= curBait().factor(sp);
+    if (lockedFor(sp)) return 0; // too high level for this angler
+    if (sp.rarity >= 3) w *= 1 + 0.05 * ST('luk');
     return w;
   });
 }
@@ -535,7 +564,7 @@ function spawnBiter() {
   if (pickSpeciesOverride) { sp = pickSpeciesOverride; pickSpeciesOverride = null; }
   const B = SPOT.def.bonus || {};
   const bt = curBait();
-  const len = randomLength(sp, 1.7 / ((B.size || 1) * (bt.factor(sp) >= 1 ? bt.size : 1)));
+  const len = randomLength(sp, 1.7 / ((B.size || 1) * (bt.factor(sp) >= 1 ? bt.size : 1) * (1 + 0.012 * ST('luk'))));
   const f = createFish(sp, len);
   let start = null;
   for (let i = 0; i < 12; i++) {
@@ -627,8 +656,11 @@ function startLanding() {
     best: !prev || isRecord || !prev.best ? rec : prev.best,
   };
   save.total++;
+  const xp = catchXP(sp, rec, isNew);
+  const lvBefore = save.char.level;
+  const ups = addXP(save.char, xp);
   persist();
-  G.catchInfo = { sp, rec, value: ap.value, isNew, isRecord };
+  G.catchInfo = { sp, rec, value: ap.value, isNew, isRecord, xp, ups, lvBefore };
 
   const start = f.group.position.clone();
   const startQ = f.group.quaternion.clone();
@@ -746,7 +778,7 @@ function showCard() {
   const ti = tankWithRoom();
   const full = ti < 0;
   const nextPrice = TANK_PRICES[save.tanks.length];
-  $('card').innerHTML = tooltipHTML(c.rec, c.sp, { badge, img: thumbOf(c.sp) }) + `<div class="d4btns">
+  $('card').innerHTML = tooltipHTML(c.rec, c.sp, { badge, img: thumbOf(c.sp) }) + `<div class="xpStrip">✨ 경험치 <b>+${c.xp}</b>${c.ups ? ` · <em>레벨 업! Lv.${save.char.level}</em>` : ` · Lv.${save.char.level} (${Math.round((save.char.xp / xpToNext(save.char.level)) * 100)}%)`}</div>` + `<div class="d4btns">
       <button id="cardSell" class="d4btn gold">판매 <b>+${c.value.toLocaleString()}</b></button>
       <button id="cardKeep" class="d4btn" ${full && !(nextPrice && save.coins >= nextPrice) ? 'disabled' : ''}>${full ? (nextPrice ? `🐠 어항 가득 · 새 어항 사서 넣기 <small>💰 ${nextPrice.toLocaleString()}</small>` : '🐠 어항이 모두 가득 찼어요') : `🐠 어항${save.tanks.length > 1 ? ' ' + (ti + 1) : ''}에 넣기 <small>${save.tanks[ti].length}/${TANK_CAP}</small>`}</button>
     </div>`;
@@ -775,7 +807,9 @@ function showCard() {
 }
 
 function finishShowcase() {
+  const ups = G.catchInfo && G.catchInfo.ups;
   $('card').classList.remove('show');
+  if (ups) setTimeout(() => showLevelUp(ups), 300);
   lfx.stop();
   if (G.fish) { scene.remove(G.fish.group); disposeFish(G.fish); G.fish = null; }
   G.catchInfo = null;
@@ -846,7 +880,7 @@ function update(dt) {
           fx.splash(G.target, 0.5, 30);
           sound.splash(0.5);
           Haptics.land();
-          G.waitT = rand(2.5, 7.5) * (0.85 + Math.random() * 0.3) * curBait().speed;
+          G.waitT = rand(2.5, 7.5) * (0.85 + Math.random() * 0.3) * curBait().speed / (1 + 0.03 * ST('sen'));
           G.bobberDip = 0;
           setState('waiting');
           toast(`${G.castDist.toFixed(1)}m · ${ZONE_NAME[G.zone]} · ${curBait().icon} ${curBait().name}`, 1.6);
@@ -892,7 +926,7 @@ function update(dt) {
             f.group.position.x += Math.cos(f.data.heading) * 0.06;
             f.group.position.z -= Math.sin(f.data.heading) * 0.06;
           } else {
-            G.biteWindow = 0.5 + 0.75 * (1 - f.sp.wary) + (sens ? 0 : 0.35);
+            G.biteWindow = (0.5 + 0.75 * (1 - f.sp.wary) + (sens ? 0 : 0.35)) * (1 + 0.04 * ST('sen'));
             Haptics.bite();
             sound.splash(0.35);
             fx.ripple(G.bobberPos, 1.0, 1.2);
@@ -1009,7 +1043,7 @@ function updateFight(dt, swing) {
   const F = G.fight;
   const f = G.fish;
   const sp = f.sp;
-  const rd = RODS[save.rod];
+  const rd = effRod();
 
   F.modeT -= dt;
   if (F.modeT <= 0) chooseFightMode(F, sp);
@@ -1268,6 +1302,7 @@ function updateHud(force) {
   $('clock').textContent = `${hourLabel(h)} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
   $('coins').textContent = save.coins.toLocaleString();
   $('rodName').textContent = RODS[save.rod].name;
+  updateLvChip();
   const L = locationById(save.loc);
   $('locName').textContent = `${L.icon} ${L.name} · ${SPOT.def.icon} ${SPOT.def.name}`;
   $('tankBadge').textContent = tankTotal() ? tankTotal() : '';
@@ -1407,6 +1442,7 @@ function openPanel(id) {
   if (id === 'panelMap') renderMap();
   if (id === 'panelLegend') renderLegend();
   if (id === 'panelSpot') renderSpots();
+  if (id === 'panelChar') renderChar();
   sound.click(0.08, 1800);
 }
 function closePanel() {
@@ -1417,6 +1453,78 @@ function closePanel() {
 }
 $('btnDex').addEventListener('click', () => openPanel('panelDex'));
 $('btnShop').addEventListener('click', () => openPanel('panelShop'));
+
+// ================================================================ character (RPG)
+function updateLvChip() {
+  const ch = save.char;
+  $('lvNum').textContent = ch.level;
+  const need = xpToNext(ch.level);
+  $('xpFill').style.width = (ch.level >= MAX_LEVEL ? 100 : Math.min(100, (ch.xp / need) * 100)) + '%';
+  $('lvChip').classList.toggle('hasPts', ch.points > 0);
+  $('lvPts').textContent = ch.points > 0 ? `+${ch.points}` : '';
+}
+$('lvChip').addEventListener('click', () => openPanel('panelChar'));
+function renderChar() {
+  const ch = save.char;
+  const need = xpToNext(ch.level);
+  const pct = ch.level >= MAX_LEVEL ? 100 : Math.min(100, (ch.xp / need) * 100);
+  const unlockNext = SPECIES.filter((sp) => levelReq(sp) > ch.level).sort((a, b) => levelReq(a) - levelReq(b));
+  const nextLv = unlockNext.length ? levelReq(unlockNext[0]) : null;
+  const soon = unlockNext.filter((sp) => levelReq(sp) === nextLv);
+  let html = `<div class="chTop">
+      <div class="chLv"><small>낚시꾼 레벨</small><b>Lv.${ch.level}</b></div>
+      <div class="chXp"><div class="chXpBar"><i style="width:${pct}%"></i></div>
+        <small>${ch.level >= MAX_LEVEL ? '최고 레벨!' : `경험치 ${ch.xp.toLocaleString()} / ${need.toLocaleString()} · 다음 레벨까지 ${(need - ch.xp).toLocaleString()}`}</small></div>
+      <div class="chPts ${ch.points ? 'on' : ''}"><small>남은 스탯 포인트</small><b>${ch.points}</b></div>
+    </div>
+    <div class="chStats">`;
+  for (const st of STATS) {
+    const v = ST(st.id);
+    html += `<div class="chStat"><div class="si1">${st.icon}</div>
+      <div class="si2"><b>${st.name}</b> <span class="sv">${v}</span><small>${st.desc}</small><small class="eff">지금: ${st.short(v)}</small></div>
+      <button class="plus" data-st="${st.id}" ${ch.points > 0 && v < STAT_MAX ? '' : 'disabled'}>＋</button></div>`;
+  }
+  html += `</div>`;
+  if (soon.length) html += `<div class="chNext">🔒 <b>Lv.${nextLv}</b>이 되면 새로 낚을 수 있어요: ${soon.map((sp) => save.log[sp.id] ? sp.name : '???').join(', ')} <small>(레벨 제한 어종 ${unlockNext.length}종 남음)</small></div>`;
+  const spent = STATS.reduce((n, st) => n + ST(st.id), 0);
+  html += `<div class="chFoot"><button id="chReset" class="mini" ${spent ? '' : 'disabled'}>스탯 초기화 (💰 1,000)</button>
+    <span class="grow"></span><button id="chDevUp" class="devBtn">🛠 개발용: 레벨 +1</button><button id="chDevUp5" class="devBtn">🛠 +5</button></div>`;
+  $('charBody').innerHTML = html;
+  $('charBody').querySelectorAll('.plus').forEach((b) => b.onclick = () => {
+    const id = b.dataset.st;
+    if (save.char.points <= 0 || ST(id) >= STAT_MAX) return;
+    save.char.points--; save.char.stats[id] = ST(id) + 1;
+    persist(); sound.click(); Haptics.tick(); renderChar(); updateLvChip();
+  });
+  $('chReset').onclick = () => {
+    if (save.coins < 1000) { toast('코인이 부족해요', 1.6, 'bad'); return; }
+    save.coins -= 1000;
+    save.char.points += spent;
+    for (const st of STATS) save.char.stats[st.id] = 0;
+    persist(); sound.coin(); renderChar(); updateHud(true);
+    toast(`스탯 포인트 ${spent}점을 돌려받았어요`, 1.8, 'good');
+  };
+  const devUp = (n) => {
+    let ups = 0;
+    for (let i = 0; i < n; i++) ups += addXP(save.char, xpToNext(save.char.level) - save.char.xp);
+    persist(); renderChar(); updateLvChip();
+    if (ups) toast(`🛠 Lv.${save.char.level} (스탯 포인트 +${ups * 3})`, 1.6);
+  };
+  $('chDevUp').onclick = () => devUp(1);
+  $('chDevUp5').onclick = () => devUp(5);
+}
+function showLevelUp(ups) {
+  const ch = save.char;
+  const fresh = SPECIES.filter((sp) => { const r = levelReq(sp); return r > ch.level - ups && r <= ch.level; });
+  $('lvUpLevel').textContent = `Lv.${ch.level}`;
+  $('lvUpSub').innerHTML = `스탯 포인트 <b>+${ups * 3}</b>${fresh.length ? `<br>새로 낚을 수 있는 어종 <b>${fresh.length}</b>종이 생겼어요!` : ''}`;
+  $('lvUp').classList.add('show');
+  sound.fanfare(4);
+  Haptics.pattern([[60, 200], [50, 0], [60, 230], [50, 0], [220, 255]]);
+  updateLvChip();
+}
+$('lvUpGo').addEventListener('click', () => { $('lvUp').classList.remove('show'); openPanel('panelChar'); });
+$('lvUpOk').addEventListener('click', () => $('lvUp').classList.remove('show'));
 
 // ================================================================ bait
 function canSwapBait() { return ['ready', 'walk', 'title'].includes(G.state); }
@@ -1554,7 +1662,7 @@ function renderLegend() {
     const el = document.createElement('div');
     el.className = 'lgItem' + (inside ? ' inside' : '');
     el.innerHTML = `<div class="lgName">${inside ? '✅ ' : ''}${L.name}</div>
-      <div class="lgFish" style="color:${RARITY[sp.rarity].color}">${known ? sp.name : '???'} · ${RARITY[sp.rarity].name} · ${loc.icon} ${loc.name}</div>
+      <div class="lgFish" style="color:${RARITY[sp.rarity].color}">${known ? sp.name : '???'} · ${RARITY[sp.rarity].name} · ${loc.icon} ${loc.name} · <span class="lvTag ${lockedFor(sp) ? 'locked' : ''}">${lockedFor(sp) ? '🔒' : '✔'} Lv.${levelReq(sp)}</span></div>
       ${save.legendCaught && save.legendCaught[L.fish] ? `<div class="lgCaught">🏆 포획 완료 · ${new Date(save.legendCaught[L.fish].t).toLocaleDateString('ko-KR')} · ${save.legendCaught[L.fish].len.toFixed(1)}cm</div>` : ''}
       <div class="lgDist">${inside ? '<b>지금 이 지역 안에 있어요!</b>' : d === null ? '거리 알 수 없음' : `${d < 10 ? d.toFixed(1) : Math.round(d).toLocaleString()}km · ${bearingWord(me, L)}쪽 (반경 ${L.r}km 안에서 출현)`}</div>`;
     const b = document.createElement('button');
@@ -1702,7 +1810,8 @@ function renderDex() {
       el.innerHTML = `<img data-sp="${sp.id}" src="${thumbs[sp.id] || PLACEHOLDER}" alt="">
         <div class="dn" style="${log ? `color:${r.color}` : ''}">${log ? sp.name : '???'}</div>
         <div class="ds" style="color:${r.color}">${r.name}</div>
-        <div class="dl">${log ? `최대 ${log.maxLen.toFixed(1)}cm · ${log.n}마리` : '미발견'}</div>`;
+        <div class="dl">${log ? `최대 ${log.maxLen.toFixed(1)}cm · ${log.n}마리` : '미발견'}</div>
+        ${levelReq(sp) > 1 ? `<div class="lvReq ${lockedFor(sp) ? 'locked' : ''}">${lockedFor(sp) ? '🔒' : '✔'} Lv.${levelReq(sp)}</div>` : ''}`;
       el.addEventListener('click', () => {
         const hours = sp.hours.map(([a, b]) => `${a}~${b}시`).join(', ');
         const where = sp.locs.map((l) => locationById(l).name).join(', ');
@@ -1712,7 +1821,7 @@ function renderDex() {
           $('dexDetail').innerHTML = `<b style="color:${r.color}">${sp.name}</b> · ${sp.desc}<br><small>${where} · ${hours} · 최대 ${log.maxLen.toFixed(1)}cm</small>`;
         } else {
           const lg = LEGENDS.find((l) => l.fish === sp.id);
-          $('dexDetail').innerHTML = `<b>???</b> · <span style="color:${r.color}">${r.name}</span><br><small>힌트: ${where}의 ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${RODS[sp.minRod].name} 이상 권장)` : ''}${favoriteBait(sp) ? ` · ${favoriteBait(sp).icon} ${favoriteBait(sp).name}을(를) 좋아한다고 한다.` : ''}${lg ? `<br>📍 실제 <b>${lg.name}</b> 근처에 가야만 나타난다. (🧭 전설 지도)` : ''}</small>`;
+          $('dexDetail').innerHTML = `<b>???</b> · <span style="color:${r.color}">${r.name}</span><br><small>힌트: ${where}의 ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${RODS[sp.minRod].name} 이상 권장)` : ''}${favoriteBait(sp) ? ` · ${favoriteBait(sp).icon} ${favoriteBait(sp).name}을(를) 좋아한다고 한다.` : ''}${lg ? `<br>📍 실제 <b>${lg.name}</b> 근처에 가야만 나타난다. (🧭 전설 지도)` : ''}${lockedFor(sp) ? `<br>🔒 <b>Lv.${levelReq(sp)}</b> 이상이 되어야 입질한다. (지금 Lv.${save.char.level})` : ''}</small>`;
         }
       });
       grid.appendChild(el);
@@ -1892,6 +2001,10 @@ function renderDecorBar() {
   bar.innerHTML = '';
   const owned = DECOR.filter((d) => save.decorOwned.includes(d.id));
   if (!owned.length) { bar.innerHTML = '<div class="decorEmpty">🛒 상점의 <b>어항 꾸미기</b>에서 용품을 사면 여기서 배치할 수 있어요</div>'; return; }
+  const hd = document.createElement('div');
+  hd.className = 'decorEmpty';
+  hd.innerHTML = `<b>어항 ${save.tankIdx + 1}</b> 꾸미기 · 어항마다 따로 배치돼요`;
+  bar.appendChild(hd);
   for (const d of owned) {
     const on = save.decorOn.includes(d.id);
     const b = document.createElement('button');
@@ -1955,6 +2068,7 @@ function buyTank() {
   if (save.coins < price) { toast(`코인이 부족해요 (💰 ${price.toLocaleString()} 필요)`, 1.8, 'bad'); return; }
   save.coins -= price;
   save.tanks.push([]);
+  save.tankDecor.push([]);
   if (G.panel === 'panelAqua') save.tankIdx = n;
   persist(); sound.coin(); Haptics.catch(); updateHud(true);
   toast(`🐠 어항 ${n + 1}을(를) 샀어요! 물고기 ${TANK_CAP}마리를 더 키울 수 있어요`, 2.2, 'good');
@@ -1963,7 +2077,9 @@ function buyTank() {
 }
 function refreshAqua() {
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
+  aquarium.setDecor(save.decorOn);
   renderAquaList();
+  renderDecorBar();
 }
 const aquaView = $('aquaView');
 // one finger: look around the tank · two fingers: pinch to zoom onto a spot, drag to pan
@@ -2105,6 +2221,20 @@ function renderShop() {
   h2.className = 'shopHead';
   h2.textContent = '🎨 어항 꾸미기';
   list.appendChild(h2);
+  if (save.tanks.length > 1) {
+    // which tank the decorations below go into (each tank is decorated on its own)
+    const pick = document.createElement('div');
+    pick.className = 'tankPick';
+    pick.innerHTML = '<span>꾸밀 어항:</span>';
+    save.tanks.forEach((t, i) => {
+      const b = document.createElement('button');
+      b.className = 'aquaTab' + (i === save.tankIdx ? ' on' : '');
+      b.innerHTML = `어항 ${i + 1} <small>${save.tankDecor[i].length}개 배치</small>`;
+      b.onclick = () => { save.tankIdx = i; persist(); sound.click(); renderShop(); setTimeout(warmAquarium, 300); };
+      pick.appendChild(b);
+    });
+    list.appendChild(pick);
+  }
   for (const d of DECOR) {
     const owned = save.decorOwned.includes(d.id);
     const el = document.createElement('div');
@@ -2114,7 +2244,8 @@ function renderShop() {
     const btn = document.createElement('button');
     if (owned) {
       const on = save.decorOn.includes(d.id);
-      btn.textContent = on ? '어항에 배치됨' : '어항에 놓기';
+      const tn = save.tanks.length > 1 ? ` ${save.tankIdx + 1}` : '';
+      btn.textContent = on ? `어항${tn}에 배치됨` : `어항${tn}에 놓기`;
       btn.onclick = () => {
         save.decorOn = on ? save.decorOn.filter((x) => x !== d.id) : [...save.decorOn, d.id];
         persist(); renderShop(); sound.click(); setTimeout(warmAquarium, 300);
@@ -2128,7 +2259,7 @@ function renderShop() {
         save.decorOwned.push(d.id);
         save.decorOn.push(d.id); // bought items go straight into the tank
         persist(); renderShop(); updateHud(true); sound.coin(); Haptics.catch();
-        toast(`${d.icon} ${d.name}을(를) 어항에 놓았어요 · 🐠 어항에서 확인하세요`, 2.2, 'good');
+        toast(`${d.icon} ${d.name}을(를) 어항${save.tanks.length > 1 ? ' ' + (save.tankIdx + 1) : ''}에 놓았어요 · 🐠 어항에서 확인하세요`, 2.2, 'good');
         setTimeout(warmAquarium, 300);
       };
     }

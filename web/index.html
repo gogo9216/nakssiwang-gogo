@@ -91,7 +91,7 @@
   #card { position: fixed; left: max(18px, env(safe-area-inset-left)); top: 50%; transform: translate(-130%, -50%); z-index: 8; transition: transform .5s cubic-bezier(.2,1.2,.4,1); }
   #card.show { transform: translate(0, -50%); }
   #card { overflow: visible; display: flex; flex-direction: column; }
-  #card .d4 .bd { max-height: calc(100vh - 210px); overflow-y: auto; touch-action: pan-y; }
+  #card .d4 .bd { max-height: calc(100vh - 250px); overflow-y: auto; touch-action: pan-y; }
   #card > .d4btns { width: min(440px, 54vw); margin-top: 8px; }
   body.aquaOpen #hud, body.aquaOpen #actionBtn, body.aquaOpen #tiltPad, body.aquaOpen #prompt, body.aquaOpen #steerBar, body.aquaOpen .fightOnly, body.aquaOpen #dirHint { display: none !important; }
   .d4 { --rc: #d4d4d4; width: min(350px, 46vw); font-family: 'Noto Serif KR', 'Nanum Myeongjo', 'AppleMyungjo', 'Batang', serif; color: #b9b0a0;
@@ -310,6 +310,57 @@
   .decorChip.on { opacity: 1; background: rgba(80,170,230,.45); border-color: #8fd3ff; }
   .decorEmpty { font-size: 13px; opacity: .85; padding: 4px; }
   .shopHead { margin: 18px 4px 8px; font-size: 16px; }
+  /* ---------------- character / level */
+  #hud button.lvChip { width: auto; height: auto; padding: 5px 12px 8px; font-size: 14px; font-weight: 700; position: relative; display: block; white-space: nowrap; }
+  #hud button.lvChip b { font-size: 16px; margin-left: 1px; }
+  .lvChip .xpBar { position: absolute; left: 10px; right: 10px; bottom: 4px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.2); overflow: hidden; }
+  .lvChip .xpBar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #6fe08a, #c8ff7a); transition: width .5s; }
+  .lvChip #lvPts { margin-left: 5px; font-size: 11px; color: #3a2000; background: #ffc23a; border-radius: 8px; padding: 0 5px; }
+  .lvChip #lvPts:empty { display: none; }
+  .lvChip.hasPts { animation: lgGlow 1.4s infinite alternate; }
+  .chTop { display: flex; gap: 14px; align-items: center; padding: 12px; border-radius: 14px; background: rgba(255,255,255,.06); margin-bottom: 10px; }
+  .chLv small, .chPts small { display: block; font-size: 11px; opacity: .7; }
+  .chLv b { font-size: 30px; color: #c8ff7a; }
+  .chXp { flex: 1; }
+  .chXpBar { height: 12px; border-radius: 6px; background: rgba(255,255,255,.12); overflow: hidden; margin-bottom: 4px; }
+  .chXpBar i { display: block; height: 100%; background: linear-gradient(90deg, #3fb860, #c8ff7a); }
+  .chXp small { font-size: 12px; opacity: .8; }
+  .chPts { text-align: center; padding: 4px 10px; border-radius: 10px; }
+  .chPts b { font-size: 26px; }
+  .chPts.on { background: rgba(255,194,58,.18); color: #ffd98a; }
+  .chStats { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+  .chStat { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: rgba(255,255,255,.06); }
+  .chStat .si1 { font-size: 28px; width: 40px; text-align: center; }
+  .chStat .si2 { flex: 1; font-size: 14px; line-height: 1.4; }
+  .chStat .si2 small { display: block; font-size: 11.5px; opacity: .75; }
+  .chStat .si2 .eff { color: #9fd8a0; opacity: 1; }
+  .chStat .sv { font-size: 18px; font-weight: 800; color: #ffd98a; margin-left: 4px; }
+  .chStat .plus { width: 46px; height: 46px; border-radius: 12px; border: none; font-size: 24px; font-weight: 900; background: #4cd964; color: #063; cursor: pointer; }
+  .chStat .plus:disabled { background: #444; color: #888; }
+  .chNext { margin-top: 10px; padding: 10px; border-radius: 12px; background: rgba(120,140,255,.12); font-size: 13.5px; }
+  .chFoot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  .chFoot .grow { flex: 1; }
+  .chFoot .devBtn { margin: 0; }
+  .lvReq { font-size: 11px; font-weight: 800; color: #9fd8a0; margin-top: 2px; }
+  .lvReq.locked, .lvTag.locked { color: #ff9a7a; }
+  .lvTag { color: #9fd8a0; font-weight: 800; }
+  .d4 .xpNote { margin-top: 8px; font-family: system-ui, sans-serif; font-size: 13px; font-weight: 700; color: #4fbf6a; }
+  .d4.tier-legend .xpNote { color: #9fe8a0; }
+  .d4 .xpNote b { color: #ff7a2a; }
+  #card > .xpStrip { width: min(440px, 54vw); margin-top: 6px; padding: 6px 12px; border-radius: 10px; background: rgba(10,30,15,.75); border: 1px solid rgba(120,220,140,.45); color: #b8f0c0; font-size: 14px; font-weight: 700; }
+  #card > .xpStrip b { color: #c8ff7a; }
+  #card > .xpStrip em { font-style: normal; color: #ffb04a; }
+  #lvUp { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.8); z-index: 45; padding: 22px 34px; border-radius: 20px; text-align: center; display: none; overflow: hidden; border: 1px solid rgba(200,255,122,.6); box-shadow: 0 0 40px rgba(160,255,120,.35); }
+  #lvUp.show { display: block; animation: lvPop .45s cubic-bezier(.2,1.6,.4,1) forwards; }
+  @keyframes lvPop { to { transform: translate(-50%, -50%) scale(1); } }
+  #lvUp .lvRays { position: absolute; inset: -60%; background: repeating-conic-gradient(rgba(200,255,122,.12) 0 8deg, transparent 8deg 22deg); animation: lvSpin 9s linear infinite; z-index: -1; }
+  @keyframes lvSpin { to { transform: rotate(360deg); } }
+  #lvUp .lvT { font-size: 15px; font-weight: 900; letter-spacing: 4px; color: #c8ff7a; }
+  #lvUpLevel { font-size: 46px; font-weight: 900; color: #fff; text-shadow: 0 0 18px rgba(160,255,120,.8); }
+  #lvUpSub { font-size: 14px; line-height: 1.5; margin: 4px 0 14px; }
+  #lvUp .lvBtns { display: flex; gap: 8px; justify-content: center; }
+  #lvUp button { padding: 10px 16px; border-radius: 12px; border: none; font-weight: 800; font-size: 15px; background: #4cd964; color: #063; cursor: pointer; }
+  #lvUp button.ghost { background: rgba(255,255,255,.15); color: #fff; }
   .decorIcon { width: 48px; height: 48px; font-size: 30px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: rgba(255,255,255,.08); flex: none; }
   .shopItem .tag { background: #5a7cff; padding: 1px 6px; border-radius: 8px; font-size: 10px; }
   .shopItem .good { color: #9fd8a0; }
@@ -341,6 +392,7 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   #panelAqua h2 { position: relative; margin: max(12px, env(safe-area-inset-top)) 16px 0; text-shadow: 0 2px 4px #000; }
   .aquaHint { position: relative; margin: 0 16px; font-size: 12px; opacity: .7; text-shadow: 0 1px 3px #000; pointer-events: none !important; }
+  .tankPick { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0 4px 10px; font-size: 13px; }
   #aquaTabs { display: inline-flex; gap: 6px; margin-left: 12px; flex-wrap: wrap; vertical-align: middle; }
   .aquaTab { padding: 5px 10px; border-radius: 14px; border: 1px solid rgba(255,255,255,.25); background: rgba(0,0,0,.35); color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; pointer-events: auto; }
   .aquaTab small { opacity: .75; font-weight: 600; }
@@ -390,6 +442,7 @@
 
 <div id="hud">
   <div class="chip glass"><span id="sensorDot"></span><span id="clock">새벽 06:00</span></div>
+  <button id="lvChip" class="chip glass lvChip">Lv.<b id="lvNum">1</b><span id="lvPts"></span><i class="xpBar"><i id="xpFill"></i></i></button>
   <div class="chip glass">💰 <span id="coins">0</span></div>
   <div class="chip glass hideNarrow">🎣 <span id="rodName"></span></div>
   <button id="locChip" class="chip glass locChip"><span id="locName"></span> ▾</button>
@@ -462,6 +515,14 @@
     </div>
   </div>
 </div>
+
+<div id="panelChar" class="panel glass">
+  <h2>🧑 낚시꾼 정보<span class="grow"></span><button class="close">✕</button></h2>
+  <div class="body" id="charBody"></div>
+</div>
+
+<div id="lvUp" class="glass"><div class="lvRays"></div><div class="lvT">LEVEL UP!</div><div id="lvUpLevel">Lv.2</div><div id="lvUpSub"></div>
+  <div class="lvBtns"><button id="lvUpGo">📈 스탯 올리기</button><button id="lvUpOk" class="ghost">나중에</button></div></div>
 
 <div id="panelShop" class="panel glass">
   <h2>🛒 낚시용품점 <span style="font-size:15px">💰 <span id="shopCoins">0</span></span><span class="grow"></span><button class="close">✕</button></h2>

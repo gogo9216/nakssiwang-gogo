@@ -1,4 +1,5 @@
 // Diablo-style random "affixes" rolled on every catch, and the item-tooltip renderer.
+import { levelReq } from './rpg.js';
 import { RARITY, RODS } from './fishdata.js';
 import { locationById } from './locations.js';
 import { LEGEND_FISH } from './legend.js';
@@ -106,6 +107,7 @@ export function tooltipHTML(rec, sp, opts = {}) {
       <div class="flavor">“${sp.desc}”</div>
       <div class="ft">
         ${sp.minRod > 0 ? `<div class="req">필요 장비: ${RODS[sp.minRod].name}</div>` : ''}
+        ${levelReq(sp) > 1 ? `<div class="req">필요 레벨: Lv.${levelReq(sp)}</div>` : ''}
         ${LEGEND_FISH.has(sp.id) ? `<div class="row legendPrem"><span>📍 전설 프리미엄</span><span class="gold">×${LEGEND_PREMIUM}</span></div>` : ''}
         <div class="row"><span>판매 가치</span><span class="gold">${ap.value.toLocaleString()} <b class="coin"></b></span></div>
         <div class="row dim"><span>${sp.en}</span><span>${rec.hour !== undefined ? hourText(rec.hour) : ''}</span></div>
