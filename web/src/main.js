@@ -3379,7 +3379,20 @@ let sndHourT = 0;
 // ---- power: frame budget
 // Battery saver (default on): 30 fps everywhere. Otherwise 60 fps at most (phones with 90/120 Hz
 // screens would otherwise draw twice as often for no visible gain), 30 fps while just waiting.
-let shadowN = 0, baitAcc = 0, panelDrawn = false;
+let shadowN = 0, panelDrawn = false;
+// the bait button shows a still picture of the current bait, redrawn only when the bait (or the button size) changes
+let baitShotKey = '';
+function updateBaitShot() {
+  const el = $('baitView');
+  const rc = el.getBoundingClientRect();
+  if (rc.width < 4 || rc.height < 4) return; // hidden right now
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const key = save.bait + ':' + Math.round(rc.width) + 'x' + Math.round(rc.height) + '@' + dpr;
+  if (key === baitShotKey) return;
+  baitShotKey = key;
+  const cv = baitClose.snapshot(renderer, save.bait, rc.width * dpr, rc.height * dpr);
+  el.replaceChildren(cv);
+}
 function targetFps() {
   if (save.settings.saver) return 30;
   return ['fight', 'charging', 'casting', 'walk', 'legendLanding', 'bite', 'retrieve'].includes(G.state) || G.panel === 'panelAqua' ? 60 : 30;
@@ -3442,13 +3455,8 @@ function frame(now) {
       world.prerender(renderer, camera, (on) => avatar.setReflect(on));
       renderer.render(scene, camera);
       panelDrawn = covered;
-      // live close-up of the bait inside the bait button, at 15 fps
-      baitAcc += dt;
-      if (['ready', 'walk', 'waiting'].includes(G.state) && !document.body.classList.contains('cine') && (baitAcc >= 1 / 15 || covered)) {
-        baitClose.render(renderer, $('baitView').getBoundingClientRect(), baitAcc, save.bait);
-        baitAcc = 0;
-      }
     }
+    updateBaitShot();
   }
   watchFps(dt);
 }

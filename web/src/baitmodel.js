@@ -279,6 +279,47 @@ export class BaitCloseup {
     this.cam.lookAt(0.004, -0.045, 0);
     this.top = new THREE.Vector3(0, 0.07, 0);
   }
+  /**
+   * A still picture of the bait (drawn once per bait, then just shown): rendered off screen at
+   * 2x and scaled down for clean edges. Returns a 2D canvas of w x h pixels.
+   */
+  snapshot(renderer, id, w, h) {
+    if (this.rig.id !== id) { this.rig.setBait(id); this.fitId = null; }
+    this.rig.update(this.top, 0.016, true);
+    this.rig.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.rig.hook);
+    const c = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3());
+    const r = Math.max(sz.y, sz.x * 1.1, 0.03) * 0.62;
+    const dist = r / Math.tan(THREE.MathUtils.degToRad(16)) * 1.1;
+    this.cam.position.set(c.x + dist * 0.18, c.y + dist * 0.08, c.z + dist);
+    this.cam.lookAt(c);
+    this.cam.aspect = w / h; this.cam.updateProjectionMatrix();
+    const W = Math.max(8, Math.round(w * 2)), H = Math.max(8, Math.round(h * 2));
+    const rt = new THREE.WebGLRenderTarget(W, H);
+    rt.texture.colorSpace = THREE.SRGBColorSpace;
+    const prevClear = renderer.getClearColor(new THREE.Color()), prevAlpha = renderer.getClearAlpha();
+    const prevShadow = renderer.shadowMap.enabled;
+    renderer.shadowMap.enabled = false;
+    renderer.setRenderTarget(rt);
+    renderer.setClearColor('#17324a', 1);
+    renderer.clear(true, true, false);
+    renderer.render(this.scene, this.cam);
+    const px = new Uint8Array(W * H * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, W, H, px);
+    renderer.setRenderTarget(null);
+    renderer.setClearColor(prevClear, prevAlpha);
+    renderer.shadowMap.enabled = prevShadow;
+    rt.dispose();
+    // flip rows (GL is bottom-up) into a 2x canvas, then scale down
+    const big = document.createElement('canvas'); big.width = W; big.height = H;
+    const img = big.getContext('2d').createImageData(W, H);
+    for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+    big.getContext('2d').putImageData(img, 0, 0);
+    const out = document.createElement('canvas'); out.width = Math.round(w); out.height = Math.round(h);
+    const g = out.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(big, 0, 0, out.width, out.height);
+    return out;
+  }
+
   /** rect: the element's client rect; canvas: the renderer's canvas */
   render(renderer, rect, dt, id) {
     if (this.rig.id !== id) { this.rig.setBait(id); this.fitId = null; }
