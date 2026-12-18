@@ -18,6 +18,7 @@ import { BAITS, baitById, favoriteBait } from './bait.js';
 import { BaitRig, BaitCloseup } from './baitmodel.js';
 import { STATS, STAT_MAX, MAX_LEVEL, xpToNext, catchXP, levelReq, defaultChar, addXP } from './rpg.js';
 import { Sound } from './audio.js';
+import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, rodBonus, rodBonusText } from './skills.js';
 
 const $ = (id) => document.getElementById(id);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -34,7 +35,7 @@ function defaultSave() {
   return {
     coins: TEST_COINS, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
     loc: 'lake', unlocked: ['lake'], tanks: [[]], tankIdx: 0, spot: {}, spotsOwned: [], walkPos: {}, decorOwned: [], tankDecor: [[]],
-    bait: 'worm', baits: {}, char: defaultChar(), mats: {}, hidden: null, hiddenVisits: 0, recipes: [],
+    bait: 'worm', baits: {}, char: defaultChar(), skills: {}, slots: [], mats: {}, hidden: null, hiddenVisits: 0, recipes: [],
     settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium' },
   };
 }
@@ -74,12 +75,23 @@ if (!save.char || !save.char.stats) {
   }
   if (xp) addXP(save.char, xp);
 }
+// skill tree (v2.8): a skill point per level; older saves get the points of the levels they already have
+if (save.char.sp == null) save.char.sp = save.char.level - 1;
+if (!save.skills || typeof save.skills !== 'object') save.skills = {};
+if (!Array.isArray(save.slots)) save.slots = [];
+save.slots = save.slots.filter((id) => skillById(id) && save.skills[id] > 0).slice(0, SLOT_MAX);
+/** stat points spent by the player */
 const ST = (id) => save.char.stats[id] || 0;
+/** learned skill level (0 = not learned) and level with the rod's bonus */
+const skLearned = (id) => save.skills[id] || 0;
+const skLv = (id) => (skLearned(id) ? Math.min(SKILL_CAP, skLearned(id) + rodBonus(RODS[save.rod], id)) : 0);
+/** stat in play: spent points + passive skills */
+const STE = (id) => ST(id) + SKILLS.reduce((n, k) => n + (k.type === 'passive' && k.stat === id ? skLv(k.id) * k.per : 0), 0);
 const lockedFor = (sp) => save.char.level < levelReq(sp);
 /** the rod with the angler's strength and technique applied */
 function effRod() {
   const r = RODS[save.rod];
-  return { ...r, power: r.power * (1 + 0.03 * ST('str')), reel: r.reel * (1 + 0.03 * ST('str')), tolerance: r.tolerance * (1 + 0.025 * ST('dex')) };
+  return { ...r, power: r.power * (1 + 0.03 * STE('str')), reel: r.reel * (1 + 0.03 * STE('str')), tolerance: r.tolerance * (1 + 0.025 * STE('dex')) };
 }
 const tankTotal = () => save.tanks.reduce((n, t) => n + t.length, 0);
 /** tank to put a new catch in: the one on show if it has room, else the first with room */
@@ -564,7 +576,7 @@ function pickSpecies() {
     if (rodTier(save.rod) < sp.minRod) w *= 0.45;
     w *= curBait().factor(sp);
     if (lockedFor(sp)) return 0; // too high level for this angler
-    if (sp.rarity >= 3) w *= 1 + 0.05 * ST('luk');
+    if (sp.rarity >= 3) w *= 1 + 0.05 * STE('luk');
     return w;
   });
 }
@@ -574,7 +586,7 @@ function spawnBiter() {
   if (pickSpeciesOverride) { sp = pickSpeciesOverride; pickSpeciesOverride = null; }
   const B = SPOT.def.bonus || {};
   const bt = curBait();
-  const len = randomLength(sp, 1.7 / ((B.size || 1) * (bt.factor(sp) >= 1 ? bt.size : 1) * (1 + 0.012 * ST('luk'))));
+  const len = randomLength(sp, 1.7 / ((B.size || 1) * (bt.factor(sp) >= 1 ? bt.size : 1) * (1 + 0.012 * STE('luk'))));
   const f = createFish(sp, len);
   let start = null;
   for (let i = 0; i < 12; i++) {
@@ -615,7 +627,7 @@ function hookSet(strength) {
     snapT: 0, slackT: 0,
     jumpT: -1, jumpDur: 1, jumpH: 0.8,
     pump: 0,
-    skillT: 0, skillCd: 0, stunT: 0,
+    act: {}, cds: {}, stunT: 0,
     sizeF,
     depth: -0.4,
     dragAcc: 0, reelAcc: 0,
@@ -894,7 +906,7 @@ function update(dt) {
           fx.splash(G.target, 0.5, 30);
           sound.splash(0.5);
           Haptics.land();
-          G.waitT = inHidden() ? rand(0.2, 0.7) : rand(2.5, 7.5) * (0.85 + Math.random() * 0.3) * curBait().speed / (1 + 0.03 * ST('sen'));
+          G.waitT = inHidden() ? rand(0.2, 0.7) : rand(2.5, 7.5) * (0.85 + Math.random() * 0.3) * curBait().speed / (1 + 0.03 * STE('sen'));
           G.bobberDip = 0;
           setState('waiting');
           toast(`${G.castDist.toFixed(1)}m · ${ZONE_NAME[G.zone]} · ${curBait().icon} ${curBait().name}`, 1.6);
@@ -912,7 +924,7 @@ function update(dt) {
       if (G.state === 'waiting') {
         prompt('찌를 지켜보세요… 🎐<br><small>입질(진동)이 오면 참았다가, 찌가 쑥 들어갈 때 챔질! · 드래그로 풍경 감상</small>');
         G.waitT -= dt;
-        if (G.waitT <= 0) { if (!inHidden() && !pickSpeciesOverride && (G.forceSnag || Math.random() < matChance(ST('luk')))) startSnag(); else spawnBiter(); }
+        if (G.waitT <= 0) { if (!inHidden() && !pickSpeciesOverride && (G.forceSnag || Math.random() < matChance(STE('luk')))) startSnag(); else spawnBiter(); }
       } else if (G.state === 'approach') {
         const f = G.fish;
         const tgt = biterMouthTarget(f);
@@ -940,7 +952,7 @@ function update(dt) {
             f.group.position.x += Math.cos(f.data.heading) * 0.06;
             f.group.position.z -= Math.sin(f.data.heading) * 0.06;
           } else {
-            G.biteWindow = (0.5 + 0.75 * (1 - f.sp.wary) + (sens ? 0 : 0.35)) * (1 + 0.04 * ST('sen')) * (inHidden() ? 1.5 : 1);
+            G.biteWindow = (0.5 + 0.75 * (1 - f.sp.wary) + (sens ? 0 : 0.35)) * (1 + 0.04 * STE('sen')) * (inHidden() ? 1.5 : 1);
             Haptics.bite();
             sound.splash(0.35);
             fx.ripple(G.bobberPos, 1.0, 1.2);
@@ -1082,12 +1094,13 @@ function updateFight(dt, swing) {
   const f = G.fish;
   const sp = f.sp;
   const rd = effRod();
-  const SK = F.skillT > 0 ? RODS[save.rod].skill : null; // rod skill running now
-  F.skillT = Math.max(0, F.skillT - dt);
-  F.skillCd = Math.max(0, F.skillCd - dt);
+  const on = (id) => (F.act[id] || 0) > 0; // skill running now
+  let anyOn = false;
+  for (const k in F.act) { F.act[k] = Math.max(0, F.act[k] - dt); if (F.act[k] > 0) anyOn = true; }
+  for (const k in F.cds) F.cds[k] = Math.max(0, F.cds[k] - dt);
   F.stunT = Math.max(0, F.stunT - dt);
   updateSkillBtn(F);
-  if (F.skillT <= 0 && rod.skillGlow) {
+  if (!anyOn && rod.skillGlow) {
     rod.blankMat.emissiveIntensity = Math.max(rod.baseGlow ? 0.35 : 0, rod.blankMat.emissiveIntensity - dt * 2);
     if (rod.blankMat.emissiveIntensity <= (rod.baseGlow ? 0.35 : 0)) { rod.skillGlow = false; rod.blankMat.emissive.set(rod.baseGlow || '#000000'); }
   }
@@ -1105,8 +1118,8 @@ function updateFight(dt, swing) {
 
   let pull = sp.power * (0.6 + 0.6 * F.sizeF) * (0.3 + 0.7 * F.stamina) * (F.burst > 0 ? 1.7 : 1) / rd.power;
   if (F.stunT > 0) pull *= 0.15;
-  if (SK && SK.id === 'reel') pull *= 0.6;
-  if (SK && SK.id === 'calm') { pull *= 0.5; F.runT = 0; F.lateralT = 0; F.burst = 0; }
+  if (on('reel')) pull *= 0.6;
+  if (on('calm')) { pull *= 0.5; F.runT = 0; F.lateralT = 0; F.burst = 0; }
   const counter = clamp(-F.lateral * steer, -1, 1); // + = tilting against the fish = good
 
   if (swing > 0 && F.jumpT < 0) {
@@ -1122,10 +1135,10 @@ function updateFight(dt, swing) {
 
   const steerMul = 1 - 0.38 * counter;
   let target = pull * 0.55 * (0.55 + 0.6 * F.runAway) * steerMul + (reeling ? 0.26 + 0.22 * pull : -0.14) - 0.06 * raise + F.pump;
-  if (SK && SK.id === 'hold') target *= 0.7;
-  if (SK && SK.id === 'phoenix') target = clamp(target, 0.35, 0.75);
-  if (F.stunT > 0 || (SK && (SK.id === 'calm' || SK.id === 'tide'))) target = Math.max(target, 0.3); // line stays tight on a stunned / calmed fish
-  if (SK && SK.id === 'reel') target = Math.min(target + 0.25, 0.92); // fast but never over the limit
+  if (on('hold')) target *= 0.7;
+  if (on('phoenix')) target = clamp(target, 0.35, 0.75);
+  if (F.stunT > 0 || (on('calm') || on('tide'))) target = Math.max(target, 0.3); // line stays tight on a stunned / calmed fish
+  if (on('reel')) target = Math.min(target + 0.25, 0.92); // fast but never over the limit
   target = clamp(target, 0, 1.45);
   F.tension += (target - F.tension) * Math.min(1, dt * (target > F.tension ? 4 : 2.2));
 
@@ -1133,9 +1146,9 @@ function updateFight(dt, swing) {
   let lineOut = pull * sp.speed * 1.5 * F.runAway * (reeling ? 0.3 : 1) * dt;
   if (F.tension > 0.95) lineOut += (F.tension - 0.95) * 4 * dt; // drag slips
   let lineIn = reeling ? rd.reel * (1 - Math.min(0.85, pull * 0.55 * F.runAway)) * dt : 0;
-  if (SK && SK.id === 'reel') { lineIn = rd.reel * 2.5 * dt; lineOut *= 0.2; F.stamina -= dt * 0.12 / sp.stamina; }
-  if (SK && SK.id === 'tide') { lineIn *= 1.8; lineOut *= 0.5; }
-  if (SK && SK.id === 'phoenix') lineIn *= 1.5;
+  if (on('reel')) { lineIn = rd.reel * 2.5 * dt; lineOut *= 0.2; F.stamina -= dt * 0.12 / sp.stamina; }
+  if (on('tide')) { lineIn *= 1.8; lineOut *= 0.5; }
+  if (on('phoenix')) lineIn *= 1.5;
   if (inHidden()) { lineIn *= 2; lineOut *= 0.6; } // the vortex current pulls fish towards the angler
   F.dist = clamp(F.dist + lineOut - lineIn, 0, 75);
   F.ang += F.lateral * 0.2 * sp.speed * dt * (1 - 0.6 * Math.max(counter, 0));
@@ -1172,7 +1185,7 @@ function updateFight(dt, swing) {
   }
 
   // lose conditions
-  const shield = SK && (SK.id === 'hold' || SK.id === 'phoenix');
+  const shield = on('hold') || on('phoenix');
   if (F.tension > 1.0 && !shield) F.snapT += dt; else F.snapT = Math.max(0, F.snapT - dt * (shield ? 2 : 0.6));
   if (F.snapT > rd.tolerance) {
     Haptics.snap();
@@ -1181,7 +1194,7 @@ function updateFight(dt, swing) {
     fail(rodTier(save.rod) < sp.minRod ? '줄이 끊어졌다! 더 튼튼한 낚싯대가 필요해요' : '줄이 끊어졌다! 장력을 조절하세요');
     return;
   }
-  const hooked = F.stunT > 0 || (SK && (SK.id === 'calm' || SK.id === 'tide' || SK.id === 'phoenix')); // stunned / skill-held fish never slips off
+  const hooked = F.stunT > 0 || (on('calm') || on('tide') || on('phoenix')); // stunned / skill-held fish never slips off
   if (F.tension < 0.1 && !hooked) F.slackT += dt; else F.slackT = Math.max(0, F.slackT - dt * (hooked ? 3 : 1));
   if (F.slackT > 2.8) { fail('줄이 느슨해져 물고기가 빠져나갔다'); return; }
   if (F.dist > F.maxDist + 15) { fail('줄이 다 풀려버렸다…'); return; }
@@ -1523,69 +1536,71 @@ function closePanel() {
 $('btnDex').addEventListener('click', () => openPanel('panelDex'));
 $('btnShop').addEventListener('click', () => openPanel('panelShop'));
 
-// ================================================================ rod skills (fight only)
-function useSkill() {
+// ================================================================ skills in the fight (learned in the skill tree, up to 3 slots)
+function useSkill(id) {
   const F = G.fight;
-  const sk = RODS[save.rod].skill;
-  if (G.state !== 'fight' || !F || !sk) return;
-  if (F.skillCd > 0 || F.skillT > 0) { toast(`${sk.icon} ${sk.name} 재사용까지 ${Math.ceil(F.skillCd)}초`, 0.9, 'warn'); return; }
-  F.skillT = sk.dur;
-  F.skillCd = sk.cd + sk.dur;
+  const sk = skillById(id);
+  if (G.state !== 'fight' || !F || !sk || !save.slots.includes(id)) return;
+  const L = skLv(id);
+  if ((F.cds[id] || 0) > 0 || (F.act[id] || 0) > 0) { toast(`${sk.icon} ${sk.name} 재사용까지 ${Math.ceil(F.cds[id])}초`, 0.9, 'warn'); return; }
+  const D = skDur(id, L), P = sk.pw ? skPw(id, L) : 0, G2 = skGrow(L);
+  F.act[id] = D;
+  F.cds[id] = skCd(id, L) + D;
   rod.blankMat.emissive.set(sk.color);
   rod.blankMat.emissiveIntensity = 1.2;
   rod.skillGlow = true;
   const fl = $('skillFlash');
   fl.style.setProperty('--sc', sk.color);
   fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
-  $('skillName').textContent = `${sk.icon} ${sk.name}`;
+  $('skillName').innerHTML = `${sk.icon} ${sk.name} <small>Lv.${L}</small>`;
   $('skillName').style.color = sk.color;
   $('skillName').classList.remove('go'); void $('skillName').offsetWidth; $('skillName').classList.add('go');
   const stun = (t) => { F.stunT = Math.max(F.stunT, t); F.runT = 0; F.runAway = 0; F.burst = 0; F.jumpT = -1; };
-  if (sk.id === 'heal') {
+  if (id === 'heal') {
     F.snapT = 0; F.tension = Math.min(F.tension, 0.55); F.slackT = 0;
     sound.plop(0.6);
     Haptics.pattern([[60, 150], [40, 0], [60, 150]]);
-  } else if (sk.id === 'magnet') {
-    F.dist = Math.max(3.2, F.dist - 5);
+  } else if (id === 'magnet') {
+    F.dist = Math.max(3.2, F.dist - P);
     F.tension = Math.min(1.0, F.tension + 0.15);
     sound.click(0.25, 900);
     Haptics.pattern([[120, 255]]);
-  } else if (sk.id === 'calm' || sk.id === 'tide' || sk.id === 'phoenix') {
-    if (sk.id === 'phoenix') { F.snapT = 0; cam.shake = 0.5; sound.legendTitle(); }
+  } else if (id === 'calm' || id === 'tide' || id === 'phoenix') {
+    if (id === 'phoenix') { F.snapT = 0; cam.shake = 0.5; sound.legendTitle(); }
     else sound.plop(0.7);
     Haptics.pattern([[80, 160], [60, 0], [140, 200]]);
-  } else if (sk.id === 'freeze') {
-    F.stamina = Math.max(0, F.stamina - 0.12);
-    stun(sk.dur);
+  } else if (id === 'freeze') {
+    F.stamina = Math.max(0, F.stamina - P);
+    stun(D);
     fx.splash(G.fish.group.position, 1.0, 60);
     sound.splash(0.6);
     Haptics.pattern([[40, 120], [30, 0], [40, 160], [30, 0], [200, 220]]);
-  } else if (sk.id === 'thunder') {
-    F.stamina = Math.max(0, F.stamina - 0.25);
-    stun(sk.dur);
+  } else if (id === 'thunder') {
+    F.stamina = Math.max(0, F.stamina - P);
+    stun(D);
     fx.splash(G.fish.group.position, 1.4, 90);
     cam.shake = 1.4;
     sound.snap();
     Haptics.pattern([[30, 255], [30, 0], [30, 255], [30, 0], [250, 255]]);
-  } else if (sk.id === 'king') {
-    F.stamina = Math.max(0, F.stamina - 0.5);
-    F.dist = Math.max(3.2, F.dist - 10);
-    stun(sk.dur);
+  } else if (id === 'king') {
+    F.stamina = Math.max(0, F.stamina - P);
+    F.dist = Math.max(3.2, F.dist - 10 * G2);
+    stun(D);
     fx.splash(G.fish.group.position, 2.2, 140);
     fx.ripple(G.fish.group.position, 6, 2.4);
     cam.shake = 1.5;
     sound.legendTitle(); sound.coin();
     Haptics.pattern([[90, 255], [40, 0], [160, 255], [40, 0], [300, 230]]);
-  } else if (sk.id === 'dragon') {
-    F.stamina = Math.max(0, F.stamina - 0.35);
-    F.dist = Math.max(3.2, F.dist - 8);
-    stun(sk.dur);
+  } else if (id === 'dragon') {
+    F.stamina = Math.max(0, F.stamina - P);
+    F.dist = Math.max(3.2, F.dist - 8 * G2);
+    stun(D);
     fx.splash(G.fish.group.position, 1.8, 110);
     fx.ripple(G.fish.group.position, 4, 2);
     cam.shake = 1.2;
     sound.legendTitle();
     Haptics.pattern([[90, 255], [40, 0], [160, 255], [40, 0], [260, 200]]);
-  } else if (sk.id === 'reel') {
+  } else if (id === 'reel') {
     sound.click(0.2, 2400);
     Haptics.pattern([[30, 200], [20, 0], [30, 200], [20, 0], [30, 200], [20, 0], [120, 255]]);
   } else {
@@ -1595,26 +1610,38 @@ function useSkill() {
   }
 }
 function updateSkillBtn(F) {
-  const sk = RODS[save.rod].skill;
-  const b = $('skillBtn');
-  if (!sk) return;
-  const ready = F.skillCd <= 0 && F.skillT <= 0;
-  const frac = F.skillT > 0 ? 1 : 1 - F.skillCd / (sk.cd + sk.dur);
-  b.style.setProperty('--p', (frac * 100).toFixed(1));
-  b.style.setProperty('--sc', sk.color);
-  b.classList.toggle('ready', ready);
-  b.classList.toggle('active', F.skillT > 0);
-  $('skillCd').textContent = ready ? '' : F.skillT > 0 ? '발동 중' : Math.ceil(F.skillCd) + '초';
+  $('skillBar').querySelectorAll('.skBtn').forEach((b) => {
+    const id = b.dataset.id, sk = skillById(id), L = skLv(id);
+    const act = F.act[id] || 0, cdl = F.cds[id] || 0;
+    const ready = cdl <= 0 && act <= 0;
+    const frac = act > 0 ? 1 : 1 - cdl / (skCd(id, L) + skDur(id, L));
+    b.style.setProperty('--p', (frac * 100).toFixed(1));
+    b.classList.toggle('ready', ready);
+    b.classList.toggle('active', act > 0);
+    b.querySelector('.skCd').textContent = ready ? '' : act > 0 ? '발동 중' : Math.ceil(cdl) + '초';
+  });
 }
 function setupSkillBtn() {
-  const sk = RODS[save.rod].skill;
-  document.body.classList.toggle('hasSkill', !!sk);
-  if (!sk) return;
-  $('skillIcon').textContent = sk.icon;
-  $('skillLabel').textContent = sk.name;
+  const bar = $('skillBar');
+  bar.innerHTML = '';
+  const ids = save.slots.filter((id) => skLv(id) > 0);
+  document.body.classList.toggle('hasSkill', ids.length > 0);
+  ids.forEach((id, i) => {
+    const sk = skillById(id);
+    const b = document.createElement('button');
+    b.className = 'skBtn';
+    b.dataset.id = id;
+    b.style.setProperty('--sc', sk.color);
+    b.innerHTML = `<span class="skIcon">${sk.icon}</span><span class="skLabel">${sk.name}</span><span class="skLv">${skLv(id)}</span><span class="skKey">${i + 1}</span><span class="skCd"></span>`;
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); useSkill(id); });
+    bar.appendChild(b);
+  });
 }
-$('skillBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); useSkill(); });
-window.addEventListener('keydown', (e) => { if ((e.key === 'r' || e.key === 'R') && G.state === 'fight') useSkill(); });
+window.addEventListener('keydown', (e) => {
+  if (G.state !== 'fight') return;
+  const i = e.key === 'r' || e.key === 'R' ? 0 : ['1', '2', '3'].indexOf(e.key);
+  if (i >= 0 && save.slots[i]) useSkill(save.slots[i]);
+});
 setupSkillBtn();
 
 // ================================================================ character (RPG)
@@ -1623,18 +1650,27 @@ function updateLvChip() {
   $('lvNum').textContent = ch.level;
   const need = xpToNext(ch.level);
   $('xpFill').style.width = (ch.level >= MAX_LEVEL ? 100 : Math.min(100, (ch.xp / need) * 100)) + '%';
-  $('lvChip').classList.toggle('hasPts', ch.points > 0);
-  $('lvPts').textContent = ch.points > 0 ? `+${ch.points}` : '';
+  const pts = ch.points + (ch.sp || 0);
+  $('lvChip').classList.toggle('hasPts', pts > 0);
+  $('lvPts').textContent = pts > 0 ? `+${pts}` : '';
 }
 $('lvChip').addEventListener('click', () => openPanel('panelChar'));
+let charTab = 'stats', skSel = null;
 function renderChar() {
+  const ch = save.char;
+  const tabs = `<div class="chTabs"><button data-t="stats" class="${charTab === 'stats' ? 'on' : ''}">📈 스탯${ch.points ? `<span class="dot">${ch.points}</span>` : ''}</button>
+    <button data-t="tree" class="${charTab === 'tree' ? 'on' : ''}">🌳 기술 트리${ch.sp ? `<span class="dot">${ch.sp}</span>` : ''}</button></div>`;
+  if (charTab === 'tree') renderTree(tabs); else renderStats(tabs);
+  $('charBody').querySelectorAll('.chTabs button').forEach((b) => b.onclick = () => { charTab = b.dataset.t; sound.click(); renderChar(); });
+}
+function renderStats(tabs) {
   const ch = save.char;
   const need = xpToNext(ch.level);
   const pct = ch.level >= MAX_LEVEL ? 100 : Math.min(100, (ch.xp / need) * 100);
   const unlockNext = SPECIES.filter((sp) => levelReq(sp) > ch.level).sort((a, b) => levelReq(a) - levelReq(b));
   const nextLv = unlockNext.length ? levelReq(unlockNext[0]) : null;
   const soon = unlockNext.filter((sp) => levelReq(sp) === nextLv);
-  let html = `<div class="chTop">
+  let html = tabs + `<div class="chTop">
       <div class="chLv"><small>낚시꾼 레벨</small><b>Lv.${ch.level}</b></div>
       <div class="chXp"><div class="chXpBar"><i style="width:${pct}%"></i></div>
         <small>${ch.level >= MAX_LEVEL ? '최고 레벨!' : `경험치 ${ch.xp.toLocaleString()} / ${need.toLocaleString()} · 다음 레벨까지 ${(need - ch.xp).toLocaleString()}`}</small></div>
@@ -1671,7 +1707,7 @@ function renderChar() {
     let ups = 0;
     for (let i = 0; i < n; i++) ups += addXP(save.char, xpToNext(save.char.level) - save.char.xp);
     persist(); renderChar(); updateLvChip();
-    if (ups) toast(`🛠 Lv.${save.char.level} (스탯 포인트 +${ups * 3})`, 1.6);
+    if (ups) toast(`🛠 Lv.${save.char.level} (스탯 포인트 +${ups * 3} · 기술 포인트 +${ups})`, 1.6);
   };
   $('chDevUp').onclick = () => devUp(1);
   $('chDevUp5').onclick = () => devUp(5);
@@ -1680,13 +1716,90 @@ function showLevelUp(ups) {
   const ch = save.char;
   const fresh = SPECIES.filter((sp) => { const r = levelReq(sp); return r > ch.level - ups && r <= ch.level; });
   $('lvUpLevel').textContent = `Lv.${ch.level}`;
-  $('lvUpSub').innerHTML = `스탯 포인트 <b>+${ups * 3}</b>${fresh.length ? `<br>새로 낚을 수 있는 어종 <b>${fresh.length}</b>종이 생겼어요!` : ''}`;
+  $('lvUpSub').innerHTML = `스탯 포인트 <b>+${ups * 3}</b> · 🌳 기술 포인트 <b>+${ups}</b>${fresh.length ? `<br>새로 낚을 수 있는 어종 <b>${fresh.length}</b>종이 생겼어요!` : ''}`;
   $('lvUp').classList.add('show');
   sound.fanfare(4);
   Haptics.pattern([[60, 200], [50, 0], [60, 230], [50, 0], [220, 255]]);
   updateLvChip();
 }
-$('lvUpGo').addEventListener('click', () => { $('lvUp').classList.remove('show'); openPanel('panelChar'); });
+$('lvUpGo').addEventListener('click', () => { $('lvUp').classList.remove('show'); charTab = save.char.sp > 0 && !save.char.points ? 'tree' : 'stats'; openPanel('panelChar'); });
+
+// ---- skill tree
+function skState(k) {
+  const L = skLearned(k.id);
+  if (L >= SKILL_MAX) return { ok: false, why: '최고 레벨' };
+  if (save.char.level < k.lv) return { ok: false, why: `Lv.${k.lv} 필요`, lock: !L };
+  if (k.req && !skLearned(k.req)) return { ok: false, why: `${skillById(k.req).name} 먼저`, lock: true };
+  if (!(save.char.sp > 0)) return { ok: false, why: '기술 포인트 없음' };
+  return { ok: true };
+}
+function learnSkill(id) {
+  const k = skillById(id);
+  if (!skState(k).ok) return;
+  save.char.sp--;
+  save.skills[id] = skLearned(id) + 1;
+  const first = save.skills[id] === 1;
+  if (first && k.type === 'active' && save.slots.length < SLOT_MAX) save.slots.push(id);
+  persist(); setupSkillBtn(); updateLvChip();
+  sound.click(0.3, 1400); Haptics.pattern([[40, 180], [30, 0], [70, 230]]);
+  toast(`${k.icon} ${k.name} ${first ? '습득!' : `Lv.${save.skills[id]}`}${first && k.type === 'active' ? (save.slots.includes(id) ? ' · 기술 슬롯에 장착' : ' · 슬롯이 가득 찼어요') : ''}`, 1.8, 'good');
+  skSel = id; renderChar();
+}
+function toggleSlot(id) {
+  if (save.slots.includes(id)) save.slots = save.slots.filter((x) => x !== id);
+  else if (save.slots.length < SLOT_MAX) save.slots.push(id);
+  else { toast(`기술 슬롯은 ${SLOT_MAX}칸이에요. 다른 기술을 먼저 빼 주세요`, 1.8, 'warn'); return; }
+  persist(); setupSkillBtn(); sound.click(); renderChar();
+}
+function renderTree(tabs) {
+  const ch = save.char;
+  const rb = rodBonusText(RODS[save.rod]);
+  let html = tabs + `<div class="stHead"><span class="spBox">남은 기술 포인트 <b>${ch.sp || 0}</b></span>
+    <span class="rodB">🎣 ${RODS[save.rod].name}: ${rb ? `<b>${rb}</b>` : '기술 보너스 없음'}</span></div>
+    <div class="slotRow">⚔️ 기술 슬롯 ${[0, 1, 2].map((i) => { const id = save.slots[i]; const k = id && skillById(id); return `<span class="slot ${k ? 'full' : ''}" style="--nc:${k ? k.color : '#fff'}">${k ? k.icon : ''}${k ? `<i>${i + 1}</i>` : ''}</span>`; }).join('')}
+    <small style="opacity:.7">익힌 액티브 기술을 눌러 장착/해제 · 싸울 때 버튼으로 사용 (키보드 1·2·3)</small></div><div class="tree">`;
+  for (const br of BRANCHES) {
+    html += `<div class="branch" style="--bc:${br.color}"><h4>${br.icon} ${br.name}<small>${br.desc}</small></h4>`;
+    const nodes = SKILLS.filter((k) => k.br === br.id).sort((a, b) => a.row - b.row);
+    nodes.forEach((k, i) => {
+      const L = skLearned(k.id), E = skLv(k.id), st = skState(k), bonus = E - L;
+      if (i) html += `<div class="skLink ${L ? 'lit' : ''}"></div>`;
+      html += `<div class="skNode ${k.type} ${L ? 'learned' : ''} ${st.lock ? 'locked' : ''} ${skSel === k.id ? 'sel' : ''}" data-id="${k.id}" style="--nc:${k.color}">
+        <span class="ni">${k.icon}</span><span class="nt"><b>${k.name}</b><small>${L ? `Lv.${L}/${SKILL_MAX}${bonus > 0 ? ` <span class="bon">+${bonus}</span>` : ''}` : st.lock ? `🔒 ${st.why}` : `Lv.${k.lv}~ · ${k.type === 'active' ? '액티브' : '패시브'}`}${save.slots.includes(k.id) ? ' <span class="eqd">⚔</span>' : ''}</small></span>
+        <button class="up" data-id="${k.id}" ${st.ok ? '' : 'disabled'}>＋</button></div>`;
+    });
+    html += `</div>`;
+  }
+  html += `</div>`;
+  const k = skSel && skillById(skSel);
+  if (k) {
+    const L = skLearned(k.id), E = skLv(k.id), st = skState(k);
+    const cur = E ? `<b>현재 (Lv.${E}${E > L ? `, 낚싯대 +${E - L}` : ''}):</b> ${k.desc(E)}${k.type === 'active' ? ` · 재사용 ${Math.round(skCd(k.id, E))}초` : ''}` : `<b>Lv.1:</b> ${k.desc(1)}${k.type === 'active' ? ` · 재사용 ${Math.round(skCd(k.id, 1))}초` : ''}`;
+    const nxt = L && L < SKILL_MAX ? `<div class="nx">다음 (Lv.${E + 1}): ${k.desc(E + 1)}</div>` : '';
+    html += `<div class="skInfo" style="border-color:${k.color}"><h5 style="color:${k.color}">${k.icon} ${k.name} <small style="opacity:.7">${k.type === 'active' ? '액티브' : '패시브'} · 필요 레벨 ${k.lv}${k.req ? ` · 선행: ${skillById(k.req).name}` : ''}</small></h5>
+      ${cur}${nxt}<div class="acts"><button class="pri" id="skLearn" ${st.ok ? '' : 'disabled'}>${L ? '레벨 올리기' : '배우기'} (기술 포인트 1)</button>
+      ${k.type === 'active' && L ? `<button id="skSlot">${save.slots.includes(k.id) ? '슬롯에서 빼기' : '슬롯에 장착'}</button>` : ''}${st.ok ? '' : `<small style="opacity:.7;align-self:center">${st.why}</small>`}</div></div>`;
+  } else html += `<div class="skInfo" style="opacity:.75">기술을 누르면 설명이 나와요. 레벨이 오를 때마다 기술 포인트 1점을 받아요. 좋은 낚싯대는 <b>익힌 기술</b>의 레벨을 올려 줘요 (최대 Lv.${SKILL_CAP}).</div>`;
+  const spent = Object.values(save.skills).reduce((a, b) => a + b, 0);
+  html += `<div class="chFoot"><button id="skReset" class="mini" ${spent ? '' : 'disabled'}>기술 초기화 (💰 1,000)</button><span class="grow"></span>
+    <button id="chDevUp" class="devBtn">🛠 개발용: 레벨 +1</button><button id="chDevUp5" class="devBtn">🛠 +5</button><button id="skDevSp" class="devBtn">🛠 기술 포인트 +10</button></div>`;
+  $('charBody').innerHTML = html;
+  const body = $('charBody');
+  body.querySelectorAll('.skNode').forEach((n) => n.onclick = () => { skSel = n.dataset.id; sound.click(); renderChar(); });
+  body.querySelectorAll('.skNode .up').forEach((b) => b.onclick = (e) => { e.stopPropagation(); learnSkill(b.dataset.id); });
+  if ($('skLearn')) $('skLearn').onclick = () => learnSkill(k.id);
+  if ($('skSlot')) $('skSlot').onclick = () => toggleSlot(k.id);
+  $('skReset').onclick = () => {
+    if (save.coins < 1000) { toast('코인이 부족해요', 1.6, 'bad'); return; }
+    save.coins -= 1000; save.char.sp += spent; save.skills = {}; save.slots = [];
+    persist(); sound.coin(); setupSkillBtn(); updateLvChip(); updateHud(true); renderChar();
+    toast(`기술 포인트 ${spent}점을 돌려받았어요`, 1.8, 'good');
+  };
+  const devUp = (n) => { let ups = 0; for (let i = 0; i < n; i++) ups += addXP(save.char, xpToNext(save.char.level) - save.char.xp); persist(); renderChar(); updateLvChip(); if (ups) toast(`🛠 Lv.${save.char.level} (기술 포인트 +${ups})`, 1.6); };
+  $('chDevUp').onclick = () => devUp(1);
+  $('chDevUp5').onclick = () => devUp(5);
+  $('skDevSp').onclick = () => { save.char.sp = (save.char.sp || 0) + 10; persist(); updateLvChip(); renderChar(); };
+}
 $('lvUpOk').addEventListener('click', () => $('lvUp').classList.remove('show'));
 
 // ================================================================ bait
@@ -1756,7 +1869,8 @@ function equipRod(id) {
   applySettings(); persist(); updateHud(true); updateInvBtn();
   sound.click(); Haptics.tick && Haptics.tick();
   const r = RODS[id];
-  toast(`🎣 ${r.name} 장착${r.skill ? ` · ${r.skill.icon} ${r.skill.name}` : ''}`, 2);
+  setupSkillBtn();
+  toast(`🎣 ${r.name} 장착${r.bonus ? ` · ✨ ${rodBonusText(r)}` : ''}`, 2);
   if ($('invDrawer').classList.contains('show')) renderInventory();
   if (G.panel === 'panelShop') renderShop();
 }
@@ -1778,7 +1892,7 @@ function renderInventory() {
     el.innerHTML = `<span class="invSw" style="background:${r.color};${r.glow ? `box-shadow:0 0 8px ${r.glow}` : ''}"></span>
       <span class="bn"><b>${r.name} <em class="tierTag t${r.tier}">${TIER_NAME[r.tier]}</em></b>
       <small>힘 ${r.power.toFixed(1)} · 릴 ${r.reel.toFixed(1)} · 내구 ${r.tolerance.toFixed(2)}</small>
-      <small class="sk" style="color:${r.skill ? r.skill.color : 'inherit'}">${r.skill ? `${r.skill.icon} ${r.skill.name} · 재사용 ${r.skill.cd}초` : '고유 기술 없음'}</small></span>
+      <small class="sk" style="color:${r.bonus ? '#ffd77a' : 'inherit'};opacity:${r.bonus ? 1 : 0.6}">${r.bonus ? `✨ ${rodBonusText(r)}` : '기술 보너스 없음'}</small></span>
       <span class="eqMark">${save.rod === r.id ? '장착 중' : '장착'}</span>`;
     el.onclick = () => equipRod(r.id);
     const sp = rodSellPrice(r);
@@ -2791,7 +2905,7 @@ function renderShop() {
     el.innerHTML = `<div class="rodSwatch" style="background:${r.color};${r.glow ? `box-shadow:0 0 10px ${r.glow}` : ''}"></div>
       <div class="si"><b>${r.name}</b> <small class="tag ${lvOk ? '' : 'lvLock'}">${lvOk ? '' : '🔒 '}Lv.${r.lv || 1}</small> <small class="tag tierTag">${['입문', '중급', '상급', '최상급'][r.tier]}</small><br><small>${r.desc}</small><br>
       <small>힘 ${'■'.repeat(Math.round(r.power * 1.4))} · 릴 속도 ${r.reel.toFixed(1)} · 내구 ${'■'.repeat(Math.round(r.tolerance * 5))}</small>
-      ${r.skill ? `<br><small class="rodSkill" style="--sc:${r.skill.color}">${r.skill.icon} 고유 기술 <b>${r.skill.name}</b> — ${r.skill.desc} (재사용 ${r.skill.cd}초)</small>` : '<br><small style="opacity:.6">고유 기술 없음</small>'}</div>`;
+      ${r.bonus ? `<br><small class="rodSkill" style="--sc:#ffd77a">✨ 기술 옵션 <b>${rodBonusText(r)}</b> <span style="opacity:.7">(익힌 기술에만 적용)</span></small>` : '<br><small style="opacity:.6">기술 보너스 없음</small>'}</div>`;
     const btn = document.createElement('button');
     if (eq) { btn.textContent = '장착 중'; btn.disabled = true; }
     else if (owned) { btn.textContent = '장착'; btn.onclick = () => equipRod(r.id); }
@@ -3057,7 +3171,7 @@ window.__debug = {
   },
   travel: (id) => { if (!save.unlocked.includes(id)) save.unlocked.push(id); travel(id); },
   aqua: () => openAquarium(),
-  legend: () => openPanel('panelLegend'), checkLegend, geo, pickSpecies: () => pickSpecies(), aquarium,
+  legend: () => openPanel('panelLegend'), checkLegend, geo, pickSpecies: () => pickSpecies(),
   aquarium,
   forceSpecies: (id) => { const sp = SPECIES.find((s) => s.id === id); pickSpeciesOverride = sp; },
 };

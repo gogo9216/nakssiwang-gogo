@@ -40,7 +40,7 @@ export function levelReq(sp) {
 
 /** fresh character */
 export function defaultChar() {
-  return { level: 1, xp: 0, points: 0, stats: { str: 0, dex: 0, luk: 0, sen: 0 } };
+  return { level: 1, xp: 0, points: 0, sp: 0, stats: { str: 0, dex: 0, luk: 0, sen: 0 } };
 }
 
 /** adds XP; returns the number of levels gained */
@@ -51,6 +51,7 @@ export function addXP(ch, xp) {
     ch.xp -= xpToNext(ch.level);
     ch.level++;
     ch.points += POINTS_PER_LEVEL;
+    ch.sp = (ch.sp || 0) + 1; // skill point for the skill tree
     ups++;
   }
   if (ch.level >= MAX_LEVEL) ch.xp = 0;

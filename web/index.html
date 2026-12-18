@@ -446,18 +446,70 @@
   .shopItem .tag.tierTag { background: #3a4a5a; }
   .shopItem .tag:empty { display: none; }
   .shopItem .rodSkill b { color: #fff; }
-  /* rod skill button (fight only) */
-  #skillBtn { --p: 100; --sc: #7fc8ff; position: fixed; right: max(150px, calc(env(safe-area-inset-right) + 150px)); bottom: max(30px, env(safe-area-inset-bottom)); width: 86px; height: 86px; border-radius: 50%; z-index: 6; display: none; cursor: pointer; padding: 0; color: #fff; border: 2px solid rgba(255,255,255,.4);
+  /* skill buttons (fight only): learned actives in up to 3 slots */
+  #skillBar { position: fixed; right: max(0px, env(safe-area-inset-right)); bottom: max(0px, env(safe-area-inset-bottom)); width: 0; height: 0; z-index: 6; display: none; }
+  body.hasSkill[data-state="fight"] #skillBar { display: block; }
+  /* an arc around the reel button: left of it, up-left, above */
+  .skBtn { --p: 100; --sc: #7fc8ff; position: absolute; width: 72px; height: 72px; border-radius: 50%; cursor: pointer; padding: 0; color: #fff; border: 2px solid rgba(255,255,255,.4);
     background: radial-gradient(circle, rgba(10,20,30,.82) 58%, transparent 59%), conic-gradient(var(--sc) calc(var(--p) * 1%), rgba(255,255,255,.12) 0); touch-action: none; }
-  body.hasSkill[data-state="fight"] #skillBtn { display: block; }
-  #skillBtn #skillIcon { display: block; font-size: 30px; line-height: 1; margin-top: 2px; filter: grayscale(.8) brightness(.7); }
-  #skillBtn #skillLabel { display: block; font-size: 10.5px; font-weight: 800; margin-top: 2px; white-space: nowrap; }
-  #skillBtn #skillCd { position: absolute; left: 0; right: 0; bottom: -18px; font-size: 11px; font-weight: 800; text-shadow: 0 1px 2px #000; }
-  #skillBtn.ready { border-color: var(--sc); box-shadow: 0 0 18px var(--sc), inset 0 0 10px var(--sc); animation: skPulse 1s infinite alternate; }
-  #skillBtn.ready #skillIcon, #skillBtn.active #skillIcon { filter: none; }
-  #skillBtn.active { border-color: #fff; box-shadow: 0 0 30px var(--sc); transform: scale(1.08); }
+  .skBtn:nth-child(1) { right: 150px; bottom: 26px; }
+  .skBtn:nth-child(2) { right: 140px; bottom: 116px; }
+  .skBtn:nth-child(3) { right: 54px; bottom: 150px; }
+  .skBtn .skIcon { display: block; font-size: 26px; line-height: 1; margin-top: 2px; filter: grayscale(.8) brightness(.7); }
+  .skBtn .skLabel { display: block; font-size: 9.5px; font-weight: 800; margin-top: 2px; white-space: nowrap; }
+  .skBtn .skLv { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; border-radius: 10px; background: var(--sc); color: #10202a; font-size: 11px; font-weight: 900; line-height: 20px; }
+  .skBtn .skKey { position: absolute; top: -4px; left: -2px; font-size: 10px; opacity: .55; }
+  .skBtn .skCd { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 1px 5px; border-radius: 8px; font-size: 13px; font-weight: 900; text-shadow: 0 1px 3px #000; white-space: nowrap; }
+  .skBtn .skCd:not(:empty) { background: rgba(0,0,0,.55); }
+  .skBtn.ready { border-color: var(--sc); box-shadow: 0 0 18px var(--sc), inset 0 0 10px var(--sc); animation: skPulse 1s infinite alternate; }
+  .skBtn.ready .skIcon, .skBtn.active .skIcon { filter: none; }
+  .skBtn.active { border-color: #fff; box-shadow: 0 0 30px var(--sc); transform: scale(1.08); }
+  .skBtn.active .skCd { font-size: 10px; }
   @keyframes skPulse { to { box-shadow: 0 0 30px var(--sc), inset 0 0 16px var(--sc); } }
-  @media (max-height: 420px) { #skillBtn { right: max(130px, calc(env(safe-area-inset-right) + 130px)); width: 76px; height: 76px; } }
+  @media (max-height: 420px) { .skBtn { width: 62px; height: 62px; } .skBtn .skIcon { font-size: 22px; } .skBtn .skLabel { font-size: 8.5px; }
+    .skBtn:nth-child(1) { right: 132px; bottom: 22px; } .skBtn:nth-child(2) { right: 124px; bottom: 100px; } .skBtn:nth-child(3) { right: 48px; bottom: 130px; } }
+  #skillName small { font-size: 18px; opacity: .8; }
+  /* skill tree (character panel) */
+  .chTabs { display: flex; gap: 8px; margin-bottom: 10px; }
+  .chTabs button { flex: 1; padding: 8px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.06); color: #fff; font-weight: 800; font-size: 14px; }
+  .chTabs button.on { background: rgba(120,200,255,.22); border-color: #7fc8ff; }
+  .chTabs button .dot { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 9px; background: #ffcf4a; color: #222; font-size: 12px; }
+  .stHead { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; font-size: 13px; }
+  .stHead .spBox { padding: 4px 12px; border-radius: 10px; background: rgba(255,207,74,.15); border: 1px solid rgba(255,207,74,.5); }
+  .stHead .spBox b { color: #ffcf4a; font-size: 18px; }
+  .stHead .rodB { opacity: .85; }
+  .stHead .rodB b { color: #ffd77a; }
+  .tree { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .branch { border-radius: 12px; padding: 8px; background: rgba(255,255,255,.04); border: 1px solid color-mix(in srgb, var(--bc) 45%, transparent); }
+  .branch h4 { margin: 0 0 6px; color: var(--bc); font-size: 14px; text-align: center; }
+  .branch h4 small { display: block; color: #ccd; font-weight: 400; font-size: 10.5px; opacity: .8; }
+  .skNode { --nc: #7fc8ff; position: relative; display: flex; align-items: center; gap: 8px; padding: 6px 7px; border-radius: 10px; background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.12); cursor: pointer; }
+  .skNode + .skLink { height: 10px; width: 2px; margin: 0 auto; background: rgba(255,255,255,.18); }
+  .skLink.lit { background: var(--bc); box-shadow: 0 0 6px var(--bc); }
+  .skNode .ni { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 19px; background: rgba(255,255,255,.08); border: 2px solid rgba(255,255,255,.2); }
+  .skNode.passive .ni { border-radius: 8px; }
+  .skNode.learned .ni { border-color: var(--nc); box-shadow: 0 0 10px var(--nc); background: color-mix(in srgb, var(--nc) 25%, transparent); }
+  .skNode.locked { opacity: .45; }
+  .skNode.locked .ni { filter: grayscale(1); }
+  .skNode .nt { flex: 1; min-width: 0; line-height: 1.25; }
+  .skNode .nt b { font-size: 12.5px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .skNode .nt small { font-size: 10.5px; opacity: .8; }
+  .skNode .nt .bon { color: #ffd77a; font-weight: 800; }
+  .skNode .nt .eqd { color: #8fffb0; font-weight: 800; }
+  .skNode .up { flex: none; width: 30px; height: 30px; border-radius: 50%; border: none; background: #ffcf4a; color: #222; font-weight: 900; font-size: 17px; padding: 0; }
+  .skNode .up:disabled { background: rgba(255,255,255,.12); color: rgba(255,255,255,.35); }
+  .skNode.sel { outline: 2px solid var(--nc); }
+  .skInfo { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(0,0,0,.3); border: 1px solid rgba(255,255,255,.14); font-size: 13px; line-height: 1.5; }
+  .skInfo h5 { margin: 0 0 4px; font-size: 15px; }
+  .skInfo .nx { opacity: .75; }
+  .skInfo .acts { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .skInfo .acts button { padding: 6px 14px; border-radius: 9px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; font-weight: 800; }
+  .skInfo .acts button.pri { background: #ffcf4a; color: #222; border: none; }
+  .skInfo .acts button:disabled { opacity: .4; }
+  .slotRow { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 12.5px; }
+  .slotRow .slot { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font-size: 21px; border: 2px dashed rgba(255,255,255,.25); position: relative; }
+  .slotRow .slot.full { border: 2px solid var(--nc); box-shadow: 0 0 8px var(--nc); }
+  .slotRow .slot i { position: absolute; bottom: -4px; right: -4px; font-style: normal; font-size: 10px; background: #223; border-radius: 6px; padding: 0 4px; }
   #skillFlash { --sc: #fff; position: fixed; inset: 0; z-index: 7; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 55%, transparent 30%, var(--sc) 140%); }
   #skillFlash.go { animation: skFlash .9s ease-out; }
   @keyframes skFlash { 0% { opacity: .9; } 100% { opacity: 0; } }
@@ -616,7 +668,7 @@
 </div>
 
 <button id="actionBtn" class="hidden"></button>
-<button id="skillBtn"><span id="skillIcon">🛡️</span><span id="skillLabel"></span><span id="skillCd"></span></button>
+<div id="skillBar"></div>
 <div id="skillFlash"></div><div id="skillName"></div>
 <button id="baitBtn" class="glass" title="미끼 바꾸기"><span id="baitView"></span><span id="baitCount"></span><small><span id="baitIcon">🪱</span> <span id="baitName">지렁이</span></small></button>
 <button id="invBtn" class="glass" title="인벤토리 (I)"><span id="invRodSw"></span><span class="bag">🎒</span><span id="invCount"></span><small>인벤토리</small></button>
@@ -669,7 +721,7 @@
 </div>
 
 <div id="lvUp" class="glass"><div class="lvRays"></div><div class="lvT">LEVEL UP!</div><div id="lvUpLevel">Lv.2</div><div id="lvUpSub"></div>
-  <div class="lvBtns"><button id="lvUpGo">📈 스탯 올리기</button><button id="lvUpOk" class="ghost">나중에</button></div></div>
+  <div class="lvBtns"><button id="lvUpGo">📈 스탯·기술 올리기</button><button id="lvUpOk" class="ghost">나중에</button></div></div>
 
 <div id="panelShop" class="panel glass">
   <h2>🛒 낚시용품점 <span style="font-size:15px">💰 <span id="shopCoins">0</span></span><span class="grow"></span><button class="close">✕</button></h2>
