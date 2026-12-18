@@ -7,6 +7,7 @@ import { createFish, disposeFish } from './fishmodel.js';
 import { noiseCanvas, normalMapFrom } from './textures.js';
 import { AQUA, aquaPatch } from './aquashader.js';
 import { buildPlants, updateFloaters } from './plants.js';
+import { buildDecor } from './decor.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 
 const TW = 4.2, TH = 2.3, TD = 2.0; // tank inner size
@@ -194,6 +195,38 @@ function barkTexture() {
 }
 
 
+/** 'deep ocean' backdrop film: blue gradient with light shafts and distant reef silhouettes */
+function oceanBackdrop() {
+  const c = canvas(1024, 512);
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, 512);
+  gr.addColorStop(0, '#2b8fc4'); gr.addColorStop(0.45, '#0f4f86'); gr.addColorStop(1, '#04172e');
+  g.fillStyle = gr; g.fillRect(0, 0, 1024, 512);
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 9; i++) {
+    const x = 80 + i * 110 + Math.random() * 40;
+    const lg = g.createLinearGradient(x, 0, x + 120, 512);
+    lg.addColorStop(0, 'rgba(160,220,255,0.18)'); lg.addColorStop(1, 'rgba(160,220,255,0)');
+    g.fillStyle = lg;
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 30 + Math.random() * 30, 0); g.lineTo(x + 200, 512); g.lineTo(x + 90, 512); g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+  // distant reef and rocks
+  for (let layer = 0; layer < 2; layer++) {
+    g.fillStyle = layer ? 'rgba(3,18,34,0.95)' : 'rgba(10,40,70,0.7)';
+    g.beginPath(); g.moveTo(0, 512);
+    for (let x = 0; x <= 1024; x += 16) g.lineTo(x, 400 - layer * 30 + Math.sin(x * 0.013 + layer * 3) * 30 + Math.sin(x * 0.051) * 12 + Math.random() * 8 - layer * -60);
+    g.lineTo(1024, 512); g.fill();
+  }
+  // a school of distant fish
+  g.fillStyle = 'rgba(180,220,255,0.35)';
+  for (let i = 0; i < 40; i++) {
+    const x = 600 + Math.random() * 260, y = 150 + Math.random() * 90;
+    g.beginPath(); g.ellipse(x, y, 7, 2.5, 0.1, 0, Math.PI * 2); g.fill();
+  }
+  return tex(c);
+}
+
 function bubbleTexture() {
   const S = 64;
   const c = canvas(S, S), g = c.getContext('2d');
@@ -307,6 +340,11 @@ export class Aquarium {
     this.scene.fog = new THREE.Fog('#07090b', 9, 20);
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
     this.yaw = 0; this.pitch = 0.06; this.dist = 5.6;
+    // zoom: orbit distance first, then a narrower lens once the camera would touch the glass
+    this.target = new THREE.Vector3(0, -0.1, 0);
+    this.fovK = 1; this.baseFov = 45;
+    this.warmed = false; this.fishKey = '';
+    this.decor = new Map(); this.decorKey = '';
     this.fish = [];
     this.time = 0;
     this.tankBox = new THREE.Box3(new THREE.Vector3(-TW / 2, BOT, -TD / 2), new THREE.Vector3(TW / 2, SURF, TD / 2));
@@ -330,7 +368,7 @@ export class Aquarium {
     s.add(led);
     this.led = led;
     // light escaping the tank onto the room (wall, cabinet, floor)
-    const spill = new THREE.PointLight('#7fd6ff', 5, 9, 1.6);
+    const spill = this.spill = new THREE.PointLight('#7fd6ff', 5, 9, 1.6);
     spill.position.set(0, SURF - 0.3, 0.4);
     s.add(spill);
     const roomLamp = new THREE.PointLight('#ffb070', 14, 14, 1.8);
@@ -378,6 +416,7 @@ export class Aquarium {
 
     // ---------------------------------------------------------- inside: backdrop
     const back = new THREE.Mesh(new THREE.PlaneGeometry(TW, TH), aquaPatch(new THREE.MeshStandardMaterial({ map: backdropTexture(), roughness: 0.9 })));
+    this.backMat = back.material; this.backMap = back.material.map;
     back.position.z = -TD / 2 + 0.005;
     back.receiveShadow = true;
     s.add(back);
@@ -390,11 +429,12 @@ export class Aquarium {
     const sp = sand.attributes.position;
     for (let i = 0; i < sp.count; i++) sp.setY(i, sandY(sp.getX(i), sp.getZ(i)));
     sand.computeVertexNormals();
+    this.sandMat = sandMat;
     const sandMesh = new THREE.Mesh(sand, sandMat);
     sandMesh.receiveShadow = true;
     s.add(sandMesh);
     // substrate cross-section against the front and side glass
-    const skirtMat = aquaPatch(new THREE.MeshStandardMaterial({ map: st.map, roughness: 1, color: '#a89880' }));
+    const skirtMat = this.skirtMat = aquaPatch(new THREE.MeshStandardMaterial({ map: st.map, roughness: 1, color: '#a89880' }));
     const skirt = (x0, z0, x1, z1) => {
       const N = 60, pos = [], uv = [], idx = [];
       for (let i = 0; i <= N; i++) {
@@ -438,6 +478,7 @@ export class Aquarium {
       taperedTube([new THREE.Vector3(0.1, BOT + 0.85, -0.65), new THREE.Vector3(0.45, BOT + 0.95, -0.45), new THREE.Vector3(0.7, BOT + 1.15, -0.4)], 0.04, 0.012),
       taperedTube([new THREE.Vector3(-0.2, sandY(-0.2, 0.1), 0.1), new THREE.Vector3(0.3, BOT + 0.36, -0.1), new THREE.Vector3(0.7, BOT + 0.55, -0.35)], 0.06, 0.02),
     ];
+    this.decorCtx = { sandY, rockMap: rt.map, rockNormal: rt.normal, barkMap: barkMat.map };
     const woodMesh = new THREE.Mesh(mergeGeometries(wood), barkMat);
     woodMesh.castShadow = true; woodMesh.receiveShadow = true;
     s.add(woodMesh);
@@ -609,6 +650,19 @@ export class Aquarium {
     this.bubbles.renderOrder = 9;
     this.bubbles.frustumCulled = false;
     s.add(this.bubbles);
+    // bubbles let out by decorations (treasure chest, diver, air curtain)
+    this.dbN = 160;
+    this.dbPos = new Float32Array(this.dbN * 3).fill(-50);
+    this.dbSize = new Float32Array(this.dbN);
+    this.dbSeed = new Float32Array(this.dbN).map(() => Math.random() * 100);
+    this.dbNext = 0;
+    const dbg = new THREE.BufferGeometry();
+    dbg.setAttribute('position', new THREE.BufferAttribute(this.dbPos, 3));
+    dbg.setAttribute('aSize', new THREE.BufferAttribute(this.dbSize, 1));
+    this.decorBubbles = new THREE.Points(dbg, this.bubbles.material);
+    this.decorBubbles.renderOrder = 9;
+    this.decorBubbles.frustumCulled = false;
+    s.add(this.decorBubbles);
 
     const nS = lite ? 120 : 300;
     this.speckPos = new Float32Array(nS * 3);
@@ -624,6 +678,51 @@ export class Aquarium {
     s.add(this.specks);
   }
 
+  /** release n bubbles at a world point */
+  emit(p, n = 1, spread = 0.03) {
+    for (let k = 0; k < n; k++) {
+      const i = this.dbNext; this.dbNext = (this.dbNext + 1) % this.dbN;
+      this.dbPos[i * 3] = p.x + (Math.random() - 0.5) * spread * 2;
+      this.dbPos[i * 3 + 1] = p.y + Math.random() * spread;
+      this.dbPos[i * 3 + 2] = p.z + (Math.random() - 0.5) * spread * 2;
+      this.dbSize[i] = 0.01 + Math.random() * Math.random() * 0.03;
+    }
+  }
+
+  /** place the owned decorations that are switched on; ids not listed are taken out */
+  setDecor(ids) {
+    const key = ids.slice().sort().join('|');
+    if (key === this.decorKey) return;
+    this.decorKey = key;
+    const want = new Set(ids);
+    for (const [id, obj] of this.decor) {
+      if (want.has(id)) continue;
+      this.scene.remove(obj);
+      obj.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+      this.decor.delete(id);
+    }
+    for (const id of want) {
+      if (this.decor.has(id)) continue;
+      const obj = buildDecor(id, this.decorCtx);
+      if (!obj) continue;
+      this.scene.add(obj);
+      this.decor.set(id, obj);
+    }
+    // themes
+    const moon = want.has('led_moon');
+    this.led.color.set(moon ? '#9cc0ff' : '#f2fbff');
+    this.led.intensity = moon ? 2.6 : 3.4;
+    this.spill.color.set(moon ? '#4f7cff' : '#7fd6ff');
+    AQUA.uAquaColor.value.set(moon ? '#163a63' : '#1f5f66');
+    const black = want.has('sand_black');
+    this.sandMat.color.set(black ? '#3b3a3a' : '#ffffff');
+    this.skirtMat.color.set(black ? '#323030' : '#a89880');
+    const ocean = want.has('bg_ocean');
+    if (ocean && !this.oceanMap) this.oceanMap = oceanBackdrop();
+    this.backMat.map = ocean ? this.oceanMap : this.backMap;
+    this.backMat.needsUpdate = true;
+  }
+
   resetBubble(i, anywhere) {
     // an air stone behind the left rocks plus the filter outlet near the surface on the right
     const stone = i % 4 !== 3;
@@ -636,6 +735,9 @@ export class Aquarium {
 
   /** records: [{ sp, len, ... }] */
   setFish(records) {
+    const key = records.map((r) => r.sp.id + ':' + r.len.toFixed(1)).join('|');
+    if (key === this.fishKey) return; // nothing changed: keep the swimming fish as they are
+    this.fishKey = key;
     for (const f of this.fish) { this.scene.remove(f.group); disposeFish(f); }
     this.fish = records.map((rec, i) => {
       const f = createFish(rec.sp, rec.len);
@@ -661,7 +763,8 @@ export class Aquarium {
 
   resize(w, h) {
     this.camera.aspect = w / h;
-    this.camera.fov = w / h < 1.3 ? 60 : 45;
+    this.baseFov = w / h < 1.3 ? 60 : 45;
+    this.camera.fov = this.baseFov * this.fovK;
     this.camera.updateProjectionMatrix();
   }
 
@@ -670,7 +773,68 @@ export class Aquarium {
     this.pitch = Math.max(-0.15, Math.min(0.5, this.pitch + dy * 0.004));
   }
 
-  zoom(d) { this.dist = Math.max(3.4, Math.min(9, this.dist * (1 + d))); }
+  /** d < 0 zooms in, toward the screen point (ndcX, ndcY) if given */
+  zoom(d, ndcX, ndcY) {
+    const f = Math.max(0.5, Math.min(1.6, 1 + d));
+    if (f < 1 && ndcX !== undefined) {
+      // slide the orbit centre toward what is under the fingers, so pinching zooms onto that fish
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+      const n = new THREE.Vector3();
+      this.camera.getWorldDirection(n);
+      const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, this.target);
+      const hit = rc.ray.intersectPlane(pl, new THREE.Vector3());
+      if (hit) this.target.lerp(hit, 1 - f);
+    }
+    if (f < 1) {
+      const nd = this.dist * f;
+      if (nd < this.minDist) { this.fovK = Math.max(0.5, this.fovK * (nd / this.minDist) ** 0.8); this.dist = this.minDist; } else this.dist = nd;
+    } else {
+      // zoom out: widen the lens back first, then back away
+      if (this.fovK < 1) this.fovK = Math.min(1, this.fovK * f);
+      else this.dist = Math.min(9, this.dist * f);
+      if (this.dist > 4.6) this.target.lerp(new THREE.Vector3(0, -0.1, 0), Math.min(1, (f - 1) * 2.5));
+    }
+    this.clampTarget();
+  }
+
+  /** move the orbit centre with a two-finger drag (pixels) */
+  pan(dx, dy, h) {
+    const k = (2 * this.dist * Math.tan((this.camera.fov * Math.PI) / 360)) / h;
+    const r = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const u = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+    this.target.addScaledVector(r, -dx * k).addScaledVector(u, dy * k);
+    this.clampTarget();
+  }
+
+  resetView() { this.target.set(0, -0.1, 0); this.dist = 5.6; this.fovK = 1; this.yaw = 0; this.pitch = 0.06; }
+
+  get zoomLevel() { return (5.6 / this.dist) / this.fovK; }
+
+  clampTarget() {
+    const t = this.target;
+    t.x = Math.max(-TW / 2 + 0.2, Math.min(TW / 2 - 0.2, t.x));
+    t.y = Math.max(BOT + 0.2, Math.min(SURF - 0.1, t.y));
+    t.z = Math.max(-TD / 2 + 0.2, Math.min(TD / 2 - 0.2, t.z));
+  }
+
+  get minDist() { return 1.25; }
+
+  /** build the environment map and compile every shader ahead of time, so opening the tank is instant */
+  ensureEnv(renderer) {
+    if (this.envRT) return;
+    const pm = new THREE.PMREMGenerator(renderer);
+    this.envRT = pm.fromScene(new RoomEnvironment(), 0.04);
+    pm.dispose();
+    this.scene.environment = this.envRT.texture;
+    this.scene.environmentIntensity = 0.35;
+  }
+
+  async precompile(renderer) {
+    this.ensureEnv(renderer);
+    this.update(0.016);
+    try { await renderer.compileAsync(this.scene, this.camera); } catch (e) { /* older drivers: compiled on first draw */ }
+  }
 
   pick(ndcX, ndcY) {
     const rc = new THREE.Raycaster();
@@ -723,14 +887,32 @@ export class Aquarium {
       if (this.bubblePos[i * 3 + 1] > SURF - 0.01) this.resetBubble(i, false);
     }
     this.bubbles.geometry.attributes.position.needsUpdate = true;
+    for (const obj of this.decor.values()) if (obj.userData.update) obj.userData.update(dt, this);
+    for (let i = 0; i < this.dbN; i++) {
+      if (this.dbPos[i * 3 + 1] < -20) continue;
+      const sz = this.dbSize[i];
+      this.dbPos[i * 3 + 1] += dt * (0.3 + sz * 14);
+      this.dbPos[i * 3] += Math.sin(this.time * 6 + this.dbSeed[i]) * dt * 0.06;
+      this.dbPos[i * 3 + 2] += Math.cos(this.time * 5 + this.dbSeed[i]) * dt * 0.04;
+      if (this.dbPos[i * 3 + 1] > SURF - 0.01) this.dbPos[i * 3 + 1] = -50;
+    }
+    this.decorBubbles.geometry.attributes.position.needsUpdate = true;
     for (let i = 0; i < this.speckPos.length; i += 3) {
       this.speckPos[i] += Math.sin(this.time * 0.3 + i) * dt * 0.01;
       this.speckPos[i + 1] += Math.sin(this.time * 0.21 + i * 0.7) * dt * 0.008;
     }
     this.specks.geometry.attributes.position.needsUpdate = true;
     const c = this.camera;
-    c.position.set(Math.sin(this.yaw) * this.dist * Math.cos(this.pitch), 0.15 + Math.sin(this.pitch) * this.dist, Math.cos(this.yaw) * this.dist * Math.cos(this.pitch));
-    c.lookAt(0, -0.1, 0);
+    const T = this.target;
+    const place = (d) => c.position.set(T.x + Math.sin(this.yaw) * d * Math.cos(this.pitch), T.y + 0.25 + Math.sin(this.pitch) * d, T.z + Math.cos(this.yaw) * d * Math.cos(this.pitch));
+    // never let the camera pass through the glass: back off until it is outside the tank
+    let d = this.dist;
+    place(d);
+    const outer = this.tankBox.clone().expandByScalar(0.22);
+    for (let i = 0; i < 60 && outer.containsPoint(c.position); i++) place((d += 0.05));
+    c.lookAt(T);
+    const fov = this.baseFov * this.fovK;
+    if (Math.abs(c.fov - fov) > 0.01) { c.fov = fov; c.updateProjectionMatrix(); }
     // light shafts turn to face the viewer
     for (const r of this.rays.children) r.rotation.y = this.yaw;
     AQUA.uAquaStart.value = this.tankBox.distanceToPoint(c.position);
@@ -743,13 +925,8 @@ export class Aquarium {
   }
 
   render(renderer) {
-    if (!this.envRT) {
-      const pm = new THREE.PMREMGenerator(renderer);
-      this.envRT = pm.fromScene(new RoomEnvironment(), 0.04);
-      pm.dispose();
-      this.scene.environment = this.envRT.texture;
-      this.scene.environmentIntensity = 0.35;
-    }
+    this.ensureEnv(renderer);
+    this.warmed = true;
     const sz = renderer.getDrawingBufferSize(this._sz || (this._sz = new THREE.Vector2()));
     if (this.tir) {
       const tw = Math.max(256, Math.floor(sz.x * 0.5)), th = Math.max(128, Math.floor(sz.y * 0.5));

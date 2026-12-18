@@ -244,6 +244,16 @@ export class World {
     return false;
   }
 
+  /** keep the shadow map centred on where the angler is, snapped so shadows don't swim while walking */
+  followShadow(x, z) {
+    if (!this.Q.shadows || !this.lightDir) return;
+    const tx = Math.round(x / 8) * 8, tz = Math.round(z / 8) * 8;
+    const t = this.sun.target.position;
+    if (t.x === tx && t.z === tz) return;
+    t.set(tx, 0, tz);
+    this.sun.position.copy(t).addScaledVector(this.lightDir, 160);
+  }
+
   addCollider(x, z, r) {
     const key = (Math.floor(x / 8) * 4096) + Math.floor(z / 8);
     let cell = this.colGrid.get(key);
@@ -415,7 +425,7 @@ export class World {
   }
 
   /** Per-frame work that needs the camera: planar reflection, lens flare, environment map. */
-  prerender(renderer, camera) {
+  prerender(renderer, camera, onReflect) {
     this.updateEnv();
     if (this.flare) {
       this.flare.position.copy(camera.position).addScaledVector(this.sunDir, 900);
@@ -461,7 +471,9 @@ export class World {
     const prevRT = renderer.getRenderTarget();
     renderer.setRenderTarget(this.reflRT);
     renderer.clear();
+    if (onReflect) onReflect(true);
     renderer.render(this.realScene, vc);
+    if (onReflect) onReflect(false);
     renderer.setRenderTarget(prevRT);
     hide.forEach((o, i) => { o.visible = vis[i]; });
   }
@@ -622,10 +634,12 @@ export class World {
           float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
           vec3 R = reflect(-V, N);
           float dist = length(cameraPosition.xz - vWorld.xz);
+          // still water right below the angler mirrors them clearly enough to see their own reflection
+          if (uUseRefl > 0.5) fres = max(fres, 0.34 * (1.0 - smoothstep(3.0, 12.0, dist)));
 
           vec3 refl;
           if (uUseRefl > 0.5) {
-            vec2 ruv = vMirror.xy / vMirror.w + N.xz * (0.06 / (1.0 + dist * 0.02));
+            vec2 ruv = vMirror.xy / vMirror.w + N.xz * (0.06 / (1.0 + dist * 0.02)) * (0.22 + 0.78 * smoothstep(1.5, 9.0, dist));
             refl = texture2D(tReflect, ruv).rgb;
           } else {
             refl = mix(uHor, uTop, pow(clamp(R.y, 0.0, 1.0), 0.5));
@@ -1228,6 +1242,7 @@ export class World {
     this.night = Math.min(1, Math.max(0, night));
 
     const lightDir = this.sunDir.y > 0.02 ? this.sunDir : moonDir;
+    this.lightDir = lightDir.clone();
     this.sun.position.copy(this.sun.target.position).addScaledVector(lightDir, 160);
     this.physSkyMat.uniforms.sunPosition.value.copy(this.sunDir);
     this.skyGain.value = 0.42 * (1 - this.night * 0.6);

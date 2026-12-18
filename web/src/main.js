@@ -8,6 +8,8 @@ import { createFish, disposeFish } from './fishmodel.js';
 import { Rod, Bobber, Effects } from './rod.js';
 import { Input } from './input.js';
 import { Haptics } from './haptics.js';
+import { Avatar } from './avatar.js';
+import { DECOR, decorById } from './decor.js';
 import { Sound } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,10 +21,12 @@ const HOUR_SECONDS = 45; // real seconds per in-game hour
 
 // ===================================================================== save
 const SAVE_KEY = 'nakssiwang-gogo-v1';
+// test build: plenty of coins to try out the shop (existing saves get the bonus once)
+const TEST_COINS = 200000;
 function defaultSave() {
   return {
-    coins: 0, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
-    loc: 'lake', unlocked: ['lake'], tank: [], spot: {}, spotsOwned: [], walkPos: {},
+    coins: TEST_COINS, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
+    loc: 'lake', unlocked: ['lake'], tank: [], spot: {}, spotsOwned: [], walkPos: {}, decorOwned: [], decorOn: [],
     settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium' },
   };
 }
@@ -34,9 +38,10 @@ function loadSave() {
       return { ...d, ...s, settings: { ...d.settings, ...(s.settings || {}) } };
     }
   } catch (e) { /* ignore */ }
-  return defaultSave();
+  return { ...defaultSave(), testBonus: 1 };
 }
 const save = loadSave();
+if (!save.testBonus) { save.testBonus = 1; save.coins += TEST_COINS; }
 function persist() {
   save.hour = world.hour;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* ignore */ }
@@ -101,9 +106,9 @@ function walkGround(x, z) {
     if (s.def.kind === 'rock' && (x - s.base.x) ** 2 + (z - s.base.z) ** 2 < 1.35 * 1.35) return s.ground;
   }
   const h = terrainHeight(x, z);
-  if (h < -0.3) return null;          // deeper than the ankles
+  if (h < -0.55) return null;         // deeper than the knees
   if (lakeE(x, z) > 1.55) return null; // the foot of the mountains
-  return Math.max(h, -0.12);
+  return h;
 }
 function surfaceAt(x, z) {
   const L = locationById(save.loc);
@@ -186,7 +191,8 @@ function updateWalk(dt) {
     const yaw = SPOT.yaw;
     // forward is -z rotated by yaw (three.js camera convention), right is +x rotated
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    const step = walk.speed * dt;
+    const wade = terrainHeight(CAMERA_POS.x, CAMERA_POS.z) < -0.05 ? 0.6 : 1; // water drags at the legs
+    const step = walk.speed * dt * wade;
     const dx = (fx * f + rx * sd) * step, dz = (fz * f + rz * sd) * step;
     const g0 = walkGround(CAMERA_POS.x, CAMERA_POS.z) ?? SPOT.ground;
     const ok = (x, z) => {
@@ -207,7 +213,7 @@ function updateWalk(dt) {
     // slide along shores and pier edges instead of sticking to them
     if (!tryMove(CAMERA_POS.x + dx, CAMERA_POS.z + dz) && !tryMove(CAMERA_POS.x + dx, CAMERA_POS.z) && !tryMove(CAMERA_POS.x, CAMERA_POS.z + dz)) walk.speed *= 0.5;
     const before = walk.phase;
-    walk.phase += step * 1.9;
+    walk.phase += step * 4.4;
     if (Math.floor(before / Math.PI) !== Math.floor(walk.phase / Math.PI) && walk.speed > 0.6) sound.step(surfaceAt(CAMERA_POS.x, CAMERA_POS.z));
   } else if (!moving) walk.lastDir = null;
   const ground = walkGround(CAMERA_POS.x, CAMERA_POS.z) ?? SPOT.ground;
@@ -229,6 +235,7 @@ const fill = new THREE.DirectionalLight(0xffffff, 0.5);
 scene.add(fill, fill.target);
 world.setHour(save.hour);
 const rod = new Rod(scene);
+const avatar = new Avatar(scene);
 const bobber = new Bobber(scene);
 const fx = new Effects(scene);
 const input = new Input();
@@ -259,7 +266,12 @@ function updateCamera(dt, t) {
   const sx = Math.sin(t * 0.6) * 0.008 + (Math.random() - 0.5) * cam.shake * 0.02;
   const sy = Math.sin(t * 0.83) * 0.01 + (Math.random() - 0.5) * cam.shake * 0.02;
   const bob = world.spotBob(SPOT);
-  camera.position.set(CAMERA_POS.x + sx, CAMERA_POS.y + sy + bob.y, CAMERA_POS.z);
+  // peering down at the water the angler leans forward over it, the eye moving out and down a little
+  const lean = clamp(-(cam.pitch + look.pitch) - 0.45, 0, 0.7);
+  const lyaw = SPOT.yaw + cam.yaw + look.yaw;
+  camera.position.set(CAMERA_POS.x + sx - Math.sin(lyaw) * lean * 0.6, CAMERA_POS.y + sy + bob.y - lean * 0.24, CAMERA_POS.z - Math.cos(lyaw) * lean * 0.6);
+  G.lean = lean;
+  document.body.classList.toggle('peer', lean > 0.25 && LOOK_FREE.has(G.state));
   // anything that needs the player's attention brings the view back to the water in front
   if (!LOOK_FREE.has(G.state) && !look.drag) { look.tYaw = 0; look.tPitch = 0; }
   const k = Math.min(1, dt * (look.drag ? 14 : LOOK_FREE.has(G.state) ? 6 : 3.5));
@@ -267,7 +279,7 @@ function updateCamera(dt, t) {
   look.pitch += (look.tPitch - look.pitch) * k;
   _eul.set(cam.pitch + sy * 0.2 + bob.pitch * 0.6, SPOT.yaw + cam.yaw + sx * 0.2, bob.roll * 0.6);
   baseQuat.setFromEuler(_eul);
-  camera.rotation.set(clamp(cam.pitch + look.pitch + sy * 0.2 + bob.pitch * 0.6, -1.2, 1.2), SPOT.yaw + cam.yaw + look.yaw + sx * 0.2, bob.roll * 0.6);
+  camera.rotation.set(clamp(cam.pitch + look.pitch + sy * 0.2 + bob.pitch * 0.6, -1.45, 1.2), SPOT.yaw + cam.yaw + look.yaw + sx * 0.2, bob.roll * 0.6);
   camera.updateMatrixWorld();
   $('btnRecenter').classList.toggle('show', LOOK_FREE.has(G.state) && G.state !== 'walk' && (Math.abs(look.tYaw) > 0.25 || Math.abs(look.tPitch) > 0.2));
   fill.position.copy(camera.position).add(V3().set(0.6, 1.2, 0.8).applyQuaternion(camera.quaternion));
@@ -613,6 +625,7 @@ function showCard() {
   $('cardKeep').onclick = () => {
     if (save.tank.length >= TANK_MAX) return;
     save.tank.push(c.rec);
+    setTimeout(warmAquarium, 4000);
     persist();
     sound.plop(1);
     toast(`어항에 넣었어요 (${save.tank.length}/${TANK_MAX})`, 1.6, 'good');
@@ -662,7 +675,7 @@ function update(dt) {
       cam.tPitch = -0.06;
       G.rodElevT = 0.55;
       updateWalk(dt);
-      prompt(`🚶 <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>계속 누르면 뛰어요 · 마음에 드는 곳에서 <b>여기서 낚시</b></small>`);
+      prompt(`🚶 <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>계속 누르면 뛰어요 · 물가에서 발밑을 내려다보면 물에 비친 내 모습 · 마음에 드는 곳에서 <b>여기서 낚시</b></small>`);
       break;
     }
 
@@ -1014,11 +1027,12 @@ function updateFight(dt, swing) {
 const rodState = { elev: 0.8, yaw: 0 };
 function updateRodAndLine(dt) {
   rodState.elev += (G.rodElevT - rodState.elev) * Math.min(1, dt * (G.state === 'casting' ? 14 : 5));
-  const q = baseQuat;
+  const q = G.state === 'walk' ? camera.quaternion : baseQuat;
   const right = V3().set(1, 0, 0).applyQuaternion(q);
   const up = V3().set(0, 1, 0).applyQuaternion(q);
   const fwd = V3().set(0, 0, -1).applyQuaternion(q);
   const base = V3().copy(camera.position).addScaledVector(right, 0.34).addScaledVector(up, -0.38).addScaledVector(fwd, 0.4);
+  rodState.base = base;
   let yawT = 0.04;
   if (G.state === 'fight') yawT += -input.steer * 0.25;
   if (G.state === 'showcase' || G.state === 'landing') yawT = 0.55;
@@ -1063,6 +1077,30 @@ function updateRodAndLine(dt) {
   rod.blank.visible = rod.handle.visible = rod.reel.visible = rodVisible;
   rod.update(base, dir, new THREE.Vector3(0, 1, 0), bendTarget, bend);
   rod.updateLine(st === 'fight' || st === 'landing' ? end : G.bobberPos, tension, st !== 'title' && st !== 'showcase');
+  updateAvatar(dt, dir, rodVisible);
+}
+
+// the angler's body, seen only in the water's reflection and as a shadow
+const _eulA = new THREE.Euler(0, 0, 0, 'YXZ');
+function updateAvatar(dt, rodDir, rodVisible) {
+  const seated = SPOT.def.kind === 'boat';
+  const bob = world.spotBob(SPOT);
+  _eulA.setFromQuaternion(baseQuat);
+  avatar.update(dt, {
+    eye: camera.position,
+    yaw: _eulA.y,
+    headYaw: camera.rotation.y - _eulA.y,
+    headPitch: camera.rotation.x + (G.lean || 0) * 1.0,
+    lean: G.lean || 0,
+    eyeH: seated ? 1.05 : EYE,
+    seated,
+    walkPhase: walk.phase,
+    walking: G.state === 'walk' ? Math.min(1, walk.speed / 1.6) : 0,
+    roll: bob.roll * 0.6, pitch: bob.pitch * 0.6,
+    grip: rodVisible ? V3().copy(rodState.base).addScaledVector(rodDir, 0.1) : null,
+    grip2: rodVisible && G.state !== 'walk' ? V3().copy(rodState.base).addScaledVector(rodDir, 0.42) : null,
+  });
+  world.followShadow(camera.position.x + Math.sin(-_eulA.y) * 12, camera.position.z - Math.cos(_eulA.y) * 12);
 }
 
 // ================================================================== HUD
@@ -1169,7 +1207,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (!d || d.id !== e.pointerId) return;
   const radPerPx = (camera.fov * Math.PI / 180) / window.innerHeight;
   look.tYaw = clamp(look.tYaw + (e.clientX - d.x) * radPerPx * 1.1, -2.5, 2.5);
-  look.tPitch = clamp(look.tPitch + (e.clientY - d.y) * radPerPx * 1.1, -0.45, 0.85);
+  look.tPitch = clamp(look.tPitch + (e.clientY - d.y) * radPerPx * 1.1, -1.3, 0.85);
   d.x = e.clientX; d.y = e.clientY;
 });
 const endLook = (e) => { if (look.drag && look.drag.id === e.pointerId) look.drag = null; };
@@ -1464,10 +1502,49 @@ function openAquarium() {
   $('panelAqua').classList.add('show');
   document.body.classList.add('aquaOpen');
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
+  aquarium.setDecor(save.decorOn);
   aquarium.resize(window.innerWidth, window.innerHeight);
   renderAquaList();
+  renderDecorBar();
+  updateZoomUI();
   sound.plop(0.6);
+  // if the tank was never drawn yet, show the panel first and draw on the frame after, so the tap answers at once
+  if (!aquarium.warmed) { $('aquaLoading').classList.add('show'); aquaDefer = 2; }
 }
+let aquaDefer = 0;
+// compile the aquarium's shaders in the background while the player is fishing
+let aquaWarm = { state: 'idle', key: '' };
+function warmAquarium() {
+  if (aquaWarm.state === 'busy' || G.panel === 'panelAqua') return;
+  aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
+  aquarium.setDecor(save.decorOn);
+  const key = aquarium.fishKey + '#' + aquarium.decorKey;
+  if (aquaWarm.key === key && aquaWarm.state === 'done') return;
+  aquaWarm.state = 'busy';
+  aquarium.resize(window.innerWidth, window.innerHeight);
+  aquarium.precompile(renderer).then(() => { aquaWarm.state = 'draw'; aquaWarm.key = key; });
+}
+// decoration drawer inside the aquarium: switch owned items on and off
+function renderDecorBar() {
+  const bar = $('decorList');
+  bar.innerHTML = '';
+  const owned = DECOR.filter((d) => save.decorOwned.includes(d.id));
+  if (!owned.length) { bar.innerHTML = '<div class="decorEmpty">🛒 상점의 <b>어항 꾸미기</b>에서 용품을 사면 여기서 배치할 수 있어요</div>'; return; }
+  for (const d of owned) {
+    const on = save.decorOn.includes(d.id);
+    const b = document.createElement('button');
+    b.className = 'decorChip' + (on ? ' on' : '');
+    b.innerHTML = `<span>${d.icon}</span>${d.name}`;
+    b.onclick = () => {
+      save.decorOn = on ? save.decorOn.filter((x) => x !== d.id) : [...save.decorOn, d.id];
+      aquarium.setDecor(save.decorOn);
+      persist(); renderDecorBar(); sound.plop(0.5); Haptics.tick();
+    };
+    bar.appendChild(b);
+  }
+}
+$('btnDecor').addEventListener('click', () => { $('decorDrawer').classList.toggle('show'); renderDecorBar(); });
+
 function renderAquaList() {
   $('aquaCount').textContent = `${save.tank.length} / ${TANK_MAX}`;
   const list = $('aquaList');
@@ -1498,20 +1575,59 @@ function refreshAqua() {
   renderAquaList();
 }
 const aquaView = $('aquaView');
-aquaView.addEventListener('pointerdown', (e) => { aquaDrag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY }; aquaView.setPointerCapture(e.pointerId); });
+// one finger: look around the tank · two fingers: pinch to zoom onto a spot, drag to pan
+const aquaPtrs = new Map();
+let aquaPinch = null;
+const ndc = (x, y) => [(x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1];
+function pinchInfo() {
+  const [a, b] = [...aquaPtrs.values()];
+  return { d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+}
+function updateZoomUI() { $('aquaZoomVal').textContent = '×' + aquarium.zoomLevel.toFixed(1); }
+aquaView.addEventListener('pointerdown', (e) => {
+  aquaView.setPointerCapture(e.pointerId);
+  aquaPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (aquaPtrs.size === 2) { aquaPinch = pinchInfo(); aquaDrag = null; }
+  else if (aquaPtrs.size === 1) aquaDrag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now() };
+});
 aquaView.addEventListener('pointermove', (e) => {
+  const pt = aquaPtrs.get(e.pointerId);
+  if (!pt) return;
+  pt.x = e.clientX; pt.y = e.clientY;
+  if (aquaPinch && aquaPtrs.size >= 2) {
+    const now = pinchInfo();
+    const [nx, ny] = ndc(now.cx, now.cy);
+    aquarium.zoom(aquaPinch.d / Math.max(20, now.d) - 1, nx, ny);
+    aquarium.pan(now.cx - aquaPinch.cx, now.cy - aquaPinch.cy, window.innerHeight);
+    aquaPinch = now;
+    updateZoomUI();
+    return;
+  }
   if (!aquaDrag) return;
-  aquarium.rotate(e.clientX - aquaDrag.x, e.clientY - aquaDrag.y);
+  aquarium.rotate((e.clientX - aquaDrag.x) / Math.sqrt(aquarium.zoomLevel), (e.clientY - aquaDrag.y) / Math.sqrt(aquarium.zoomLevel));
   aquaDrag.x = e.clientX; aquaDrag.y = e.clientY;
 });
-aquaView.addEventListener('pointerup', (e) => {
-  if (aquaDrag && Math.hypot(e.clientX - aquaDrag.sx, e.clientY - aquaDrag.sy) < 8) {
-    const idx = aquarium.pick((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+const aquaUp = (e) => {
+  if (aquaDrag && aquaPtrs.size === 1 && Math.hypot(e.clientX - aquaDrag.sx, e.clientY - aquaDrag.sy) < 8) {
+    const idx = aquarium.pick(...ndc(e.clientX, e.clientY));
     if (idx >= 0) showTankFish(idx);
   }
-  aquaDrag = null;
+  aquaPtrs.delete(e.pointerId);
+  if (aquaPtrs.size < 2) aquaPinch = null;
+  if (aquaPtrs.size === 0) aquaDrag = null;
+  else if (aquaPtrs.size === 1) { const p = [...aquaPtrs.values()][0]; aquaDrag = { x: p.x, y: p.y, sx: -999, sy: -999 }; } // keep looking, no tap
+};
+aquaView.addEventListener('pointerup', aquaUp);
+aquaView.addEventListener('pointercancel', aquaUp);
+aquaView.addEventListener('wheel', (e) => { aquarium.zoom(e.deltaY * 0.001, ...ndc(e.clientX, e.clientY)); updateZoomUI(); e.preventDefault(); }, { passive: false });
+aquaView.addEventListener('dblclick', (e) => {
+  // double tap: jump in on that spot, or back out when already close
+  if (aquarium.zoomLevel > 2.2) aquarium.resetView(); else aquarium.zoom(-0.5, ...ndc(e.clientX, e.clientY));
+  updateZoomUI();
 });
-aquaView.addEventListener('wheel', (e) => { aquarium.zoom(e.deltaY * 0.001); e.preventDefault(); }, { passive: false });
+$('aquaZoomIn').addEventListener('click', () => { aquarium.zoom(-0.25); updateZoomUI(); });
+$('aquaZoomOut').addEventListener('click', () => { aquarium.zoom(0.3); updateZoomUI(); });
+$('aquaZoomReset').addEventListener('click', () => { aquarium.resetView(); updateZoomUI(); });
 
 function renderShop() {
   const list = $('shopList');
@@ -1535,6 +1651,40 @@ function renderShop() {
         if (save.coins < r.price) return;
         save.coins -= r.price; save.owned.push(r.id); save.rod = r.id;
         applySettings(); persist(); renderShop(); updateHud(true); sound.coin(); Haptics.catch();
+      };
+    }
+    el.appendChild(btn);
+    list.appendChild(el);
+  }
+  const h = document.createElement('h3');
+  h.className = 'shopHead';
+  h.textContent = '🐠 어항 꾸미기';
+  list.appendChild(h);
+  for (const d of DECOR) {
+    const owned = save.decorOwned.includes(d.id);
+    const el = document.createElement('div');
+    el.className = 'shopItem decorItem' + (owned ? ' equipped' : '');
+    el.innerHTML = `<div class="decorIcon">${d.icon}</div>
+      <div class="si"><b>${d.name}</b>${d.theme ? ' <small class="tag">테마</small>' : ''}<br><small>${d.desc}</small></div>`;
+    const btn = document.createElement('button');
+    if (owned) {
+      const on = save.decorOn.includes(d.id);
+      btn.textContent = on ? '어항에 배치됨' : '어항에 놓기';
+      btn.onclick = () => {
+        save.decorOn = on ? save.decorOn.filter((x) => x !== d.id) : [...save.decorOn, d.id];
+        persist(); renderShop(); sound.click(); setTimeout(warmAquarium, 300);
+      };
+    } else {
+      btn.textContent = `💰 ${d.price.toLocaleString()}`;
+      btn.disabled = save.coins < d.price;
+      btn.onclick = () => {
+        if (save.coins < d.price) return;
+        save.coins -= d.price;
+        save.decorOwned.push(d.id);
+        save.decorOn.push(d.id); // bought items go straight into the tank
+        persist(); renderShop(); updateHud(true); sound.coin(); Haptics.catch();
+        toast(`${d.icon} ${d.name}을(를) 어항에 놓았어요 · 🐠 어항에서 확인하세요`, 2.2, 'good');
+        setTimeout(warmAquarium, 300);
       };
     }
     el.appendChild(btn);
@@ -1602,9 +1752,18 @@ function frame(now) {
   if (saveT > 20) { saveT = 0; persist(); }
   if (G.panel === 'panelAqua') {
     aquarium.update(dt);
-    aquarium.render(renderer);
+    if (aquaDefer > 0) aquaDefer--;
+    else {
+      aquarium.render(renderer);
+      $('aquaLoading').classList.remove('show');
+    }
   } else {
-    world.prerender(renderer, camera);
+    // one invisible draw of the (pre-compiled) tank uploads its textures; the world frame below overwrites it
+    if (aquaWarm.state === 'draw' && !['fight', 'bite', 'charging', 'casting'].includes(G.state)) {
+      aquarium.render(renderer);
+      aquaWarm.state = 'done';
+    }
+    world.prerender(renderer, camera, (on) => avatar.setReflect(on));
     renderer.render(scene, camera);
   }
   watchFps(dt);
@@ -1628,6 +1787,7 @@ function watchFps(dt) {
 }
 setState('title');
 updateHud(true);
+setTimeout(warmAquarium, 2500);
 requestAnimationFrame(frame);
 
 // debugging / automated testing hooks
@@ -1638,6 +1798,7 @@ window.__debug = {
   get spot() { return SPOT; },
   walk, startWalk, stopWalk, walkGround,
   teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
+  avatar, renderer, scene, camera,
   colliders: () => [...world.colGrid.values()].flat(),
   G, input, world, save,
   cast: (p = 0.6) => doCast(p),
@@ -1656,5 +1817,6 @@ window.__debug = {
   },
   travel: (id) => { if (!save.unlocked.includes(id)) save.unlocked.push(id); travel(id); },
   aqua: () => openAquarium(),
+  aquarium,
   forceSpecies: (id) => { const sp = SPECIES.find((s) => s.id === id); pickSpeciesOverride = sp; },
 };
