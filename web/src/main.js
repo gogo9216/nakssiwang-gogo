@@ -11,6 +11,7 @@ import { Haptics } from './haptics.js';
 import { Avatar } from './avatar.js';
 import { DECOR, decorById } from './decor.js';
 import { LEGENDS, LEGEND_FISH, distKm, bearingWord, koreaMapSVG } from './legend.js';
+import { LegendFX } from './legendfx.js';
 import { Sound } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -241,6 +242,7 @@ const rod = new Rod(scene);
 const avatar = new Avatar(scene);
 const bobber = new Bobber(scene);
 const fx = new Effects(scene);
+const lfx = new LegendFX(scene);
 const input = new Input();
 const sound = new Sound();
 
@@ -287,7 +289,7 @@ function updateCamera(dt, t) {
   $('btnRecenter').classList.toggle('show', LOOK_FREE.has(G.state) && G.state !== 'walk' && (Math.abs(look.tYaw) > 0.25 || Math.abs(look.tPitch) > 0.2));
   fill.position.copy(camera.position).add(V3().set(0.6, 1.2, 0.8).applyQuaternion(camera.quaternion));
   fill.target.position.copy(camera.position).add(V3().set(0, 0, -3).applyQuaternion(camera.quaternion));
-  const show = G.state === 'landing' || G.state === 'showcase';
+  const show = G.state === 'landing' || G.state === 'legendLanding' || G.state === 'showcase';
   fill.intensity += ((show ? 2.2 : 0.45 + world.night * 0.3) - fill.intensity) * Math.min(1, dt * 3);
 }
 
@@ -599,11 +601,99 @@ function startLanding() {
   const start = f.group.position.clone();
   const startQ = f.group.quaternion.clone();
   G.landing = { start, startQ, startScale: f.group.scale.x };
+  if (LEGEND_FISH.has(sp.id)) { startLegendLanding(start, rec); return; }
   fx.splash(start, 1.2, 70);
   sound.splash(1.4);
   Haptics.catch();
   setState('landing');
 }
+
+// ------------------------------------------------- legendary catch cinematic
+// slow-motion leap through a pillar of golden light, letterbox bars, a big title, then the card
+const LEG = { LEAP: 2.8, TO_SHOW: 4.0, CARD: 4.7 };
+function startLegendLanding(start, rec) {
+  const L = legendHere();
+  const place = L ? L.name : locationById(save.loc).name;
+  rec.legendPlace = place;
+  save.legendCaught = save.legendCaught || {};
+  if (!save.legendCaught[rec.id]) save.legendCaught[rec.id] = { t: rec.t, place, len: rec.len };
+  persist();
+  G.legend = { apex: null, titled: false, drop: 0, place };
+  G.timeScale = 0.25;
+  lfx.start(start);
+  lfx.set(1, 110);
+  fx.splash(start, 2.6, 160);
+  fx.ripple(start, 6, 2.6); fx.ripple(start, 10, 3.4);
+  cam.shake = 1.4;
+  sound.legend();
+  Haptics.pattern([[90, 255], [40, 0], [500, 140], [120, 0], [260, 220]]);
+  const sp = G.fish.sp;
+  $('legendTitle').innerHTML = `<div class="ltRays"></div><div class="ltSmall">⚜ LEGENDARY CATCH ⚜</div>
+    <div class="ltBig">전설 포획</div><div class="ltName" style="color:${RARITY[sp.rarity].color}">${sp.name}</div>
+    <div class="ltSub">${rec.len.toFixed(1)}cm · ${place} · ${new Date(rec.t).toLocaleDateString('ko-KR')}</div>`;
+  document.body.classList.add('cine');
+  $('cineFlash').classList.remove('go'); void $('cineFlash').offsetWidth; $('cineFlash').classList.add('go');
+  setState('legendLanding');
+}
+function updateLegendLanding(dt) {
+  const f = G.fish, L = G.landing, E = G.legend;
+  const t = G.t;
+  if (t < LEG.LEAP) {
+    // the leap, in slow motion
+    const u = t / LEG.LEAP;
+    const rise = 1 - (1 - u) * (1 - u);
+    const toCam = V3().copy(camera.position).sub(L.start).setY(0).normalize();
+    f.group.position.copy(L.start).addScaledVector(toCam, rise * 2.2);
+    f.group.position.y = L.start.y + rise * 3.6;
+    const spin = new THREE.Quaternion().setFromAxisAngle(V3().set(0, 1, 0), u * 2.4);
+    const tilt = new THREE.Quaternion().setFromAxisAngle(V3().set(0, 0, 1), Math.sin(u * Math.PI) * 0.6);
+    f.group.quaternion.copy(L.startQ).premultiply(spin).multiply(tilt);
+    f.group.scale.setScalar(L.startScale * (1 + rise * 0.25));
+    animateSwim(f, dt * 0.35, 3, 0.22);
+    E.drop -= dt;
+    if (E.drop <= 0 && u < 0.85) { E.drop = 0.07; fx.splash(f.group.position, 0.25, 5); }
+    // the camera follows the fish up
+    const dx = f.group.position.x - camera.position.x, dz = f.group.position.z - camera.position.z;
+    cam.tYaw = wrapA(Math.atan2(-dx, -dz) - SPOT.yaw);
+    cam.tPitch = clamp(Math.atan2(f.group.position.y - camera.position.y, Math.hypot(dx, dz)), -0.3, 0.55);
+    E.apex = { pos: f.group.position.clone(), quat: f.group.quaternion.clone(), scale: f.group.scale.x };
+  } else {
+    if (!E.titled) {
+      E.titled = true;
+      G.timeScale = 1;
+      lfx.set(0.55, 35);
+      $('legendTitle').classList.add('show');
+      sound.legendTitle();
+      Haptics.pattern([[70, 255], [50, 0], [70, 255], [50, 0], [220, 255]]);
+      cam.shake = 0.5;
+    }
+    // glide from the top of the leap into the hands
+    const u = clamp((t - LEG.LEAP) / (LEG.TO_SHOW - LEG.LEAP), 0, 1);
+    const e = u * u * (3 - 2 * u);
+    cam.tYaw = cam.tYaw * (1 - e);
+    cam.tPitch = lerp(cam.tPitch, -0.08, e);
+    const sc = showcaseTransform({});
+    f.group.position.lerpVectors(E.apex.pos, sc.pos, e);
+    f.group.quaternion.slerpQuaternions(E.apex.quat, sc.quat, e);
+    f.group.scale.setScalar(lerp(E.apex.scale, sc.scale, e));
+    f.inner.rotation.x = lerp(f.restRotX, f.showRotX, e);
+    animateSwim(f, dt, 2.5, 0.12);
+    if (t >= LEG.CARD) {
+      $('legendTitle').classList.remove('show');
+      $('legendTitle').classList.add('away');
+      document.body.classList.remove('cine');
+      lfx.set(0, 0);
+      lfx.aura = f.group;
+      lfx.spawnRate = 45;
+      setState('showcase');
+      showCard();
+      setTimeout(() => $('legendTitle').classList.remove('away'), 900);
+    }
+  }
+  G.rodElevT = 0.6;
+  prompt('');
+}
+function skipLegend() { if (G.state === 'legendLanding' && G.t < LEG.LEAP - 0.05) G.t = LEG.LEAP - 0.05; }
 
 function showcaseTransform(out) {
   const right = V3().set(1, 0, 0).applyQuaternion(camera.quaternion);
@@ -618,7 +708,9 @@ function showcaseTransform(out) {
 
 function showCard() {
   const c = G.catchInfo;
-  const badge = c.rec.ancient ? '⚜ 고대 개체 발견!' : c.isNew ? '🆕 새로운 어종!' : c.isRecord ? '🏆 최고 기록 갱신!' : '';
+  const legendary = !!c.rec.legendPlace;
+  const badge = legendary ? `📍 전설 포획 · ${c.rec.legendPlace}` : c.rec.ancient ? '⚜ 고대 개체 발견!' : c.isNew ? '🆕 새로운 어종!' : c.isRecord ? '🏆 최고 기록 갱신!' : '';
+  $('card').classList.toggle('legendCard', legendary);
   const full = save.tank.length >= TANK_MAX;
   $('card').innerHTML = tooltipHTML(c.rec, c.sp, { badge }) + `<div class="d4btns">
       <button id="cardSell" class="d4btn gold">판매 <b>+${c.value.toLocaleString()}</b></button>
@@ -648,6 +740,7 @@ function showCard() {
 
 function finishShowcase() {
   $('card').classList.remove('show');
+  lfx.stop();
   if (G.fish) { scene.remove(G.fish.group); disposeFish(G.fish); G.fish = null; }
   G.catchInfo = null;
   setState('ready');
@@ -809,6 +902,10 @@ function update(dt) {
       if (u >= 1) { setState('showcase'); showCard(); }
       break;
     }
+
+    case 'legendLanding':
+      updateLegendLanding(dt);
+      break;
 
     case 'showcase': {
       const f = G.fish;
@@ -1044,7 +1141,7 @@ function updateRodAndLine(dt) {
   rodState.base = base;
   let yawT = 0.04;
   if (G.state === 'fight') yawT += -input.steer * 0.25;
-  if (G.state === 'showcase' || G.state === 'landing') yawT = 0.55;
+  if (G.state === 'showcase' || G.state === 'landing' || G.state === 'legendLanding') yawT = 0.55;
   rodState.yaw += (yawT - rodState.yaw) * Math.min(1, dt * 5);
   const dir = V3().copy(fwd).multiplyScalar(Math.cos(rodState.elev)).addScaledVector(up, Math.sin(rodState.elev)).addScaledVector(right, rodState.yaw).normalize();
 
@@ -1056,7 +1153,7 @@ function updateRodAndLine(dt) {
   if (st === 'ready' || st === 'walk' || st === 'charging' || st === 'title' || (st === 'casting' && !G.released)) {
     G.bobberPos.copy(rod.tip).add(tmpV.set(0, -0.55, 0));
     end = G.bobberPos;
-  } else if (st === 'fight' || st === 'landing' || st === 'showcase') {
+  } else if (st === 'fight' || st === 'landing' || st === 'legendLanding' || st === 'showcase') {
     end = G.fish.group.localToWorld(V3().set(0.5, 0, 0));
     tension = st === 'fight' ? G.fight.tension : 0.9;
     bend = st === 'fight' ? 0.12 + clamp(G.fight.tension, 0, 1.2) * 0.5 : 0.25;
@@ -1074,7 +1171,7 @@ function updateRodAndLine(dt) {
       G.bobberPos.x += Math.sin(G.t * 9) * 0.002;
     }
   }
-  bobber.group.visible = st !== 'title' && st !== 'landing' && st !== 'showcase';
+  bobber.group.visible = st !== 'title' && st !== 'landing' && st !== 'legendLanding' && st !== 'showcase';
   bobber.group.position.copy(G.bobberPos);
   const dCam = G.bobberPos.distanceTo(camera.position);
   bobber.group.scale.setScalar(1 + Math.max(0, dCam - 3) * 0.15);
@@ -1085,7 +1182,7 @@ function updateRodAndLine(dt) {
   const rodVisible = st !== 'showcase';
   rod.blank.visible = rod.handle.visible = rod.reel.visible = rodVisible;
   rod.update(base, dir, new THREE.Vector3(0, 1, 0), bendTarget, bend);
-  rod.updateLine(st === 'fight' || st === 'landing' ? end : G.bobberPos, tension, st !== 'title' && st !== 'showcase');
+  rod.updateLine(st === 'fight' || st === 'landing' || st === 'legendLanding' ? end : G.bobberPos, tension, st !== 'title' && st !== 'showcase');
   updateAvatar(dt, dir, rodVisible);
 }
 
@@ -1204,6 +1301,7 @@ for (const b of document.querySelectorAll('#walkPad [data-k]')) {
 // drag the 3D view to look around
 function recenterLook() { look.tYaw = 0; look.tPitch = 0; }
 canvas.addEventListener('pointerdown', (e) => {
+  if (G.state === 'legendLanding') { skipLegend(); return; }
   if (G.panel !== null || !LOOK_FREE.has(G.state)) return;
   const now = performance.now();
   if (now - look.lastTap < 300) { recenterLook(); look.lastTap = 0; return; } // double tap: look back at the water
@@ -1358,6 +1456,7 @@ function renderLegend() {
     el.className = 'lgItem' + (inside ? ' inside' : '');
     el.innerHTML = `<div class="lgName">${inside ? '✅ ' : ''}${L.name}</div>
       <div class="lgFish" style="color:${RARITY[sp.rarity].color}">${known ? sp.name : '???'} · ${RARITY[sp.rarity].name} · ${loc.icon} ${loc.name}</div>
+      ${save.legendCaught && save.legendCaught[L.fish] ? `<div class="lgCaught">🏆 포획 완료 · ${new Date(save.legendCaught[L.fish].t).toLocaleDateString('ko-KR')} · ${save.legendCaught[L.fish].len.toFixed(1)}cm</div>` : ''}
       <div class="lgDist">${inside ? '<b>지금 이 지역 안에 있어요!</b>' : d === null ? '거리 알 수 없음' : `${d < 10 ? d.toFixed(1) : Math.round(d).toLocaleString()}km · ${bearingWord(me, L)}쪽 (반경 ${L.r}km 안에서 출현)`}</div>`;
     const b = document.createElement('button');
     b.className = 'devBtn';
@@ -1438,7 +1537,7 @@ function thumbStep() {
 function updateThumbs(dt) {
   if (thumbGen.failed || !thumbsMissing().length) return;
   thumbGen.t -= dt;
-  const busy = ['fight', 'bite', 'charging', 'casting', 'landing'].includes(G.state) || G.panel === 'panelAqua';
+  const busy = ['fight', 'bite', 'charging', 'casting', 'landing', 'legendLanding'].includes(G.state) || G.panel === 'panelAqua';
   if (thumbGen.t > 0 || busy) return;
   thumbStep();
   thumbGen.t = G.panel === 'panelDex' ? 0 : 0.35; // faster while the encyclopedia is open
@@ -1860,19 +1959,23 @@ let last = performance.now();
 let saveT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const rdt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  // slow motion during the legendary leap (the cinematic itself runs on real time)
+  G.timeScale = G.timeScale ?? 1;
+  const dt = rdt * G.timeScale;
   input.update(dt);
   const paused = G.panel !== null;
   const hourAdv = G.state === 'title' || paused ? 0 : dt / HOUR_SECONDS;
   world.update(dt, hourAdv);
-  if (!paused) update(dt);
-  updateCamera(dt, world.time);
+  if (!paused) update(G.state === 'legendLanding' ? rdt : dt);
+  updateCamera(rdt, world.time);
   updateAmbient(dt);
   updateFleeing(dt);
   updateRodAndLine(dt);
   updateThumbs(dt);
   fx.update(dt, world);
+  lfx.update(dt, camera.position);
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').className = ''; }
   updateHud(false);
   saveT += dt;

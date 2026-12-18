@@ -184,6 +184,51 @@ export class Sound {
     if (rarity >= 5) [783.99, 987.77, 1174.66, 1567.98].forEach((f) => this.tone(f, 0.75, 1.2, 'sine', 0.08));
   }
 
+  /** legendary catch: a deep boom as the fish breaks the surface, then a swelling golden chord */
+  legend() {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(95, t);
+    o.frequency.exponentialRampToValueAtTime(32, t + 1.4);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.9, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
+    o.connect(g).connect(this.master);
+    o.start(t); o.stop(t + 1.9);
+    this.splash(2.2);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(300, t + 0.2);
+    lp.frequency.exponentialRampToValueAtTime(3200, t + 3);
+    lp.Q.value = 2;
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, t + 0.2);
+    sg.gain.exponentialRampToValueAtTime(0.16, t + 2.6);
+    sg.gain.setValueAtTime(0.16, t + 3.6);
+    sg.gain.exponentialRampToValueAtTime(0.0001, t + 6.5);
+    lp.connect(sg).connect(this.master);
+    for (const f of [220, 277.18, 329.63, 440, 554.37]) {
+      for (const det of [-7, 7]) {
+        const v = ctx.createOscillator();
+        v.type = 'sawtooth';
+        v.frequency.value = f;
+        v.detune.value = det;
+        v.connect(lp);
+        v.start(t + 0.2); v.stop(t + 6.6);
+      }
+    }
+  }
+
+  /** bells when the title of a legendary catch appears */
+  legendTitle() {
+    if (!this.ctx) return;
+    [880, 1108.73, 1318.51, 1760, 2217.46].forEach((f, i) => this.tone(f, i * 0.11, 1.6, 'sine', 0.12));
+    [440, 554.37, 659.25].forEach((f) => this.tone(f, 0, 2.4, 'triangle', 0.07));
+  }
+
   fail() {
     if (!this.ctx) return;
     [392, 329.63, 261.63].forEach((f, i) => this.tone(f, i * 0.14, 0.3, 'triangle', 0.14));
