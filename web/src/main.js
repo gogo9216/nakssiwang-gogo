@@ -12,6 +12,7 @@ import { Avatar } from './avatar.js';
 import { DECOR, decorById } from './decor.js';
 import { LEGENDS, LEGEND_FISH, distKm, bearingWord, koreaMapSVG } from './legend.js';
 import { LegendFX } from './legendfx.js';
+import { BAITS, baitById, favoriteBait } from './bait.js';
 import { Sound } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -28,7 +29,8 @@ const TEST_COINS = 200000;
 function defaultSave() {
   return {
     coins: TEST_COINS, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
-    loc: 'lake', unlocked: ['lake'], tank: [], spot: {}, spotsOwned: [], walkPos: {}, decorOwned: [], decorOn: [],
+    loc: 'lake', unlocked: ['lake'], tanks: [[]], tankIdx: 0, spot: {}, spotsOwned: [], walkPos: {}, decorOwned: [], decorOn: [],
+    bait: 'worm', baits: {},
     settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium' },
   };
 }
@@ -43,9 +45,26 @@ function loadSave() {
   return { ...defaultSave(), testBonus: 1 };
 }
 const save = loadSave();
+// older saves had one tank of up to 12 fish: it becomes tank 1 (fish over the new limit are kept)
+if (Array.isArray(save.tank)) { if (!save.tanks || !save.tanks.some((t) => t.length)) save.tanks = [save.tank]; delete save.tank; }
+if (!Array.isArray(save.tanks) || !save.tanks.length) save.tanks = [[]];
+if (!(save.tankIdx < save.tanks.length)) save.tankIdx = 0;
+// save.tank is the tank shown in the aquarium (not stored, the tanks are)
+Object.defineProperty(save, 'tank', { get: () => save.tanks[save.tankIdx], enumerable: false, configurable: true });
+const tankTotal = () => save.tanks.reduce((n, t) => n + t.length, 0);
+/** tank to put a new catch in: the one on show if it has room, else the first with room */
+function tankWithRoom() {
+  if (save.tank.length < TANK_CAP) return save.tankIdx;
+  const i = save.tanks.findIndex((t) => t.length < TANK_CAP);
+  return i;
+}
 // GPS state for the legend areas (see the GPS legends section)
 const geo = { pos: null, acc: 0, status: 'idle', here: null, announced: null };
 if (!save.testBonus) { save.testBonus = 1; save.coins += TEST_COINS; }
+/** bait on the hook now; a bait that ran out falls back to the endless worm */
+function curBait() { return baitById(save.bait); }
+function baitLeft(b) { return b.pack === Infinity || b.reusable ? Infinity : (save.baits[b.id] || 0); }
+function baitOwned(b) { return b.id === 'worm' || (b.reusable ? save.baits[b.id] > 0 : (save.baits[b.id] || 0) > 0); }
 function persist() {
   save.hour = world.hour;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* ignore */ }
@@ -75,7 +94,9 @@ function resize() {
 window.addEventListener('resize', () => { resize(); if (typeof aquarium !== 'undefined') aquarium.resize(window.innerWidth, window.innerHeight); });
 resize();
 
-const TANK_MAX = 12;
+// aquariums: each holds TANK_CAP fish; more tanks are bought in the shop
+const TANK_CAP = 8;
+const TANK_PRICES = [0, 3000, 8000, 20000, 50000]; // price of the n-th tank (5 at most)
 let world = new World(scene, locationById(save.loc), renderer, QNAME);
 // current fishing point inside the location; game logic works in the angler's own frame
 let SPOT = null;
@@ -435,6 +456,11 @@ function setState(s) {
   G.t = 0;
   document.body.dataset.state = s;
   updateActionButton();
+  if (!['ready', 'walk'].includes(s)) $('baitDrawer')?.classList.remove('show');
+  if (s === 'ready' && G.baitOut) {
+    const b = G.baitOut; G.baitOut = null;
+    setTimeout(() => toast(`${b.icon} ${b.name}을(를) 다 썼어요 · 🪱 지렁이로 바꿨어요 (🛒 상점에서 다시 살 수 있어요)`, 3, 'warn'), 900);
+  }
 }
 
 function zoneOf(d) { return d < 18 ? 'near' : d < 32 ? 'mid' : 'far'; }
@@ -495,6 +521,7 @@ function pickSpecies() {
       w *= sp.rarity >= 5 ? 10 : 5; // worth the trip
     }
     if (save.rod < sp.minRod) w *= 0.45;
+    w *= curBait().factor(sp);
     return w;
   });
 }
@@ -503,7 +530,8 @@ function spawnBiter() {
   let sp = pickSpecies();
   if (pickSpeciesOverride) { sp = pickSpeciesOverride; pickSpeciesOverride = null; }
   const B = SPOT.def.bonus || {};
-  const len = randomLength(sp, 1.7 / (B.size || 1));
+  const bt = curBait();
+  const len = randomLength(sp, 1.7 / ((B.size || 1) * (bt.factor(sp) >= 1 ? bt.size : 1)));
   const f = createFish(sp, len);
   let start = null;
   for (let i = 0; i < 12; i++) {
@@ -711,10 +739,12 @@ function showCard() {
   const legendary = !!c.rec.legendPlace;
   const badge = legendary ? `📍 전설 포획 · ${c.rec.legendPlace}` : c.rec.ancient ? '⚜ 고대 개체 발견!' : c.isNew ? '🆕 새로운 어종!' : c.isRecord ? '🏆 최고 기록 갱신!' : '';
   $('card').classList.toggle('legendCard', legendary);
-  const full = save.tank.length >= TANK_MAX;
+  const ti = tankWithRoom();
+  const full = ti < 0;
+  const nextPrice = TANK_PRICES[save.tanks.length];
   $('card').innerHTML = tooltipHTML(c.rec, c.sp, { badge, img: thumbOf(c.sp) }) + `<div class="d4btns">
       <button id="cardSell" class="d4btn gold">판매 <b>+${c.value.toLocaleString()}</b></button>
-      <button id="cardKeep" class="d4btn" ${full ? 'disabled' : ''}>🐠 어항에 넣기 <small>${save.tank.length}/${TANK_MAX}</small></button>
+      <button id="cardKeep" class="d4btn" ${full && !(nextPrice && save.coins >= nextPrice) ? 'disabled' : ''}>${full ? (nextPrice ? `🐠 어항 가득 · 새 어항 사서 넣기 <small>💰 ${nextPrice.toLocaleString()}</small>` : '🐠 어항이 모두 가득 찼어요') : `🐠 어항${save.tanks.length > 1 ? ' ' + (ti + 1) : ''}에 넣기 <small>${save.tanks[ti].length}/${TANK_CAP}</small>`}</button>
     </div>`;
   $('cardSell').onclick = () => {
     save.coins += c.value;
@@ -724,12 +754,14 @@ function showCard() {
     finishShowcase();
   };
   $('cardKeep').onclick = () => {
-    if (save.tank.length >= TANK_MAX) return;
-    save.tank.push(c.rec);
+    let ti = tankWithRoom();
+    if (ti < 0) { buyTank(); ti = tankWithRoom(); }
+    if (ti < 0) return;
+    save.tanks[ti].push(c.rec);
     setTimeout(warmAquarium, 4000);
     persist();
     sound.plop(1);
-    toast(`어항에 넣었어요 (${save.tank.length}/${TANK_MAX})`, 1.6, 'good');
+    toast(`어항${save.tanks.length > 1 ? ' ' + (ti + 1) : ''}에 넣었어요 (${save.tanks[ti].length}/${TANK_CAP})${save.tanks[ti].length >= TANK_CAP ? ' · 가득 찼어요' : ''}`, 1.8, 'good');
     finishShowcase();
   };
   $('card').classList.add('show');
@@ -810,10 +842,10 @@ function update(dt) {
           fx.splash(G.target, 0.5, 30);
           sound.splash(0.5);
           Haptics.land();
-          G.waitT = rand(2.5, 7.5) * (0.85 + Math.random() * 0.3);
+          G.waitT = rand(2.5, 7.5) * (0.85 + Math.random() * 0.3) * curBait().speed;
           G.bobberDip = 0;
           setState('waiting');
-          toast(`${G.castDist.toFixed(1)}m · ${ZONE_NAME[G.zone]}`, 1.6);
+          toast(`${G.castDist.toFixed(1)}m · ${ZONE_NAME[G.zone]} · ${curBait().icon} ${curBait().name}`, 1.6);
         }
       }
       break;
@@ -860,6 +892,7 @@ function update(dt) {
             Haptics.bite();
             sound.splash(0.35);
             fx.ripple(G.bobberPos, 1.0, 1.2);
+            useBait();
             setState('bite');
           }
         }
@@ -1230,7 +1263,7 @@ function updateHud(force) {
   $('rodName').textContent = RODS[save.rod].name;
   const L = locationById(save.loc);
   $('locName').textContent = `${L.icon} ${L.name} · ${SPOT.def.icon} ${SPOT.def.name}`;
-  $('tankBadge').textContent = save.tank.length ? save.tank.length : '';
+  $('tankBadge').textContent = tankTotal() ? tankTotal() : '';
   const on = sensorsOn();
   sensorDot.classList.toggle('on', on);
   sensorDot.title = on ? '모션 센서 사용 중' : '센서 없음 - 터치 조작';
@@ -1377,6 +1410,62 @@ function closePanel() {
 }
 $('btnDex').addEventListener('click', () => openPanel('panelDex'));
 $('btnShop').addEventListener('click', () => openPanel('panelShop'));
+
+// ================================================================ bait
+function canSwapBait() { return ['ready', 'walk', 'title'].includes(G.state); }
+function setBait(id) {
+  if (save.bait === id) return;
+  if (!canSwapBait()) { toast('찌를 거둔 뒤에 미끼를 바꿀 수 있어요', 1.8, 'warn'); return; }
+  save.bait = id;
+  persist(); sound.click(); Haptics.tick && Haptics.tick();
+  const b = curBait();
+  toast(`${b.icon} ${b.name}(으)로 바꿨어요 · ${b.good}`, 2);
+  updateBaitBtn(); renderBaitDrawer();
+  if (G.panel === 'panelShop') renderShop();
+}
+/** one bait is eaten every time a fish takes it */
+function useBait() {
+  const b = curBait();
+  if (b.id === 'worm' || b.reusable) return;
+  save.baits[b.id] = Math.max(0, (save.baits[b.id] || 0) - 1);
+  if (!save.baits[b.id]) { save.bait = 'worm'; G.baitOut = b; }
+  updateBaitBtn();
+}
+function updateBaitBtn() {
+  const b = curBait();
+  $('baitIcon').textContent = b.icon;
+  const left = baitLeft(b);
+  $('baitCount').textContent = left === Infinity ? '' : left;
+}
+function renderBaitDrawer() {
+  const d = $('baitList');
+  d.innerHTML = '';
+  for (const b of BAITS) {
+    if (!baitOwned(b)) continue;
+    const left = baitLeft(b);
+    const el = document.createElement('button');
+    el.className = 'baitItem' + (save.bait === b.id ? ' on' : '');
+    el.innerHTML = `<span class="bi">${b.icon}</span><span class="bn"><b>${b.name}</b><small>${left === Infinity ? (b.reusable ? '영구' : '무제한') : left + '개'} · ${b.good}</small></span>`;
+    el.onclick = () => { setBait(b.id); $('baitDrawer').classList.remove('show'); };
+    d.appendChild(el);
+  }
+  const more = document.createElement('button');
+  more.className = 'baitItem shopLink';
+  more.innerHTML = '<span class="bi">🛒</span><span class="bn"><b>상점에서 미끼 사기</b><small>떡밥·옥수수·크릴·플라이·생미끼·루어…</small></span>';
+  more.onclick = () => { $('baitDrawer').classList.remove('show'); openPanel('panelShop'); setTimeout(() => document.querySelectorAll('#shopList .shopHead')[0]?.scrollIntoView({ block: 'start' }), 50); };
+  d.appendChild(more);
+}
+$('baitBtn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const dr = $('baitDrawer');
+  if (dr.classList.contains('show')) { dr.classList.remove('show'); return; }
+  if (!canSwapBait()) { toast('찌를 거둔 뒤에 미끼를 바꿀 수 있어요', 1.8, 'warn'); return; }
+  renderBaitDrawer();
+  dr.classList.add('show');
+  sound.click();
+});
+document.addEventListener('pointerdown', (e) => { const dr = $('baitDrawer'); if (dr.classList.contains('show') && !dr.contains(e.target) && e.target.id !== 'baitBtn' && !$('baitBtn').contains(e.target)) dr.classList.remove('show'); });
+updateBaitBtn();
 $('btnSettings').addEventListener('click', () => openPanel('panelSettings'));
 $('btnMap').addEventListener('click', () => openPanel('panelMap'));
 
@@ -1610,12 +1699,12 @@ function renderDex() {
         const hours = sp.hours.map(([a, b]) => `${a}~${b}시`).join(', ');
         const where = sp.locs.map((l) => locationById(l).name).join(', ');
         if (log && log.best) {
-          showTooltipModal(tooltipHTML(log.best, sp, { img: thumbOf(sp), badge: '🏆 최고 기록', footer: `<div class="d4note">활동 시간 ${hours} · ${ZONE_NAME[sp.zone]} · 총 ${log.n}마리</div>` }));
+          showTooltipModal(tooltipHTML(log.best, sp, { img: thumbOf(sp), badge: '🏆 최고 기록', footer: `<div class="d4note">활동 시간 ${hours} · ${ZONE_NAME[sp.zone]} · 총 ${log.n}마리${favoriteBait(sp) ? ` · 좋아하는 미끼 ${favoriteBait(sp).icon} ${favoriteBait(sp).name}` : ''}</div>` }));
         } else if (log) {
           $('dexDetail').innerHTML = `<b style="color:${r.color}">${sp.name}</b> · ${sp.desc}<br><small>${where} · ${hours} · 최대 ${log.maxLen.toFixed(1)}cm</small>`;
         } else {
           const lg = LEGENDS.find((l) => l.fish === sp.id);
-          $('dexDetail').innerHTML = `<b>???</b> · <span style="color:${r.color}">${r.name}</span><br><small>힌트: ${where}의 ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${RODS[sp.minRod].name} 이상 권장)` : ''}${lg ? `<br>📍 실제 <b>${lg.name}</b> 근처에 가야만 나타난다. (🧭 전설 지도)` : ''}</small>`;
+          $('dexDetail').innerHTML = `<b>???</b> · <span style="color:${r.color}">${r.name}</span><br><small>힌트: ${where}의 ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${RODS[sp.minRod].name} 이상 권장)` : ''}${favoriteBait(sp) ? ` · ${favoriteBait(sp).icon} ${favoriteBait(sp).name}을(를) 좋아한다고 한다.` : ''}${lg ? `<br>📍 실제 <b>${lg.name}</b> 근처에 가야만 나타난다. (🧭 전설 지도)` : ''}</small>`;
         }
       });
       grid.appendChild(el);
@@ -1811,7 +1900,23 @@ function renderDecorBar() {
 $('btnDecor').addEventListener('click', () => { $('decorDrawer').classList.toggle('show'); renderDecorBar(); });
 
 function renderAquaList() {
-  $('aquaCount').textContent = `${save.tank.length} / ${TANK_MAX}`;
+  $('aquaCount').textContent = ''; // counts are on the tank tabs
+  const tabs = $('aquaTabs');
+  tabs.innerHTML = '';
+  save.tanks.forEach((t, i) => {
+    const b = document.createElement('button');
+    b.className = 'aquaTab' + (i === save.tankIdx ? ' on' : '') + (t.length >= TANK_CAP ? ' full' : '');
+    b.innerHTML = `어항 ${i + 1} <small>${t.length}/${TANK_CAP}</small>`;
+    b.onclick = () => { if (i === save.tankIdx) return; save.tankIdx = i; persist(); sound.plop(0.5); refreshAqua(); };
+    tabs.appendChild(b);
+  });
+  if (save.tanks.length < TANK_PRICES.length) {
+    const b = document.createElement('button');
+    b.className = 'aquaTab add';
+    b.innerHTML = `＋ 어항 추가 <small>💰 ${TANK_PRICES[save.tanks.length].toLocaleString()}</small>`;
+    b.onclick = () => buyTank();
+    tabs.appendChild(b);
+  }
   const list = $('aquaList');
   list.innerHTML = save.tank.length ? '' : '<div class="aquaEmpty">아직 어항이 비어 있어요. 물고기를 잡으면 "어항에 넣기"를 눌러보세요!</div>';
   save.tank.forEach((rec, i) => {
@@ -1834,6 +1939,19 @@ function showTankFish(i) {
     <button class="d4btn" id="tankRelease">🌊 방생하기</button></div>`);
   $('tankSell').onclick = () => { save.tank.splice(i, 1); save.coins += ap.value; persist(); sound.coin(); hideTooltipModal(); refreshAqua(); updateHud(true); };
   $('tankRelease').onclick = () => { save.tank.splice(i, 1); persist(); sound.splash(0.5); hideTooltipModal(); refreshAqua(); toast(`${sp.name}을(를) 놓아주었어요`, 1.6); };
+}
+function buyTank() {
+  const n = save.tanks.length;
+  if (n >= TANK_PRICES.length) return;
+  const price = TANK_PRICES[n];
+  if (save.coins < price) { toast(`코인이 부족해요 (💰 ${price.toLocaleString()} 필요)`, 1.8, 'bad'); return; }
+  save.coins -= price;
+  save.tanks.push([]);
+  if (G.panel === 'panelAqua') save.tankIdx = n;
+  persist(); sound.coin(); Haptics.catch(); updateHud(true);
+  toast(`🐠 어항 ${n + 1}을(를) 샀어요! 물고기 ${TANK_CAP}마리를 더 키울 수 있어요`, 2.2, 'good');
+  if (G.panel === 'panelAqua') refreshAqua();
+  if (G.panel === 'panelShop') renderShop();
 }
 function refreshAqua() {
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
@@ -1921,10 +2039,64 @@ function renderShop() {
     el.appendChild(btn);
     list.appendChild(el);
   }
+  const hb = document.createElement('h3');
+  hb.className = 'shopHead';
+  hb.textContent = '🪱 미끼';
+  list.appendChild(hb);
+  for (const b of BAITS) {
+    const eq = save.bait === b.id;
+    const left = baitLeft(b);
+    const el = document.createElement('div');
+    el.className = 'shopItem decorItem' + (eq ? ' equipped' : '');
+    el.innerHTML = `<div class="decorIcon">${b.icon}</div>
+      <div class="si"><b>${b.name}</b> <small class="tag">${b.id === 'worm' ? '무제한' : b.reusable ? (baitOwned(b) ? '보유' : '영구') : `보유 ${left}개`}</small><br><small>${b.desc}</small><br><small class="good">잘 무는 어종: ${b.good}</small></div>`;
+    const box = document.createElement('div');
+    box.className = 'btnCol';
+    if (b.price && !(b.reusable && baitOwned(b))) {
+      const buy = document.createElement('button');
+      buy.textContent = `💰 ${b.price.toLocaleString()}${b.reusable ? '' : ` · ${b.pack}개`}`;
+      buy.disabled = save.coins < b.price;
+      buy.onclick = () => {
+        if (save.coins < b.price) return;
+        save.coins -= b.price;
+        save.baits[b.id] = (save.baits[b.id] || 0) + (b.reusable ? 1 : b.pack);
+        if (canSwapBait()) save.bait = b.id;
+        persist(); renderShop(); updateHud(true); updateBaitBtn(); sound.coin(); Haptics.catch();
+        toast(`${b.icon} ${b.name}${b.reusable ? '' : ` ${b.pack}개`}를 샀어요${save.bait === b.id ? ' · 바로 끼웠어요' : ''}`, 2, 'good');
+      };
+      box.appendChild(buy);
+    }
+    if (baitOwned(b)) {
+      const use = document.createElement('button');
+      use.textContent = eq ? '사용 중' : '끼우기';
+      use.disabled = eq;
+      use.onclick = () => setBait(b.id);
+      box.appendChild(use);
+    }
+    el.appendChild(box);
+    list.appendChild(el);
+  }
   const h = document.createElement('h3');
   h.className = 'shopHead';
-  h.textContent = '🐠 어항 꾸미기';
+  h.textContent = '🐠 어항';
   list.appendChild(h);
+  {
+    const n = save.tanks.length, maxed = n >= TANK_PRICES.length;
+    const el = document.createElement('div');
+    el.className = 'shopItem decorItem';
+    el.innerHTML = `<div class="decorIcon">🐠</div>
+      <div class="si"><b>어항 추가</b> <small class="tag">보유 ${n}개</small><br><small>어항 하나에 물고기 ${TANK_CAP}마리까지 넣을 수 있어요. 어항 화면 위쪽 탭으로 바꿔 볼 수 있어요. (최대 ${TANK_PRICES.length}개)</small></div>`;
+    const btn = document.createElement('button');
+    btn.textContent = maxed ? '최대 보유' : `💰 ${TANK_PRICES[n].toLocaleString()}`;
+    btn.disabled = maxed || save.coins < TANK_PRICES[n];
+    btn.onclick = () => buyTank();
+    el.appendChild(btn);
+    list.appendChild(el);
+  }
+  const h2 = document.createElement('h3');
+  h2.className = 'shopHead';
+  h2.textContent = '🎨 어항 꾸미기';
+  list.appendChild(h2);
   for (const d of DECOR) {
     const owned = save.decorOwned.includes(d.id);
     const el = document.createElement('div');
@@ -2064,6 +2236,7 @@ requestAnimationFrame(frame);
 // debugging / automated testing hooks
 let pickSpeciesOverride = null;
 window.__debug = {
+  curBait, useBait, setBait, setState: (s) => setState(s),
   look,
   moveSpot: (id) => moveSpot(id),
   get spot() { return SPOT; },
