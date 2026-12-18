@@ -67,6 +67,27 @@ export const LOCATIONS = [
   },
 ];
 
+// The hidden spot: not on the map. It opens for a few minutes when the material recipe is used.
+export const HIDDEN_LOC = {
+  id: 'hidden', name: '차원의 소용돌이 연못', icon: '🌀', price: 0, water: 'fresh', hidden: true,
+  desc: '지도 조각에 그려진, 세상 어디에도 없는 연못. 모든 물의 물고기가 몰려들어 던지자마자 문다. 소용돌이는 잠깐만 열린다.',
+  card: 'linear-gradient(160deg,#7a3ac0,#3a1a7a 55%,#120a30)',
+  basin: { cx: 0, cz: -48, rx: 60, rz: 46, depth: 7, shoreRise: 18, mtn: 90, mtnStart: 0.35, noise: 0.15 },
+  palette: { deep: '#1a1030', mud: '#3a2a4a', sand: '#c8b0d8', grass: '#3a6a5a', grass2: '#6a5a9a', rock: '#5a4a7a', snow: '#f0e8ff', snowLine: 46 },
+  trees: { count: 700, pine: 0.35, autumn: 0.55, snowy: false },
+  reeds: true, lilies: true, pier: 'wood',
+  waterTint: { deep: '#2a0f5a', shal: '#7a3ab0' }, calm: 0.7, fog: [50, 620], skyTint: '#e8c0ff',
+  spots: [
+    { id: 'pier', kind: 'pier', name: '소용돌이 잔교', icon: '🌀', desc: '빛나는 수정 사이로 뻗은 잔교.' },
+  ],
+  extras: ['rocks', 'crystals', 'motes'],
+};
+
+// where synthesized creatures "come from" (dex group, card habitat line)
+export const SPECIAL_LOC = { id: 'special', name: '합성 실험실', icon: '🧪', desc: '레시피와 물고기, 재료로 만들어 낸 특이종.' };
+
 export function locationById(id) {
+  if (id === 'hidden') return HIDDEN_LOC;
+  if (id === 'special') return SPECIAL_LOC;
   return LOCATIONS.find((l) => l.id === id) || LOCATIONS[0];
 }

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { World, CAMERA_POS, terrainHeight, lakeE, QUALITY } from './world.js';
-import { LOCATIONS, locationById } from './locations.js';
+import { World, CAMERA_POS, terrainHeight, lakeE, QUALITY, softCircleTexture } from './world.js';
+import { LOCATIONS, HIDDEN_LOC, SPECIAL_LOC, locationById } from './locations.js';
+import { RECIPES, recipeById, RECIPE_CHANCE } from './alchemy.js';
+import { MATERIALS, PORTAL_RECIPE, PORTAL_SECONDS, matById, matChance, pickMaterial, recipeReady } from './materials.js';
 import { rollAffixes, appraise, tooltipHTML, fmtWeight } from './affixes.js';
 import { Aquarium } from './aquarium.js';
 import { SPECIES, RODS, RARITY, isActiveHour, rodTier } from './fishdata.js';
@@ -32,7 +34,7 @@ function defaultSave() {
   return {
     coins: TEST_COINS, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
     loc: 'lake', unlocked: ['lake'], tanks: [[]], tankIdx: 0, spot: {}, spotsOwned: [], walkPos: {}, decorOwned: [], tankDecor: [[]],
-    bait: 'worm', baits: {}, char: defaultChar(),
+    bait: 'worm', baits: {}, char: defaultChar(), mats: {}, hidden: null, hiddenVisits: 0, recipes: [],
     settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium' },
   };
 }
@@ -125,6 +127,11 @@ resize();
 // aquariums: each holds TANK_CAP fish; more tanks are bought in the shop
 const TANK_CAP = 8;
 const TANK_PRICES = [0, 3000, 8000, 20000, 50000]; // price of the n-th tank (5 at most)
+// the hidden spot only exists while its vortex is open (also after the app was closed)
+if (save.hidden && !(save.hidden.until > Date.now())) { if (save.loc === 'hidden') save.loc = save.hidden.from || 'lake'; save.hidden = null; }
+if (save.loc === 'hidden' && !save.hidden) save.loc = 'lake';
+const inHidden = () => save.loc === 'hidden';
+const portalLeft = () => (save.hidden ? Math.max(0, (save.hidden.until - Date.now()) / 1000) : 0);
 let world = new World(scene, locationById(save.loc), renderer, QNAME);
 // current fishing point inside the location; game logic works in the angler's own frame
 let SPOT = null;
@@ -367,7 +374,7 @@ function randomLength(sp, bias = 1.7) {
   return sp.len[0] + (sp.len[1] - sp.len[0]) * Math.pow(Math.random(), bias);
 }
 
-function localSpecies() { return SPECIES.filter((s) => s.locs.includes(save.loc)); }
+function localSpecies() { return inHidden() ? SPECIES.filter((s) => !LEGEND_FISH.has(s.id) && !s.special) : SPECIES.filter((s) => s.locs.includes(save.loc)); }
 const ambient = [];
 function addAmbient() {
   const sp = weightedPick(localSpecies(), (s) => (LEGEND_FISH.has(s.id) && !(legendHere() && legendHere().fish === s.id) ? 0 : 1) * Math.pow(RARITY[s.rarity].weight, 0.75) * (isActiveHour(s, world.hour) ? 1 : 0.3));
@@ -542,8 +549,10 @@ function pickSpecies() {
   const hour = world.hour;
   return weightedPick(localSpecies(), (sp) => {
     let w = RARITY[sp.rarity].weight;
-    w *= isActiveHour(sp, hour) ? 1 : 0.1;
-    w *= sp.zone === (G.fishZone || G.zone) ? 1.9 : 0.65;
+    const HID = inHidden(); // the vortex pond: every water's fish, any hour, any depth
+    w *= HID || isActiveHour(sp, hour) ? 1 : 0.1;
+    w *= HID ? 1 : sp.zone === (G.fishZone || G.zone) ? 1.9 : 0.65;
+    if (HID) { if (sp.locs.includes('hidden')) w *= 6; if (sp.rarity >= 2) w *= 2.2; }
     const B = SPOT.def.bonus || {};
     if (B.rare && sp.rarity >= 3) w *= B.rare;
     // legendary fish only bite where the player really is (GPS)
@@ -570,7 +579,8 @@ function spawnBiter() {
   let start = null;
   for (let i = 0; i < 12; i++) {
     const a = Math.random() * Math.PI * 2;
-    const x = G.target.x + Math.cos(a) * 7, z = G.target.z + Math.sin(a) * 7;
+    const R = inHidden() ? 2.5 : 7;
+    const x = G.target.x + Math.cos(a) * R, z = G.target.z + Math.sin(a) * R;
     if (terrainHeight(x, z) < -1.4) { start = new THREE.Vector3(x, -1.4, z); break; }
   }
   if (!start) { const [ax, az] = spotDir(G.aim); start = new THREE.Vector3(G.target.x + ax * 5, -1.2, G.target.z + az * 5); }
@@ -613,6 +623,7 @@ function hookSet(strength) {
     maxDist: 0,
   };
   G.fight.maxDist = G.fight.dist + 25;
+  if (inHidden()) G.fight.stamina = 0.35; // vortex fish come in already half tired
   Haptics.hookSet();
   sound.splash(0.8);
   fx.splash(G.bobberPos, 0.8, 50);
@@ -658,6 +669,7 @@ function startLanding() {
     best: !prev || isRecord || !prev.best ? rec : prev.best,
   };
   save.total++;
+  if (inHidden() && save.hidden) save.hidden.caught = (save.hidden.caught || 0) + 1;
   const xp = catchXP(sp, rec, isNew);
   const lvBefore = save.char.level;
   const ups = addXP(save.char, xp);
@@ -882,7 +894,7 @@ function update(dt) {
           fx.splash(G.target, 0.5, 30);
           sound.splash(0.5);
           Haptics.land();
-          G.waitT = rand(2.5, 7.5) * (0.85 + Math.random() * 0.3) * curBait().speed / (1 + 0.03 * ST('sen'));
+          G.waitT = inHidden() ? rand(0.2, 0.7) : rand(2.5, 7.5) * (0.85 + Math.random() * 0.3) * curBait().speed / (1 + 0.03 * ST('sen'));
           G.bobberDip = 0;
           setState('waiting');
           toast(`${G.castDist.toFixed(1)}m · ${ZONE_NAME[G.zone]} · ${curBait().icon} ${curBait().name}`, 1.6);
@@ -900,16 +912,16 @@ function update(dt) {
       if (G.state === 'waiting') {
         prompt('찌를 지켜보세요… 🎐<br><small>입질(진동)이 오면 참았다가, 찌가 쑥 들어갈 때 챔질! · 드래그로 풍경 감상</small>');
         G.waitT -= dt;
-        if (G.waitT <= 0) spawnBiter();
+        if (G.waitT <= 0) { if (!inHidden() && !pickSpeciesOverride && (G.forceSnag || Math.random() < matChance(ST('luk')))) startSnag(); else spawnBiter(); }
       } else if (G.state === 'approach') {
         const f = G.fish;
         const tgt = biterMouthTarget(f);
-        const d = steerFish(f, tgt, Math.max(0.25, Math.min(1.0, G.fish.data.speed * 0.8)), dt, 1.8);
+        const d = steerFish(f, tgt, Math.max(0.25, Math.min(1.0, G.fish.data.speed * 0.8)) * (inHidden() ? 2.5 : 1), dt, inHidden() ? 4 : 1.8);
         f.group.position.y += (tgt.y - f.group.position.y) * Math.min(1, dt * 0.8);
         animateSwim(f, dt, 0.6, 0.05);
         if (d < 0.35 || G.t > 9) {
-          G.nibbles = 1 + Math.floor(Math.random() * 3);
-          G.nibbleT = rand(0.5, 1.2);
+          G.nibbles = inHidden() ? 0 : 1 + Math.floor(Math.random() * 3);
+          G.nibbleT = inHidden() ? 0.15 : rand(0.5, 1.2);
           setState('nibble');
         }
       } else {
@@ -928,7 +940,7 @@ function update(dt) {
             f.group.position.x += Math.cos(f.data.heading) * 0.06;
             f.group.position.z -= Math.sin(f.data.heading) * 0.06;
           } else {
-            G.biteWindow = (0.5 + 0.75 * (1 - f.sp.wary) + (sens ? 0 : 0.35)) * (1 + 0.04 * ST('sen'));
+            G.biteWindow = (0.5 + 0.75 * (1 - f.sp.wary) + (sens ? 0 : 0.35)) * (1 + 0.04 * ST('sen')) * (inHidden() ? 1.5 : 1);
             Haptics.bite();
             sound.splash(0.35);
             fx.ripple(G.bobberPos, 1.0, 1.2);
@@ -957,6 +969,30 @@ function update(dt) {
     }
 
     case 'fight': updateFight(dt, swing); break;
+
+    case 'snag': {
+      prompt('찌가 스르르… 잠긴다. 물고기는 아닌데? <b>챔질!</b>');
+      if (swing > 0) { startHaul(); break; }
+      if (G.t > 3.2) fail('걸려 있던 무언가가 빠져나갔다…');
+      break;
+    }
+    case 'haul': {
+      const u = clamp(G.t / 1.5, 0, 1);
+      const e = u * u * (3 - 2 * u);
+      const hang = V3().copy(rod.tip).add(tmpV.set(0, -0.55, 0));
+      G.bobberPos.lerpVectors(G.retrieveStart, hang, e);
+      G.bobberPos.y += Math.sin(Math.PI * e) * 1.2;
+      G.rodElevT = 0.95;
+      if (Math.random() < dt * 18) sound.click(0.05);
+      prompt('무언가를 끌어올리는 중…');
+      if (u >= 1) { setState('matShow'); showMatCard(); }
+      break;
+    }
+    case 'matShow':
+      G.bobberPos.copy(rod.tip).add(tmpV.set(0, -0.55, 0));
+      G.rodElevT = 0.95;
+      prompt('');
+      break;
 
     case 'landing': {
       const f = G.fish, L = G.landing;
@@ -1100,6 +1136,7 @@ function updateFight(dt, swing) {
   if (SK && SK.id === 'reel') { lineIn = rd.reel * 2.5 * dt; lineOut *= 0.2; F.stamina -= dt * 0.12 / sp.stamina; }
   if (SK && SK.id === 'tide') { lineIn *= 1.8; lineOut *= 0.5; }
   if (SK && SK.id === 'phoenix') lineIn *= 1.5;
+  if (inHidden()) { lineIn *= 2; lineOut *= 0.6; } // the vortex current pulls fish towards the angler
   F.dist = clamp(F.dist + lineOut - lineIn, 0, 75);
   F.ang += F.lateral * 0.2 * sp.speed * dt * (1 - 0.6 * Math.max(counter, 0));
   if (counter > 0) F.ang -= Math.sign(F.ang) * 0.04 * counter * dt;
@@ -1245,7 +1282,7 @@ function updateRodAndLine(dt) {
   let tension = 0.1;
   let bend = 0.03;
   const st = G.state;
-  if (st === 'ready' || st === 'walk' || st === 'charging' || st === 'title' || (st === 'casting' && !G.released)) {
+  if (st === 'ready' || st === 'walk' || st === 'charging' || st === 'title' || st === 'matShow' || (st === 'casting' && !G.released)) {
     G.bobberPos.copy(rod.tip).add(tmpV.set(0, -0.55, 0));
     end = G.bobberPos;
   } else if (st === 'fight' || st === 'landing' || st === 'legendLanding' || st === 'showcase') {
@@ -1255,11 +1292,12 @@ function updateRodAndLine(dt) {
   } else {
     end = G.bobberPos;
     if (st === 'bite') { bend = 0.15; tension = 0.6; }
+    if (st === 'haul') { bend = 0.22; tension = 0.6; }
   }
 
   // bobber floating on the water
-  if (['waiting', 'approach', 'nibble', 'bite', 'fight'].includes(st)) {
-    G.bobberDip += ((st === 'bite' ? -0.4 : 0) - G.bobberDip) * Math.min(1, dt * (st === 'bite' ? 10 : 6));
+  if (['waiting', 'approach', 'nibble', 'bite', 'fight', 'snag'].includes(st)) {
+    G.bobberDip += ((st === 'bite' ? -0.4 : st === 'snag' ? -0.22 : 0) - G.bobberDip) * Math.min(1, dt * (st === 'bite' ? 10 : st === 'snag' ? 1.2 : 6));
     const wy = world.waterHeight(G.bobberPos.x, G.bobberPos.z);
     G.bobberPos.y = wy - 0.03 + G.bobberDip + Math.sin(world.time * 2.1) * 0.006;
     if (st === 'bite') {
@@ -1267,6 +1305,11 @@ function updateRodAndLine(dt) {
     }
   }
   bobber.group.visible = st !== 'title' && st !== 'landing' && st !== 'legendLanding' && st !== 'showcase';
+  if (matObj) {
+    matObj.position.copy(G.bobberPos).add(tmpV.set(0, -0.22, 0));
+    matObj.rotation.y += dt * 2.2;
+    matObj.children[1].material.opacity = 0.7 + Math.sin(world.time * 5) * 0.25;
+  }
   bobber.group.position.copy(G.bobberPos);
   const dCam = G.bobberPos.distanceTo(camera.position);
   bobber.group.scale.setScalar(1 + Math.max(0, dCam - 3) * 0.15);
@@ -1345,7 +1388,7 @@ function updateActionButton() {
   else if (st === 'walk') { label = '여기서<br>낚시'; b.className = 'walk'; }
   else if (st === 'charging') label = '놓기!';
   else if (st === 'waiting' || st === 'approach' || st === 'nibble') label = '회수';
-  else if (st === 'bite') { label = '챔질!'; b.className = 'hot'; }
+  else if (st === 'bite' || st === 'snag') { label = '챔질!'; b.className = 'hot'; }
   else if (st === 'fight') { label = '릴 감기'; b.className = 'reel'; }
   else b.className = 'hidden';
   b.innerHTML = label;
@@ -1363,6 +1406,7 @@ actionBtn.addEventListener('pointerdown', (e) => {
     if (st !== 'waiting') { fail('물고기가 놀라 도망갔다'); return; }
     startRetrieve();
   } else if (st === 'bite') hookSet(5);
+  else if (st === 'snag') startHaul();
   else if (st === 'fight') G.reelHeld = true;
 });
 const releaseAction = () => {
@@ -1467,6 +1511,7 @@ function openPanel(id) {
   if (id === 'panelLegend') renderLegend();
   if (id === 'panelSpot') renderSpots();
   if (id === 'panelChar') renderChar();
+  if (id === 'panelLab') renderLab();
   sound.click(0.08, 1800);
 }
 function closePanel() {
@@ -1748,6 +1793,14 @@ function renderInventory() {
     el.onclick = () => { setBait(b.id); renderInventory(); };
     d.appendChild(el);
   }
+  hd('🌀 재료');
+  d.appendChild(recipeBox(true));
+  const lab = document.createElement('button');
+  lab.className = 'baitItem labLink';
+  const can = RECIPES.filter((r) => save.recipes.includes(r.id) && craftable(r)).length;
+  lab.innerHTML = `<span class="bi">🧪</span><span class="bn"><b>합성 — 특이종 만들기${can ? ` <em class="labCan">${can}개 가능!</em>` : ''}</b><small>레시피 ${save.recipes.length}/${RECIPES.length} · 잡은 물고기 + 재료로 인어 같은 특이종을 만들어요</small></span>`;
+  lab.onclick = () => { $('invDrawer').classList.remove('show'); openPanel('panelLab'); };
+  d.appendChild(lab);
   const more = document.createElement('button');
   more.className = 'baitItem shopLink';
   const next = RODS.filter((r) => !save.owned.includes(r.id)).sort((a, b) => a.lv - b.lv)[0];
@@ -1769,6 +1822,269 @@ $('rodChip').addEventListener('click', (e) => { e.stopPropagation(); toggleInven
 window.addEventListener('keydown', (e) => { if ((e.key === 'i' || e.key === 'I') && canSwapBait() && !G.panel) toggleInventory(); });
 document.addEventListener('pointerdown', (e) => { const dr = $('invDrawer'); if (dr.classList.contains('show') && !dr.contains(e.target) && !$('invBtn').contains(e.target) && !$('rodChip').contains(e.target)) dr.classList.remove('show'); });
 updateInvBtn();
+
+// ============================================ materials & the hidden vortex pond
+let matObj = null, closingPortal = false;
+function makeMatModel(m) {
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.08, 1), new THREE.MeshStandardMaterial({ color: m.color, emissive: m.color, emissiveIntensity: 1.1, roughness: 0.2, metalness: 0.3, flatShading: true }));
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softCircleTexture(), color: m.color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  glow.scale.setScalar(0.55);
+  g.add(core, glow);
+  return g;
+}
+function dropMatObj() {
+  if (!matObj) return;
+  scene.remove(matObj);
+  matObj.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  matObj = null;
+}
+function startSnag() {
+  G.forceSnag = false;
+  G.mat = pickMaterial(save.loc);
+  // sometimes it is a recipe scroll the angler has not found yet
+  const unknown = RECIPES.filter((r) => !save.recipes.includes(r.id));
+  if (unknown.length && (G.forceRecipe || Math.random() < RECIPE_CHANCE)) G.mat = { ...unknown[Math.floor(Math.random() * unknown.length)], isRecipe: true };
+  G.forceRecipe = false;
+  G.bobberDip = 0;
+  setState('snag');
+  Haptics.pattern([[400, 90], [80, 0], [300, 70]]);
+  sound.plop(0.4);
+  fx.ripple(G.bobberPos, 0.8, 1.6);
+}
+function startHaul() {
+  G.retrieveStart.copy(G.bobberPos);
+  dropMatObj();
+  matObj = makeMatModel(G.mat);
+  scene.add(matObj);
+  fx.splash(G.bobberPos, 0.6, 40);
+  sound.splash(0.5);
+  Haptics.hookSet();
+  setState('haul');
+}
+/** recipe progress: needed materials with counts, and the open / re-enter button */
+function recipeBox(inInv) {
+  const box = document.createElement('div');
+  box.className = 'recipe';
+  const ready = recipeReady(save.mats);
+  const open = portalLeft() > 0;
+  box.innerHTML = `<div class="rcTitle">🌀 차원의 소용돌이 <small>${open ? `열려 있음 · ${fmtLeft(portalLeft())} 남음` : `재료를 모으면 히든 낚시터가 ${PORTAL_SECONDS / 60}분 동안 열려요`}</small></div>
+    <div class="rcRow">${Object.entries(PORTAL_RECIPE).map(([id, n]) => {
+      const m = matById(id), have = save.mats[id] || 0;
+      return `<span class="rcMat ${have >= n ? 'ok' : ''}" title="${m.desc}" style="--mc:${m.color}"><i>${m.icon}</i><b>${m.name}</b><em>${Math.min(have, 99)}/${n}</em></span>`;
+    }).join('')}</div>
+    <div class="rcHint">${MATERIALS.map((m) => `${m.icon} ${m.locs.length >= 4 ? '모든 곳' : m.locs.map((l) => locationById(l).name).join('·')}`).join(' · ')} — 찌가 <b>스르르 잠기면</b> 재료가 걸린 거예요</div>`;
+  const row = document.createElement('div');
+  row.className = 'rcBtns';
+  const b = document.createElement('button');
+  b.className = 'rcGo';
+  if (open && !inHidden()) { b.textContent = `🌀 다시 들어가기 (${fmtLeft(portalLeft())})`; b.onclick = () => { $('invDrawer').classList.remove('show'); enterPortal(); }; }
+  else if (open) { b.textContent = '🌀 지금 여기 있어요'; b.disabled = true; }
+  else { b.textContent = ready ? '🌀 소용돌이 열기!' : '🔒 재료 부족'; b.disabled = !ready; b.onclick = () => { $('invDrawer').classList.remove('show'); hideMatCard(); openPortal(); }; }
+  if (ready && !open) b.classList.add('ready');
+  row.appendChild(b);
+  if (inInv) {
+    const dev = document.createElement('button');
+    dev.className = 'devBtn';
+    dev.textContent = '🛠 개발용: 재료 채우기';
+    dev.onclick = () => { for (const [id, n] of Object.entries(PORTAL_RECIPE)) save.mats[id] = Math.max(save.mats[id] || 0, n); persist(); renderInventory(); };
+    row.appendChild(dev);
+  }
+  box.appendChild(row);
+  return box;
+}
+const fmtLeft = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+function showMatCard() {
+  const m = G.mat;
+  if (m.isRecipe) { showRecipeCard(m); return; }
+  save.mats[m.id] = (save.mats[m.id] || 0) + 1;
+  persist();
+  const el = $('matCard');
+  el.innerHTML = `<div class="mcTop">✨ 재료 획득!</div><div class="mcIcon" style="--mc:${m.color}">${m.icon}</div>
+    <div class="mcName" style="color:${m.color}">${m.name}</div><div class="mcDesc">${m.desc}</div><div class="mcHave">보유 ${save.mats[m.id]}개</div>`;
+  el.appendChild(recipeBox(false));
+  const ok = document.createElement('button');
+  ok.className = 'mcOk';
+  ok.textContent = '확인';
+  ok.onclick = () => hideMatCard();
+  el.appendChild(ok);
+  el.classList.add('show');
+  sound.coin();
+  Haptics.pattern([[60, 150], [60, 0], [120, 200]]);
+  if (recipeReady(save.mats) && !portalLeft()) setTimeout(() => toast('🌀 재료가 모두 모였어요! 소용돌이를 열 수 있어요', 2.6, 'good'), 400);
+}
+function hideMatCard() {
+  if (!$('matCard').classList.contains('show')) return;
+  $('matCard').classList.remove('show');
+  dropMatObj();
+  if (G.state === 'matShow') setState('ready');
+}
+function openPortal() {
+  if (!recipeReady(save.mats)) { toast('재료가 부족해요', 1.6, 'warn'); return; }
+  if (!['ready', 'walk', 'title'].includes(G.state)) { toast('찌를 거둔 뒤에 열 수 있어요', 1.8, 'warn'); return; }
+  for (const [id, n] of Object.entries(PORTAL_RECIPE)) save.mats[id] -= n;
+  save.hidden = { until: Date.now() + PORTAL_SECONDS * 1000, from: save.loc, caught: 0 };
+  save.hiddenVisits = (save.hiddenVisits || 0) + 1;
+  persist();
+  sound.legendTitle();
+  Haptics.pattern([[80, 120], [40, 0], [120, 180], [40, 0], [300, 255]]);
+  travel('hidden', '🌀 차원의 소용돌이가 열린다…', true);
+}
+function enterPortal() {
+  if (!(portalLeft() > 0)) return;
+  travel('hidden', '🌀 소용돌이 속으로…', true);
+}
+function updatePortal() {
+  const chip = $('portalChip');
+  if (!save.hidden) { chip.className = ''; return; }
+  const left = portalLeft();
+  if (left <= 0) {
+    if (!inHidden()) { save.hidden = null; persist(); chip.className = ''; toast('🌀 차원의 소용돌이가 닫혔어요', 2.4); return; }
+    if (['ready', 'walk', 'waiting', 'title'].includes(G.state) && !G.panel && !closingPortal) closePortalNow();
+    else chip.innerHTML = '⏳ 소용돌이가 닫히는 중… <b>마지막 한 마리!</b>';
+    chip.className = 'show warn';
+    return;
+  }
+  chip.className = 'show' + (left < 30 ? ' warn' : '') + (inHidden() ? '' : ' away');
+  chip.innerHTML = inHidden() ? `🌀 <b>${fmtLeft(left)}</b> · ${save.hidden.caught || 0}마리` : `🌀 소용돌이 <b>${fmtLeft(left)}</b> · 다시 들어가기`;
+}
+function closePortalNow() {
+  closingPortal = true;
+  const from = save.hidden.from || 'lake', n = save.hidden.caught || 0;
+  save.hidden = null;
+  dropMatObj();
+  travel(from, '🌀 소용돌이가 닫힌다…', true, `🌀 소용돌이가 닫혔어요 · 이번에 ${n}마리를 낚았어요!`);
+  setTimeout(() => { closingPortal = false; }, 2400);
+}
+$('portalChip').addEventListener('click', () => { if (!inHidden() && portalLeft() > 0) enterPortal(); });
+function hiddenMapItem() {
+  const H = HIDDEN_LOC;
+  const el = document.createElement('div');
+  const open = portalLeft() > 0;
+  const known = save.hiddenVisits > 0;
+  const sps = SPECIES.filter((s) => s.locs.includes('hidden'));
+  el.className = 'mapItem hiddenItem' + (inHidden() ? ' here' : '') + (open ? '' : ' locked');
+  el.style.background = H.card;
+  el.innerHTML = `<div class="mi">${known ? H.icon : '❔'}</div>
+    <div class="mt"><b>${known ? H.name : '??? 히든 낚시터'}</b>${inHidden() ? ' <span class="tag">현재 위치</span>' : open ? ` <span class="tag">열림 · ${fmtLeft(portalLeft())}</span>` : ''}<br>
+    <small>${known ? H.desc : '지도에 없는 낚시터. 물속에서 건진 신비한 재료를 모으면 길이 열린다는 소문이 있다…'}</small>
+    <div class="mf">🐟 전용 어종 ${sps.filter((s) => save.log[s.id]).length} / ${sps.length} · 모든 장소의 물고기 · ⚡ 던지자마자 입질</div></div>`;
+  el.querySelector('.mt').appendChild(recipeBox(false));
+  el.querySelector('.rcBtns').remove();
+  const btn = document.createElement('button');
+  if (inHidden()) { btn.textContent = '낚시 중'; btn.disabled = true; }
+  else if (open) { btn.textContent = '🌀 들어가기'; btn.onclick = enterPortal; }
+  else { btn.textContent = recipeReady(save.mats) ? '🌀 열기' : '🔒'; btn.disabled = !recipeReady(save.mats); btn.onclick = openPortal; }
+  el.appendChild(btn);
+  return el;
+}
+
+// ============================================================ synthesis lab
+/** the smallest fish of a species kept in any tank: [tank, index] */
+function findTankFish(id) {
+  let best = null;
+  save.tanks.forEach((t, ti) => t.forEach((r, i) => { if (r.id === id && (!best || r.len < save.tanks[best[0]][best[1]].len)) best = [ti, i]; }));
+  return best;
+}
+const spName = (id) => (SPECIES.find((s) => s.id === id) || {}).name || id;
+function craftable(r) {
+  return r.fish.every((id) => findTankFish(id)) && Object.entries(r.mats).every(([id, n]) => (save.mats[id] || 0) >= n);
+}
+function labReqHTML(r) {
+  const fish = r.fish.map((id) => { const ok = !!findTankFish(id); const known = !!save.log[id]; return `<span class="rcMat ${ok ? 'ok' : ''}" style="--mc:#6fd0ff"><i>🐟</i><b>${spName(id)}</b><em>${ok ? '✓' : known ? '어항에 없음' : '미발견'}</em></span>`; }).join('');
+  const mats = Object.entries(r.mats).map(([id, n]) => { const m = matById(id), have = save.mats[id] || 0; return `<span class="rcMat ${have >= n ? 'ok' : ''}" style="--mc:${m.color}"><i>${m.icon}</i><b>${m.name}</b><em>${Math.min(have, 99)}/${n}</em></span>`; }).join('');
+  return `<div class="rcRow">${fish}</div><div class="rcRow">${mats}</div>`;
+}
+function showRecipeCard(r) {
+  if (!save.recipes.includes(r.id)) save.recipes.push(r.id);
+  persist();
+  const sp = SPECIES.find((s) => s.id === r.result);
+  const el = $('matCard');
+  el.innerHTML = `<div class="mcTop">📜 레시피 습득!</div><div class="mcIcon" style="--mc:${r.color}">📜</div>
+    <div class="mcName" style="color:${r.color}">${r.name}</div><div class="mcDesc">${r.desc}</div>
+    <div class="recipe"><div class="rcTitle">🧪 ${sp.name} 만들기 <small>어항에 있는 물고기 3종 + 재료 (합성하면 사라져요)</small></div>${labReqHTML(r)}</div>`;
+  const row = document.createElement('div');
+  row.className = 'mcRow';
+  const go = document.createElement('button');
+  go.className = 'mcOk mcLab';
+  go.textContent = '🧪 합성 보러 가기';
+  go.onclick = () => { hideMatCard(); openPanel('panelLab'); };
+  const ok = document.createElement('button');
+  ok.className = 'mcOk';
+  ok.textContent = '확인';
+  ok.onclick = () => hideMatCard();
+  row.append(go, ok);
+  el.appendChild(row);
+  el.classList.add('show');
+  sound.legendTitle();
+  Haptics.pattern([[60, 150], [60, 0], [60, 200], [60, 0], [200, 255]]);
+}
+function renderLab() {
+  const list = $('labList');
+  list.innerHTML = '';
+  for (const r of RECIPES) {
+    const sp = SPECIES.find((s) => s.id === r.result);
+    const known = save.recipes.includes(r.id);
+    const made = save.log[sp.id];
+    const el = document.createElement('div');
+    el.className = 'labItem' + (known ? '' : ' unknown');
+    el.style.setProperty('--rc', RARITY[sp.rarity].color);
+    if (!known) {
+      el.innerHTML = `<div class="labPic"><span>❔</span></div><div class="labTxt"><b>??? 레시피</b><br><small>찌가 스르르 잠길 때 건지는 <b>📜 레시피 두루마리</b>를 찾으면 만드는 법을 알 수 있어요.</small></div>`;
+      list.appendChild(el);
+      continue;
+    }
+    el.innerHTML = `<div class="labPic"><img src="${thumbOf(sp)}" alt="">${made ? `<em>${made.n}마리 만듦</em>` : ''}</div>
+      <div class="labTxt"><b style="color:${RARITY[sp.rarity].color}">${sp.name}</b> <small class="lvTag">${RARITY[sp.rarity].name}</small><br><small>${r.desc}</small>${labReqHTML(r)}</div>`;
+    const b = document.createElement('button');
+    const ok = craftable(r);
+    b.className = 'labGo' + (ok ? ' ready' : '');
+    b.innerHTML = ok ? '🧪 합성!' : '재료 부족';
+    b.disabled = !ok;
+    b.onclick = () => craft(r);
+    el.appendChild(b);
+    list.appendChild(el);
+  }
+  const tip = document.createElement('div');
+  tip.className = 'labTip';
+  tip.innerHTML = '💡 필요한 물고기는 <b>🐠 어항</b>에 넣어 둔 것에서 가져가요 (가장 작은 개체부터). 재료는 찌가 스르르 잠길 때 건질 수 있어요.';
+  list.appendChild(tip);
+}
+function craft(r) {
+  if (!craftable(r)) return;
+  const sp = SPECIES.find((s) => s.id === r.result);
+  // use up the fish (smallest of each species) and the materials
+  for (const id of r.fish) { const [ti, i] = findTankFish(id); save.tanks[ti].splice(i, 1); }
+  for (const [id, n] of Object.entries(r.mats)) save.mats[id] -= n;
+  const len = randomLength(sp, 1.2);
+  const { affixes, ancient } = rollAffixes(sp);
+  const rec = { id: sp.id, len, affixes, ancient, loc: 'special', hour: world.hour, t: Date.now(), crafted: true };
+  const prev = save.log[sp.id];
+  save.log[sp.id] = { n: (prev ? prev.n : 0) + 1, maxLen: Math.max(prev ? prev.maxLen : 0, len), maxW: Math.max(prev ? prev.maxW : 0, fishWeightG(sp, len)), best: !prev || len > prev.maxLen ? rec : prev.best };
+  const xp = catchXP(sp, rec, !prev);
+  const ups = addXP(save.char, xp);
+  persist();
+  closePanel();
+  // a short synthesis flash, then the creature's card
+  const fade = $('fade');
+  $('fadeText').textContent = `🧪 ${r.fish.map(spName).join(' + ')} …`;
+  fade.classList.add('portal', 'lab', 'show');
+  sound.legendTitle();
+  Haptics.pattern([[60, 120], [40, 0], [60, 160], [40, 0], [60, 200], [40, 0], [300, 255]]);
+  setTimeout(() => { $('fadeText').textContent = `✨ ${sp.name} 탄생!`; sound.fanfare(sp.rarity + 1); }, 1300);
+  setTimeout(() => {
+    fade.classList.remove('show', 'lab');
+    const ap = appraise(rec, sp);
+    const ti = tankWithRoom();
+    showTooltipModal(tooltipHTML(rec, sp, { badge: `🧪 합성 성공! ${!prev ? '· 🆕 새로운 특이종' : ''}`, img: thumbOf(sp) }) +
+      `<div class="xpStrip">✨ 경험치 <b>+${xp}</b>${ups ? ` · <em>레벨 업! Lv.${save.char.level}</em>` : ''}</div>`, `<div class="d4btns">
+      <button class="d4btn" id="labKeep" ${ti < 0 ? 'disabled' : ''}>🐠 ${ti < 0 ? '어항이 가득 찼어요' : `어항${save.tanks.length > 1 ? ' ' + (ti + 1) : ''}에 넣기`}</button>
+      <button class="d4btn gold" id="labSell">판매 <b>+${ap.value.toLocaleString()}</b></button></div>`);
+    $('labKeep').onclick = () => { const t = tankWithRoom(); if (t < 0) return; save.tanks[t].push(rec); persist(); sound.plop(1); hideTooltipModal(); setTimeout(warmAquarium, 2000); toast(`🐠 ${sp.name}을(를) 어항${save.tanks.length > 1 ? ' ' + (t + 1) : ''}에 넣었어요`, 2, 'good'); if (ups) showLevelUp(ups); };
+    $('labSell').onclick = () => { save.coins += ap.value; persist(); sound.coin(); hideTooltipModal(); updateHud(true); if (ups) showLevelUp(ups); };
+    updateHud(true);
+  }, 2600);
+}
 $('btnSettings').addEventListener('click', () => openPanel('panelSettings'));
 $('btnMap').addEventListener('click', () => openPanel('panelMap'));
 
@@ -1981,7 +2297,7 @@ function renderDex() {
   grid.innerHTML = '';
   const caught = SPECIES.filter((s) => save.log[s.id]).length;
   $('dexCount').textContent = `${caught} / ${SPECIES.length}`;
-  for (const loc of LOCATIONS) {
+  for (const loc of [...LOCATIONS, HIDDEN_LOC, SPECIAL_LOC]) {
     const list = SPECIES.filter((s) => s.locs[0] === loc.id || (s.locs.includes(loc.id) && !LOCATIONS.some((l) => l.id === s.locs[0])));
     const all = SPECIES.filter((s) => s.locs.includes(loc.id));
     const h = document.createElement('div');
@@ -2060,6 +2376,7 @@ function renderMap() {
     el.appendChild(btn);
     list.appendChild(el);
   }
+  list.appendChild(hiddenMapItem());
 }
 
 // ------------------------------------------------------------ fishing points
@@ -2125,12 +2442,13 @@ function moveSpot(id) {
 $('btnSpot').addEventListener('click', () => openPanel('panelSpot'));
 $('locChip').addEventListener('click', () => openPanel('panelSpot'));
 
-function travel(id) {
+function travel(id, text, portal, arriveMsg) {
   if (!['ready', 'walk', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
   closePanel();
   const fade = $('fade');
   const loc = locationById(id);
-  $('fadeText').textContent = `${loc.icon} ${loc.name}`;
+  $('fadeText').textContent = text || `${loc.icon} ${loc.name}`;
+  fade.classList.toggle('portal', !!portal);
   fade.classList.add('show');
   setTimeout(() => {
     const hour = world.hour;
@@ -2147,8 +2465,13 @@ function travel(id) {
     setState('ready');
     persist();
     updateHud(true);
-    setTimeout(() => { fade.classList.remove('show'); toast(`📍 ${loc.name}`, 2); }, 250);
-  }, 650);
+    setTimeout(() => {
+      fade.classList.remove('show');
+      if (arriveMsg) toast(arriveMsg, 3.6, 'good');
+      else if (id === 'hidden') toast(`🌀 ${loc.name} · ${Math.ceil(portalLeft() / 60)}분 안에 최대한 많이! 던지자마자 물어요`, 3.2, 'good');
+      else toast(`📍 ${loc.name}`, 2);
+    }, portal ? 900 : 250);
+  }, portal ? 1300 : 650);
 }
 
 // ------------------------------------------------------------------ aquarium
@@ -2523,6 +2846,7 @@ function frame(now) {
   lfx.update(dt, camera.position);
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').className = ''; }
   updateHud(false);
+  updatePortal();
   saveT += dt;
   if (saveT > 20) { saveT = 0; persist(); }
   if (G.panel === 'panelAqua') {
@@ -2586,6 +2910,13 @@ window.__debug = {
   swing: (v = 8) => input.swingQueue.push(v),
   reel: (on) => { G.reelHeld = on; },
   bite: () => { if (G.state === 'waiting') G.waitT = 0; },
+  recipe: () => { G.forceSnag = true; G.forceRecipe = true; if (G.state === 'waiting') G.waitT = 0; },
+  craft: (id) => craft(recipeById(id)),
+  snag: () => { G.forceSnag = true; if (G.state === 'waiting') G.waitT = 0; },
+  giveMats: () => { for (const [id, n] of Object.entries(PORTAL_RECIPE)) save.mats[id] = Math.max(save.mats[id] || 0, n); persist(); },
+  openPortal: () => openPortal(),
+  portalLeft: (sec) => { if (save.hidden && sec != null) save.hidden.until = Date.now() + sec * 1000; return portalLeft(); },
+  hideMatCard: () => hideMatCard(),
   setHour: (h) => world.setHour(h),
   start: () => $('startBtn').click(),
   catchNow: (id, len) => {

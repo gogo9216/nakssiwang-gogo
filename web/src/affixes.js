@@ -68,7 +68,7 @@ export function tooltipHTML(rec, sp, opts = {}) {
   const r = RARITY[sp.rarity];
   const ap = appraise(rec, sp);
   const loc = locationById(rec.loc);
-  const kind = loc.water === 'sea' ? '바다 물고기' : '민물고기';
+  const kind = sp.special ? '합성 특이종' : loc.water === 'sea' ? '바다 물고기' : '민물고기';
   const w = sp.k * rec.len ** 3;
   const powerDots = '◆'.repeat(Math.min(5, Math.max(1, Math.round(sp.power * 1.6)))).padEnd(5, '◇');
   const lines = rec.affixes.map((a) => {

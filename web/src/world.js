@@ -221,6 +221,8 @@ export class World {
     if (ex.includes('birds')) this.buildBirds();
     if (ex.includes('ice')) this.buildIce();
     if (ex.includes('snow')) this.buildSnow();
+    if (ex.includes('crystals')) this.buildCrystals();
+    if (ex.includes('motes')) this.buildMotes();
     if (this.Q.shadows) {
       const skip = new Set([this.water, this.terrain, this.sky, this.physSky]);
       this.root.traverse((o) => {
@@ -1142,6 +1144,76 @@ export class World {
         if (pos[i * 3 + 1] < -0.2) pos[i * 3 + 1] = box.y;
       }
       geo.attributes.position.needsUpdate = true;
+    });
+  }
+
+  // glowing crystal clusters along the shore of the hidden vortex pond
+  buildCrystals() {
+    const geo = new THREE.OctahedronGeometry(1, 0);
+    geo.scale(0.35, 1.4, 0.35);
+    geo.translate(0, 1.0, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.15, metalness: 0.1, emissive: '#7a3ae0', emissiveIntensity: 0.9, transparent: true, opacity: 0.88 });
+    const count = 170;
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), v = new THREE.Vector3(), col = new THREE.Color();
+    const cols = ['#c8a0ff', '#8ae8ff', '#ff9ae0', '#ffe08a'];
+    let n = 0, tries = 0;
+    while (n < count && tries < 20000) {
+      tries++;
+      const x = HOME_POS.x + (Math.random() - 0.5) * 200;
+      const z = HOME_POS.z - Math.random() * 170 + 10;
+      const h = terrainHeight(x, z);
+      if (h < -0.6 || h > 7) continue;
+      if (this.nearSpot(x, z, 7)) continue;
+      if (Math.abs(x) < 6 && z > -14 && z < 12) continue;
+      // a cluster: one big spike and a few leaning small ones
+      const k = 1 + Math.floor(Math.random() * 4);
+      const big = 0.5 + Math.pow(Math.random(), 2) * 2.2;
+      for (let j = 0; j < k && n < count; j++) {
+        const s0 = j === 0 ? big : big * (0.35 + Math.random() * 0.35);
+        const ox = j ? (Math.random() - 0.5) * big * 0.9 : 0, oz = j ? (Math.random() - 0.5) * big * 0.9 : 0;
+        q.setFromEuler(new THREE.Euler((Math.random() - 0.5) * (j ? 1.1 : 0.3), Math.random() * 3, (Math.random() - 0.5) * (j ? 1.1 : 0.3)));
+        m.compose(v.set(x + ox, terrainHeight(x + ox, z + oz) - 0.15, z + oz), q, sc.setScalar(s0));
+        mesh.setMatrixAt(n, m);
+        mesh.setColorAt(n++, col.set(cols[Math.floor(Math.random() * cols.length)]));
+      }
+      if (big > 0.6) this.addCollider(x, z, big * 0.5);
+    }
+    mesh.count = n;
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+    this.animated.push((dt, t) => { mat.emissiveIntensity = 0.75 + Math.sin(t * 1.3) * 0.25 + this.night * 0.6; });
+  }
+
+  // golden and violet motes of light drifting up from the water
+  buildMotes() {
+    const n = 700;
+    const pos = new Float32Array(n * 3);
+    const colA = new Float32Array(n * 3);
+    const box = { x: 70, y: 22, z: 80 };
+    const c = new THREE.Color();
+    for (let i = 0; i < n; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * box.x;
+      pos[i * 3 + 1] = Math.random() * box.y;
+      pos[i * 3 + 2] = -Math.random() * box.z + 4;
+      c.set(i % 3 ? '#ffd86a' : '#c890ff');
+      colA.set([c.r, c.g, c.b], i * 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colA, 3));
+    const mat = new THREE.PointsMaterial({ size: 0.22, map: softCircleTexture(), vertexColors: true, transparent: true, depthWrite: false, opacity: 0.9, blending: THREE.AdditiveBlending });
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    this.scene.add(pts);
+    this.animated.push((dt, t) => {
+      for (let i = 0; i < n; i++) {
+        pos[i * 3 + 1] += dt * (0.25 + (i % 5) * 0.08);
+        pos[i * 3] += Math.sin(t * 0.5 + i) * dt * 0.25;
+        if (pos[i * 3 + 1] > box.y) pos[i * 3 + 1] = 0;
+      }
+      geo.attributes.position.needsUpdate = true;
+      mat.opacity = 0.55 + Math.sin(t * 2) * 0.15 + this.night * 0.3;
     });
   }
 

@@ -577,6 +577,134 @@ function buildSpeciesAssets(sp) {
 }
 
 /** Creates a fish instance. The model is 1 unit long (+x = head) and scaled to its real length in metres. */
+// ------------------------------------------------- synthesized creatures
+// extra parts in the fish's own frame: x = nose (+0.5) to tail (-0.5), y up, z sideways
+function specialMat(uniforms, opts) {
+  const m = new THREE.MeshPhysicalMaterial({ roughness: 0.45, clearcoat: 0.3, side: THREE.DoubleSide, ...opts });
+  patchSwim(m, uniforms);
+  return m;
+}
+function ellipsoid(rx, ry, rz, seg = 20) {
+  const g = new THREE.SphereGeometry(1, seg, Math.round(seg * 0.7));
+  g.scale(rx, ry, rz);
+  return g;
+}
+function addSpecial(sp, root, uniforms) {
+  // parts are laid out in a scratch group, then their transforms are baked into the geometry: the swim
+  // shader bends vertices by their own x, so they must be in the fish's frame to move with the body
+  const inner = new THREE.Group();
+  let parent = inner, offX = 0;
+  const add = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x - offX, y, z); parent.add(m); return m; };
+  buildSpecialParts(sp, inner, uniforms, add, (g, ox) => { parent = g; offX = ox; });
+  inner.updateMatrixWorld(true);
+  const meshes = [];
+  inner.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  for (const m of meshes) {
+    const g = m.geometry.clone().applyMatrix4(m.matrixWorld);
+    m.geometry.dispose();
+    root.add(new THREE.Mesh(g, m.material));
+  }
+}
+function buildSpecialParts(sp, inner, uniforms, add, setParent) {
+  if (sp.special === 'unicorn') {
+    // spiral crystal horn on the forehead, pointing forward and up
+    const horn = new THREE.ConeGeometry(0.03, 0.34, 10, 12);
+    const pos = horn.attributes.position;
+    for (let i = 0; i < pos.count; i++) { // twist the cone
+      const y = pos.getY(i), a = (y + 0.17) * 22, r = Math.hypot(pos.getX(i), pos.getZ(i)) * (1 + 0.18 * Math.sin(a * 2));
+      const t = Math.atan2(pos.getZ(i), pos.getX(i)) + a * 0.3;
+      pos.setXYZ(i, Math.cos(t) * r, y, Math.sin(t) * r);
+    }
+    horn.computeVertexNormals();
+    const m = add(horn, specialMat(uniforms, { color: '#e8f8ff', emissive: '#8a6aff', emissiveIntensity: 0.45, roughness: 0.1, metalness: 0.2, iridescence: 1, iridescenceIOR: 1.8, transmission: 0.2 }), 0.5, 0.11, 0);
+    m.rotation.z = -1.05;
+    return;
+  }
+  if (sp.special === 'angel') {
+    // two feathered wings from the shoulders, swept back and up
+    const featherMat = specialMat(uniforms, { color: '#ffffff', emissive: '#fff0c0', emissiveIntensity: 0.25, roughness: 0.6, sheen: 1, sheenColor: new THREE.Color('#ffe8a0') });
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Group();
+      for (let k = 0; k < 7; k++) {
+        const L = 0.2 + k * 0.045;
+        const f = new THREE.Shape();
+        f.moveTo(0, 0); f.quadraticCurveTo(L * 0.5, 0.035, L, 0.012); f.quadraticCurveTo(L * 0.55, -0.03, 0, 0);
+        const g = new THREE.ShapeGeometry(f, 6);
+        const fm = new THREE.Mesh(g, featherMat);
+        fm.rotation.z = Math.PI - 0.15 - k * 0.12; // fan out backwards
+        fm.position.set(-k * 0.008, k * 0.006, 0);
+        wing.add(fm);
+      }
+      wing.position.set(0.12, 0.09, side * 0.06);
+      wing.scale.setScalar(1.45);
+      wing.rotation.x = side * -1.0; // raised away from the body
+      wing.rotation.y = side * 0.15;
+      inner.add(wing);
+    }
+    // golden halo above the head
+    add(new THREE.TorusGeometry(0.07, 0.008, 8, 32), specialMat(uniforms, { color: '#ffd84a', emissive: '#ffb000', emissiveIntensity: 0.9, metalness: 0.8, roughness: 0.2 }), 0.33, 0.26, 0).rotation.x = Math.PI / 2;
+    return;
+  }
+  if (sp.special === 'mermaid') {
+    // the fish body is the tail; a swimming human upper body continues from the nose (+x)
+    const skin = specialMat(uniforms, { color: '#f2c9a8', roughness: 0.55, clearcoat: 0.15, sheen: 0.5, sheenColor: new THREE.Color('#ffd8c8') });
+    const hairMat = specialMat(uniforms, { color: '#d0306a', roughness: 0.4, clearcoat: 0.6, sheen: 1, sheenColor: new THREE.Color('#ff9ac8') });
+    const shellMat = specialMat(uniforms, { color: '#c8a0ff', roughness: 0.25, metalness: 0.4, iridescence: 1, iridescenceIOR: 1.7 });
+    const scaleBand = specialMat(uniforms, { color: '#3ad0c0', roughness: 0.3, metalness: 0.5, iridescence: 0.8 });
+    // the human half is laid out about the hips (x 0.45) and scaled up to match the long tail
+    const upper = new THREE.Group();
+    upper.position.set(0.4, 0, 0);
+    upper.scale.setScalar(1.55);
+    inner.add(upper);
+    setParent(upper, 0.45);
+    add(ellipsoid(0.13, 0.085, 0.1), scaleBand, 0.46, 0, 0); // hips, scaled like the tail
+    add(ellipsoid(0.13, 0.072, 0.085), skin, 0.6, 0.005, 0); // waist
+    add(ellipsoid(0.12, 0.085, 0.115), skin, 0.73, 0.01, 0); // chest
+    for (const z of [-0.045, 0.045]) add(ellipsoid(0.04, 0.035, 0.04, 14), shellMat, 0.75, -0.072, z); // shell top
+    add(new THREE.CylinderGeometry(0.03, 0.035, 0.08, 12), skin, 0.84, 0.02, 0).rotation.z = Math.PI / 2; // neck
+    const head = add(ellipsoid(0.07, 0.075, 0.065), skin, 0.92, 0.04, 0);
+    head.rotation.z = 0.25;
+    // face: eyes and a little smile on the front of the head, looking forward
+    const eyeM = new THREE.MeshStandardMaterial({ color: '#1a2a4a', roughness: 0.2 });
+    patchSwim(eyeM, uniforms);
+    for (const z of [-0.026, 0.026]) add(new THREE.SphereGeometry(0.011, 10, 8), eyeM, 0.975, 0.06, z);
+    const lip = add(new THREE.TorusGeometry(0.014, 0.003, 6, 12, Math.PI), specialMat(uniforms, { color: '#d0506a' }), 0.985, 0.02, 0);
+    lip.rotation.y = Math.PI / 2; lip.rotation.x = Math.PI;
+    // arms along the sides, hands reaching back towards the hips
+    for (const z of [-1, 1]) {
+      const up = add(new THREE.CapsuleGeometry(0.022, 0.14, 4, 10), skin, 0.69, -0.01, z * 0.12);
+      up.rotation.z = Math.PI / 2 + 0.25; up.rotation.x = z * 0.2;
+      const lo = add(new THREE.CapsuleGeometry(0.019, 0.13, 4, 10), skin, 0.55, -0.045, z * 0.13);
+      lo.rotation.z = Math.PI / 2 - 0.15;
+    }
+    // long flowing hair: tapered tubes from the head sweeping back over the shoulders
+    for (let k = 0; k < 11; k++) {
+      const a = (k / 10 - 0.5) * 2.2;
+      const z0 = Math.sin(a) * 0.05, y0 = 0.07 + Math.cos(a) * 0.035;
+      const len = 0.38 + Math.random() * 0.14;
+      const pts = [];
+      for (let i = 0; i <= 6; i++) {
+        const u = i / 6;
+        pts.push(new THREE.Vector3(0.95 - u * len, y0 - u * 0.03 + Math.sin(u * 5 + k) * 0.015, z0 * (1 + u * 1.6) + Math.sin(u * 4 + k * 1.7) * 0.02));
+      }
+      const tube = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 18, 0.016, 6, false);
+      const p2 = tube.attributes.position, uv = tube.attributes.uv;
+      const c = new THREE.Vector3();
+      // taper: pull each ring towards its centreline near the tip
+      for (let i = 0; i < p2.count; i++) {
+        const u = uv.getX(i);
+        new THREE.CatmullRomCurve3(pts).getPoint(u, c);
+        p2.setXYZ(i, c.x + (p2.getX(i) - c.x) * (1 - u * 0.8), c.y + (p2.getY(i) - c.y) * (1 - u * 0.8), c.z + (p2.getZ(i) - c.z) * (1 - u * 0.8));
+      }
+      tube.computeVertexNormals();
+      add(tube, hairMat);
+    }
+    add(ellipsoid(0.075, 0.07, 0.07), hairMat, 0.905, 0.065, 0); // crown of the head
+    // a pearl hair ornament
+    add(new THREE.SphereGeometry(0.014, 12, 10), shellMat, 0.9, 0.12, 0.04);
+  }
+}
+
 export function createFish(sp, lengthCm) {
   const A = buildSpeciesAssets(sp);
   const uniforms = {
@@ -625,8 +753,11 @@ export function createFish(sp, lengthCm) {
   bodyMesh.castShadow = true;
   inner.add(bodyMesh);
   inner.add(new THREE.Mesh(A.fins, finMat));
-  inner.add(new THREE.Mesh(A.eyes, eyeMat));
-  inner.add(new THREE.Mesh(A.pupils, pupilMat));
+  if (sp.special !== 'mermaid') {
+    inner.add(new THREE.Mesh(A.eyes, eyeMat));
+    inner.add(new THREE.Mesh(A.pupils, pupilMat));
+  }
+  if (sp.special) addSpecial(sp, inner, uniforms);
   if (A.barbels) {
     const bm = new THREE.MeshStandardMaterial({ color: sp.colors.fin, roughness: 0.7 });
     patchSwim(bm, uniforms);
