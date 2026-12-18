@@ -8,6 +8,7 @@ import { groundDetail, flareTexture, noiseCanvas } from './textures.js';
 import { WATER_TINT } from './fishmodel.js';
 import { rockGeometry, rockMaterial } from './rocks.js';
 import { concreteMaterial, rustyPaint } from './harbor.js';
+import { woodMaterial, atlasUV, tintGeo } from './pier.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { broadleafGeometry, coniferGeometry, treeMaterials } from './trees.js';
 import { computeSpots, buildSpotProps, spotBob, HOME_POS } from './spots.js';
@@ -885,38 +886,96 @@ export class World {
 
   // ------------------------------------------------------------- pier
   buildPier() {
-    const wood = woodTexture();
     const group = new THREE.Group();
     const deckY = 0.62;
-    const plankGeos = [];
-    for (let z = 6; z > -8.2; z -= 0.32) {
-      const g = new THREE.BoxGeometry(2.6 + (Math.random() - 0.5) * 0.06, 0.07, 0.28);
-      g.translate((Math.random() - 0.5) * 0.04, deckY + (Math.random() - 0.5) * 0.015, z);
-      g.rotateY((Math.random() - 0.5) * 0.008);
-      plankGeos.push(g);
-    }
-    const planks = mergeGeometries(plankGeos);
     const kind = this.loc.pier;
     if (kind === 'concrete') { this.buildBreakwater(); return; }
-    const plankMat = new THREE.MeshStandardMaterial({ map: wood, color: kind === 'snowwood' ? '#e4e8ec' : '#b89270', roughness: 0.9 });
-    group.add(new THREE.Mesh(planks, plankMat));
-    const postGeos = [];
-    for (let z = 6; z >= -8.2; z -= 3.5) {
+    const r = Math.random;
+    const snowy = kind === 'snowwood';
+    const tone = (grey) => {
+      // warm brown boards, some sun-bleached silver; snowy pier is older and greyer
+      const g = Math.min(1, grey + (snowy ? 0.35 : 0));
+      return new THREE.Color().setHSL(0.07 - g * 0.02, 0.38 - g * 0.3, 0.6 + g * 0.12 + (r() - 0.5) * 0.12);
+    };
+    const plankGeos = [], nailPos = [];
+    for (let z = 6; z > -8.2; z -= 0.32) {
+      const len = 2.6 + (r() - 0.5) * 0.08;
+      const g = new THREE.BoxGeometry(len, 0.07, 0.28);
+      atlasUV(g, r, 'u', 0.62);
+      tintGeo(g, tone(r() * 0.8));
+      g.rotateY((r() - 0.5) * 0.01);
+      const ox = (r() - 0.5) * 0.05, oy = deckY + (r() - 0.5) * 0.015;
+      g.translate(ox, oy, z);
+      plankGeos.push(g);
+      for (const x of [-1.15, 1.15]) for (const dz of [-0.08, 0.08]) nailPos.push([x + (r() - 0.5) * 0.02, oy + 0.036, z + dz]);
+    }
+    const wood = woodMaterial({ snow: snowy ? 1 : 0 });
+    const deck = new THREE.Mesh(mergeGeometries(plankGeos), wood);
+    deck.receiveShadow = true; deck.castShadow = true;
+    group.add(deck);
+    // rusty nail heads where the boards cross the stringers
+    const nails = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.009, 0.009, 0.006, 6), new THREE.MeshStandardMaterial({ color: '#3a2c22', roughness: 0.7, metalness: 0.4 }), nailPos.length);
+    const m4 = new THREE.Matrix4();
+    nailPos.forEach((p, i) => nails.setMatrixAt(i, m4.makeTranslation(p[0], p[1], p[2])));
+    group.add(nails);
+    // frame: posts (grain runs up), stringers, cross bearers and diagonal braces
+    const frame = [];
+    const darkTone = () => tone(0.2 + r() * 0.5).multiplyScalar(0.62);
+    const board = (len, h, t) => atlasUV(new THREE.BoxGeometry(len, h, t), r, 'u', Math.min(0.95, len / 4.2));
+    const postZ = [];
+    for (let z = 6; z >= -8.2; z -= 3.5) postZ.push(z);
+    postZ.forEach((z, i) => {
       for (const x of [-1.25, 1.25]) {
-        const g = new THREE.CylinderGeometry(0.11, 0.12, 4.2, 8);
-        g.translate(x, deckY - 2.15, z);
-        postGeos.push(g);
+        const tall = i === postZ.length - 1 ? 0.75 : 0.05; // mooring posts at the far end stand proud
+        const hgt = 4.2 + tall;
+        const g = new THREE.CylinderGeometry(0.115, 0.125, hgt, 12, 1);
+        atlasUV(g, r, 'v', 0.45);
+        tintGeo(g, darkTone());
+        g.translate(x, deckY - 4.2 + hgt / 2, z);
+        frame.push(g);
+      }
+      const bearer = board(2.75, 0.14, 0.12);
+      tintGeo(bearer, darkTone());
+      bearer.translate(0, deckY - 0.18, z);
+      frame.push(bearer);
+    });
+    for (const x of [-1.15, 1.15]) {
+      const g = board(14.4, 0.16, 0.12);
+      tintGeo(g, darkTone());
+      g.rotateY(Math.PI / 2);
+      g.translate(x, deckY - 0.1, -1.1);
+      frame.push(g);
+    }
+    for (let i = 0; i < postZ.length - 1; i++) {
+      for (const x of [-1.38, 1.38]) {
+        const z0 = postZ[i], z1 = postZ[i + 1], y0 = deckY - 0.25, y1 = -1.3;
+        const L = Math.hypot(z1 - z0, y1 - y0);
+        const g = board(L, 0.15, 0.04);
+        tintGeo(g, darkTone());
+        g.rotateZ(Math.atan2(y1 - y0, z0 - z1));
+        g.rotateY(Math.PI / 2);
+        g.translate(x, (y0 + y1) / 2, (z0 + z1) / 2);
+        frame.push(g);
       }
     }
-    const beams = [];
-    for (const x of [-1.15, 1.15]) {
-      const g = new THREE.BoxGeometry(0.12, 0.16, 14.4);
-      g.translate(x, deckY - 0.1, -1.1);
-      beams.push(g);
+    const frameMesh = new THREE.Mesh(mergeGeometries(frame), wood);
+    frameMesh.castShadow = true; frameMesh.receiveShadow = true;
+    group.add(frameMesh);
+    // mooring rope wound round the far-end post, a loose tail hanging to the water
+    const ropeMat = new THREE.MeshStandardMaterial({ color: snowy ? '#b8ae98' : '#c2a874', roughness: 0.95 });
+    const endZ = postZ[postZ.length - 1];
+    for (let k = 0; k < 4; k++) {
+      const coil = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.02, 6, 20), ropeMat);
+      coil.rotation.x = Math.PI / 2 + (k - 1.5) * 0.08;
+      coil.position.set(1.25, deckY + 0.3 + k * 0.045, endZ);
+      group.add(coil);
     }
-    const darkWood = new THREE.MeshStandardMaterial({ map: wood, color: '#6e563e', roughness: 0.95 });
-    group.add(new THREE.Mesh(mergeGeometries(postGeos), darkWood));
-    group.add(new THREE.Mesh(mergeGeometries(beams), darkWood));
+    const tail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+      new THREE.Vector3(1.38, deckY + 0.35, endZ), new THREE.Vector3(1.5, deckY - 0.1, endZ - 0.15),
+      new THREE.Vector3(1.55, deckY - 0.5, endZ - 0.1), new THREE.Vector3(1.6, -0.1, endZ + 0.1),
+    ]), 20, 0.018, 6), ropeMat);
+    group.add(tail);
+    const darkWood = woodMaterial({ snow: snowy ? 1 : 0 });
 
     // tackle box & bucket
     const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.26, 0.3), new THREE.MeshStandardMaterial({ color: '#2f6e3a', roughness: 0.5 }));
@@ -928,7 +987,7 @@ export class World {
     group.add(bucket);
 
     // lantern post
-    const lpost = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 1.6, 6), darkWood);
+    const lpost = new THREE.Mesh(tintGeo(atlasUV(new THREE.CylinderGeometry(0.045, 0.055, 1.6, 8), r, 'v', 0.3), new THREE.Color(0.42, 0.33, 0.25)), darkWood);
     lpost.position.set(-1.25, deckY + 0.8 + 0.45, -4.5);
     group.add(lpost);
     this.lanternMat = new THREE.MeshStandardMaterial({ color: '#ffd28a', emissive: '#ffb050', emissiveIntensity: 0 });

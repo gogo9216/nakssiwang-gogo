@@ -25,7 +25,9 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 const V3 = () => new THREE.Vector3();
-const HOUR_SECONDS = 45; // real seconds per in-game hour
+const HOUR_SECONDS = 45; // real seconds per in-game hour (dev manual time only)
+// The world's clock follows the phone's local time. Dev builds can switch to a manual clock.
+function realHour() { const d = new Date(); return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600; }
 
 // ===================================================================== save
 const SAVE_KEY = 'nakssiwang-gogo-v1';
@@ -331,7 +333,7 @@ function updateWalk(dt) {
 // soft fill light from the viewer so fish facing the camera are never pitch black
 const fill = new THREE.DirectionalLight(0xffffff, 0.5);
 scene.add(fill, fill.target);
-world.setHour(save.hour);
+world.setHour(useRealTime() ? realHour() : save.hour);
 const rod = new Rod(scene);
 const avatar = new Avatar(scene);
 const bobber = new Bobber(scene);
@@ -3053,8 +3055,13 @@ function renderShop() {
   }
 }
 
+function useRealTime() { return !DEV || save.settings.timeMode !== 'manual'; }
 function renderSettings() {
   const s = save.settings;
+  $('setRealTime').checked = useRealTime();
+  $('setHour').value = world.hour;
+  $('setHour').disabled = useRealTime();
+  $('setHourVal').textContent = useRealTime() ? '실제 시간' : $('clock').textContent;
   $('setVib').checked = s.vib;
   $('setVibStr').value = s.vibStrength;
   $('setSound').checked = s.sound;
@@ -3076,7 +3083,20 @@ $('setQuality').addEventListener('change', (e) => {
   location.reload();
 });
 $('btnCalib').addEventListener('click', () => { input.calibrate(); toast('현재 자세를 기준으로 보정했어요', 1.6, 'good'); Haptics.tick(); });
+$('setRealTime').addEventListener('change', (e) => {
+  save.settings.timeMode = e.target.checked ? 'real' : 'manual';
+  if (e.target.checked) world.setHour(realHour());
+  persist(); updateHud(true); renderSettings();
+});
+$('setHour').addEventListener('input', (e) => {
+  if (useRealTime()) return;
+  world.setHour(+e.target.value);
+  updateHud(true);
+  $('setHourVal').textContent = $('clock').textContent;
+});
+$('setHour').addEventListener('change', () => persist());
 $('btnRest').addEventListener('click', () => {
+  if (useRealTime()) save.settings.timeMode = 'manual';
   world.setHour(world.hour + 3);
   persist();
   updateHud(true);
@@ -3093,6 +3113,7 @@ $('btnReset').addEventListener('click', () => {
 // ============================================================ main loop
 let last = performance.now();
 let saveT = 0;
+let clockT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const rdt = Math.min(0.05, (now - last) / 1000);
@@ -3102,7 +3123,12 @@ function frame(now) {
   const dt = rdt * G.timeScale;
   input.update(dt);
   const paused = G.panel !== null;
-  const hourAdv = G.state === 'title' || paused ? 0 : dt / HOUR_SECONDS;
+  let hourAdv = G.state === 'title' || paused ? 0 : dt / HOUR_SECONDS;
+  if (useRealTime()) {
+    hourAdv = 0;
+    clockT -= rdt;
+    if (clockT <= 0) { clockT = 2; world.setHour(realHour()); }
+  }
   world.update(dt, hourAdv);
   if (!paused) update(G.state === 'legendLanding' ? rdt : dt);
   updateCamera(rdt, world.time);

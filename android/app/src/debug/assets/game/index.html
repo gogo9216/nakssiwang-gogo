@@ -312,7 +312,7 @@
   .lgFish { font-size: 13px; margin: 2px 0; }
   .lgDist { font-size: 12px; opacity: .85; }
   /* build flavour */
-  body.releaseBuild .devBtn, body.releaseBuild .labDev, body.releaseBuild #devReal { display: none !important; }
+  body.releaseBuild .devBtn, body.releaseBuild .labDev, body.releaseBuild #devReal, body.releaseBuild .devRest, body.releaseBuild .devOnly { display: none !important; }
   #devMark { position: absolute; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); text-align: left; padding: 5px 11px; border-radius: 10px; border: 2px dashed #ffcf4a; background: rgba(60,40,0,.72); color: #ffe7a0; font-size: 12.5px; font-weight: 800; animation: devBlink 1.6s ease-in-out infinite alternate; }
   #devMark b { color: #fff; margin-left: 4px; }
   #devMark small { display: block; font-size: 10px; font-weight: 500; opacity: .85; margin-top: 2px; }
@@ -766,10 +766,12 @@
     <div class="setRow"><span>🧭 모션 센서 조작</span><input type="checkbox" id="setSensors"></div>
     <div class="setRow"><span>휘두르기 민감도</span><input type="range" id="setSens" min="0.5" max="2" step="0.05"></div>
     <div class="setRow"><span>그래픽 품질</span><select id="setQuality"><option value="high">높음 (반사·그림자)</option><option value="medium">중간</option><option value="low">낮음 (빠름)</option></select></div>
+    <div class="setRow devOnly"><span>🕒 실제 시간 사용 <small>(개발)</small></span><input type="checkbox" id="setRealTime"></div>
+    <div class="setRow devOnly"><span>시각 <b id="setHourVal"></b></span><input type="range" id="setHour" min="0" max="23.99" step="0.05"></div>
     <div class="setBtns">
       <button id="btnCalib">🎯 자세 보정</button>
       <button id="btnTestVib">📳 진동 테스트</button>
-      <button id="btnRest">🌙 3시간 휴식</button>
+      <button id="btnRest" class="devRest">🌙 3시간 휴식 (개발)</button>
       <button id="btnReset" class="danger">기록 초기화</button>
     </div>
   </div>
