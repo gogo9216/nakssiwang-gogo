@@ -492,26 +492,48 @@ export class World {
     const P = this.loc.palette;
     const mud = new THREE.Color(P.mud), sand = new THREE.Color(P.sand), grass = new THREE.Color(P.grass),
       grass2 = new THREE.Color(P.grass2), rock = new THREE.Color(P.rock), snow = new THREE.Color(P.snow), deepMud = new THREE.Color(P.deep);
-    const sl = P.snowLine;
+    const sl = P.snowLine, tl = Math.min(sl - 6, 34); // tree line
+    for (let i = 0; i < p.count; i++) p.setY(i, terrainHeight(p.getX(i), p.getZ(i)));
+    geo.computeVertexNormals();
+    const nrm = geo.attributes.normal;
+    const dark = grass.clone().multiplyScalar(0.62).lerp(new THREE.Color('#1c3a22'), 0.35), scree = rock.clone().lerp(sand, 0.3), rockD = rock.clone().multiplyScalar(0.7);
+    const tmp = new THREE.Color();
     for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i), z = p.getZ(i);
-      const h = terrainHeight(x, z);
-      p.setY(i, h);
+      const x = p.getX(i), z = p.getZ(i), h = p.getY(i);
       const n = fbm(x * 0.05, z * 0.05, 3);
+      // large, irregular features so the far slopes do not repeat: domain-warped noise at several scales
+      const wx = fbm(x * 0.006 + 31, z * 0.006 - 7, 3) * 60, wz = fbm(x * 0.006 - 13, z * 0.006 + 19, 3) * 60;
+      const big = fbm((x + wx) * 0.011, (z + wz) * 0.011, 4);
+      const mid = fbm((x - wz) * 0.035 + 5, (z + wx) * 0.035 - 3, 3);
+      const steep = 1 - nrm.getY(i);
       if (h < -2.5) c.copy(deepMud);
       else if (h < -0.15) c.copy(deepMud).lerp(mud, (h + 2.5) / 2.35);
       else if (h < 0.55) c.copy(sand).lerp(mud, 0.25 * n);
-      else if (h < Math.min(16, sl)) c.copy(grass).lerp(grass2, n * 0.9);
-      else if (h < sl) c.copy(grass).lerp(rock, Math.min(1, (h - 16) / 12));
-      else c.copy(sl < 16 ? grass : rock).lerp(snow, Math.min(1, (h - sl) / 10));
-      const shade = 0.85 + n * 0.3;
+      else {
+        // vegetation: meadow / darker forest patches, thinning out with height and on steep ground
+        c.copy(grass).lerp(grass2, n * 0.9);
+        c.lerp(dark, Math.min(1, smoothstep(0.42, 0.62, big) * (1 - smoothstep(tl - 8, tl + 6, h + (mid - 0.5) * 14)) * 0.85));
+        // exposed rock: steep faces, ridges and random outcrops, more of it higher up
+        let rk = smoothstep(0.18, 0.42, steep + (mid - 0.5) * 0.35) * smoothstep(3, 9, h);
+        rk = Math.max(rk, smoothstep(tl - 10, tl + 10, h + (big - 0.5) * 26));
+        rk = Math.min(1, rk + smoothstep(0.62, 0.72, mid) * smoothstep(5, 12, h) * 0.8);
+        // rock itself varies: darker gullies, lighter scree, faint strata
+        tmp.copy(rock).lerp(rockD, smoothstep(0.35, 0.65, mid) * 0.8).lerp(scree, smoothstep(0.6, 0.8, big) * 0.6);
+        tmp.multiplyScalar(0.9 + 0.12 * Math.sin(h * 0.45 + big * 9 + mid * 4));
+        c.lerp(tmp, rk);
+        if (h >= sl - 12) {
+          // snow settles on gentle slopes first, patchy at its lower edge
+          const sn = smoothstep(sl - 6, sl + 8, h + (mid - 0.5) * 16 + (big - 0.5) * 10) * (1 - smoothstep(0.35, 0.6, steep) * 0.7);
+          c.lerp(snow, sn);
+        }
+      }
+      const shade = (0.85 + n * 0.3) * (0.88 + 0.24 * big);
       colors[i * 3] = c.r * shade; colors[i * 3 + 1] = c.g * shade; colors[i * 3 + 2] = c.b * shade;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     // world-space UVs for tiling ground detail
     const uvs = geo.attributes.uv;
     for (let i = 0; i < p.count; i++) uvs.setXY(i, p.getX(i) / 6, p.getZ(i) / 6);
-    geo.computeVertexNormals();
     const det = cached('ground', () => groundDetail(11));
     const mat = this.Q.refl < 0.5
       ? new THREE.MeshLambertMaterial({ vertexColors: true, map: det.map, normalMap: this.Q.refl > 0 ? det.normal : null, normalScale: new THREE.Vector2(0.9, 0.9) })
@@ -520,15 +542,37 @@ export class World {
         roughness: 0.93, metalness: 0,
       });
     this.causticU = { uTime: { value: 0 }, uSunI: { value: 1 } };
-    if (this.Q.refl > 0) mat.onBeforeCompile = (sh) => {
+    const caustics = this.Q.refl > 0;
+    mat.customProgramCacheKey = () => 'terrain2' + caustics;
+    mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = this.causticU.uTime;
       sh.uniforms.uSunI = this.causticU.uSunI;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      // ground detail without visible tiling: two rotated scales mixed by a macro mask, side projection
+      // on steep faces (no vertical streaks), and a fade to the texture's average colour in the distance
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+        .replace('#include <map_fragment>', `#ifdef USE_MAP
+          vec3 tWn = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+          vec3 tW = pow(abs(tWn), vec3(4.0)); tW /= (tW.x + tW.y + tW.z);
+          vec2 pa = vWPos.xz / 6.0;
+          vec2 pb = mat2(0.8, -0.6, 0.6, 0.8) * vWPos.xz / 15.7 + 0.37;
+          float tm = texture2D(map, vWPos.xz / 211.0 + 0.5, 3.0).r;
+          tm = smoothstep(0.35, 0.85, tm + texture2D(map, vWPos.zx / 97.0, 2.0).g * 0.5);
+          vec4 tTop = mix(texture2D(map, pa), texture2D(map, pb), tm);
+          vec4 tSide = texture2D(map, vWPos.zy / 7.0) * tW.x + texture2D(map, vWPos.xy / 7.0 + 0.5) * tW.z;
+          vec4 tex = tTop * tW.y + tSide;
+          float tDist = length(vWPos - cameraPosition);
+          tex = mix(tex, texture2D(map, pa, 14.0), smoothstep(45.0, 180.0, tDist));
+          diffuseColor *= tex;
+          #endif`)
+        .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (1.0 - smoothstep(35.0, 140.0, length(vWPos - cameraPosition)));');
+      if (!caustics) return;
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec3 vWPos; uniform float uTime; uniform float uSunI;
+          uniform float uTime; uniform float uSunI;
           float caus(vec2 p, float t) {
             vec2 q = p * 0.85; float c = 0.0;
             for (int i = 0; i < 3; i++) {
