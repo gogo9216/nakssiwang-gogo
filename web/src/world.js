@@ -6,6 +6,7 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Lensflare, LensflareElement } from 'three/examples/jsm/objects/Lensflare.js';
 import { groundDetail, pineTexture, leafTreeTexture, crossedPlanes, flareTexture, noiseCanvas } from './textures.js';
 import { WATER_TINT } from './fishmodel.js';
+import { rockGeometry, rockMaterial } from './rocks.js';
 import { computeSpots, buildSpotProps, spotBob, HOME_POS } from './spots.js';
 
 export const QUALITY = {
@@ -946,12 +947,23 @@ export class World {
 
   // ------------------------------------------------------------ extras
   buildRocks() {
-    const geo = new THREE.DodecahedronGeometry(1, 0);
+    // real-looking boulders: a few sculpted shapes (instanced), one triplanar rock material per place
+    const id = this.loc.id;
+    const look = {
+      valley: { moss: 0.7, mossColor: '#4a6a26', wetY: 0 },
+      glacier: { snow: 0.9, wetY: 0 },
+      hidden: { moss: 0.35, mossColor: '#6a4a9a', wetY: 0 },
+    }[id] || { moss: 0.3, wetY: 0 };
+    const mat = rockMaterial(look);
+    const detail = this.quality > 0.7 ? 3 : 2;
+    const VARIANTS = 5;
+    const geos = cached('rockGeo' + detail, () => Array.from({ length: VARIANTS }, (_, i) => rockGeometry(i + 1, detail)));
     const count = 260;
-    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95, flatShading: true }), count);
+    const meshes = geos.map((g) => new THREE.InstancedMesh(g, mat, Math.ceil(count / VARIANTS) + 1));
+    const used = new Array(VARIANTS).fill(0);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3(), col = new THREE.Color();
     let n = 0, tries = 0;
-    const base = new THREE.Color(this.loc.palette.rock);
+    const base = new THREE.Color(this.loc.palette.rock).lerp(new THREE.Color('#8a8680'), 0.35);
     while (n < count && tries < 20000) {
       tries++;
       const x = HOME_POS.x + (Math.random() - 0.5) * 260;
@@ -961,19 +973,25 @@ export class World {
       if (this.nearSpot(x, z, 9)) continue;
       if (Math.abs(x) < 6 && z > -14 && z < 12) continue;
       const sc = 0.5 + Math.pow(Math.random(), 2) * 3.2;
-      q.setFromEuler(new THREE.Euler(Math.random() * 3, Math.random() * 3, Math.random() * 3));
-      const sy = sc * (0.6 + Math.random() * 0.5);
-      m.compose(v.set(x, h + sc * 0.2, z), q, s.set(sc, sy, sc));
-      mesh.setMatrixAt(n, m);
+      // mostly upright (the flat base down), turned about the vertical, a little tilted
+      q.setFromEuler(new THREE.Euler((Math.random() - 0.5) * 0.5, Math.random() * 6.28, (Math.random() - 0.5) * 0.5));
+      const sy = sc * (0.75 + Math.random() * 0.55);
+      m.compose(v.set(x, h + sy * 0.12, z), q, s.set(sc, sy, sc * (0.8 + Math.random() * 0.4)));
+      const k = n % VARIANTS;
+      meshes[k].setMatrixAt(used[k], m);
       // pebbles can be stepped over; anything knee high blocks the way
       if (sc * 0.2 + sy * 0.8 > 0.45) this.addCollider(x, z, sc * 1.02);
-      col.copy(base).multiplyScalar(0.75 + Math.random() * 0.5);
-      if (this.loc.trees.snowy && Math.random() < 0.5) col.set('#e8eef4');
-      mesh.setColorAt(n++, col);
+      col.copy(base).multiplyScalar(0.8 + Math.random() * 0.4);
+      col.offsetHSL((Math.random() - 0.5) * 0.03, (Math.random() - 0.5) * 0.05, 0);
+      meshes[k].setColorAt(used[k]++, col);
+      n++;
     }
-    mesh.count = n;
-    mesh.frustumCulled = false;
-    this.scene.add(mesh);
+    meshes.forEach((mesh, k) => {
+      mesh.count = used[k];
+      mesh.frustumCulled = false;
+      if (this.Q.shadows) { mesh.castShadow = true; mesh.receiveShadow = true; }
+      this.scene.add(mesh);
+    });
   }
 
   buildWaterfall() {
