@@ -5,7 +5,7 @@ export const LOCATIONS = [
     desc: '연잎과 갈대가 우거진 평화로운 호수. 붕어·잉어부터 전설의 황금 비단잉어까지.',
     card: 'linear-gradient(160deg,#2f6f4a,#1c4a6a 60%,#0e2a3a)',
     basin: { cx: 0, cz: -52, rx: 72, rz: 52, depth: 6.8, shoreRise: 16, mtn: 70, mtnStart: 0.45, noise: 0.16 },
-    palette: { deep: '#22301e', mud: '#3d3a26', sand: '#b9a57a', grass: '#4f7a32', grass2: '#7a8c3a', rock: '#77726a', snow: '#eef2f6', snowLine: 38 },
+    palette: { deep: '#22301e', mud: '#3d3a26', sand: '#b9a57a', grass: '#4f7a32', grass2: '#7a8c3a', rock: '#77726a', snow: '#eef2f6', snowLine: 78, treeLine: 60, rockSteep: [0.34, 0.62] },
     trees: { count: 900, pine: 0.62, autumn: 0.12, snowy: false },
     reeds: true, lilies: true, pier: 'wood',
     waterTint: null, calm: 1, fog: [60, 760],

@@ -6,7 +6,7 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Lensflare, LensflareElement } from 'three/examples/jsm/objects/Lensflare.js';
 import { groundDetail, flareTexture, noiseCanvas } from './textures.js';
 import { WATER_TINT } from './fishmodel.js';
-import { rockGeometry, rockMaterial } from './rocks.js';
+import { rockGeometry, rockMaterial, rockTextures } from './rocks.js';
 import { concreteMaterial, rustyPaint } from './harbor.js';
 import { woodMaterial, atlasUV, tintGeo } from './pier.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -32,6 +32,17 @@ function vnoise(x, y) {
   const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
   const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+/** ridged multifractal 0..1: thin crests with valleys between, each octave weighted by the last */
+function ridged(x, y, oct = 4) {
+  let s = 0, a = 0.5, f = 1, w = 1, n = 0;
+  for (let i = 0; i < oct; i++) {
+    let r = 1 - Math.abs(vnoise(x * f, y * f) * 2 - 1);
+    r *= r * w;
+    w = Math.min(1, r * 1.6);
+    s += r * a; n += a; a *= 0.5; f *= 2.03;
+  }
+  return s / n;
 }
 function fbm(x, y, oct = 4) {
   let s = 0, a = 0.5, f = 1;
@@ -61,6 +72,11 @@ export function terrainHeight(x, z) {
   const rr = Math.max(r - LAKE.mtnStart, 0);
   const rise = 1 - Math.exp(-Math.pow(rr, 1.6) * 0.9);
   h += rise * LAKE.mtn * 1.35 * (0.3 + fbm(x * 0.008 + 11, z * 0.008 + 5, 5)) * (0.85 + 0.3 * fbm(x * 0.03 + 3, z * 0.03 - 7, 3));
+  if (rise > 0.01) {
+    // sharp ridgelines and the gullies between them (eroded look), stronger higher up
+    const wx = fbm(x * 0.01 - 4, z * 0.01 + 9, 2) * 40, wz = fbm(x * 0.01 + 17, z * 0.01 - 3, 2) * 40;
+    h += rise * LAKE.mtn * (0.34 * (ridged((x + wx) * 0.014 + 7, (z + wz) * 0.014 - 2, 4) - 0.42) + 0.09 * (ridged(x * 0.05 - 3, z * 0.05 + 8, 2) - 0.5));
+  }
   if (LAKE.cliff) {
     // cliff for the waterfall at the far end of the gorge
     const zEnd = LAKE.cz - LAKE.rz;
@@ -493,11 +509,12 @@ export class World {
     geo.translate(0, 0, -60);
     const p = geo.attributes.position;
     const colors = new Float32Array(p.count * 3);
+    const mtnA = new Float32Array(p.count * 2); // rock, snow cover: which detail texture the shader lays on
     const c = new THREE.Color();
     const P = this.loc.palette;
     const mud = new THREE.Color(P.mud), sand = new THREE.Color(P.sand), grass = new THREE.Color(P.grass),
       grass2 = new THREE.Color(P.grass2), rock = new THREE.Color(P.rock), snow = new THREE.Color(P.snow), deepMud = new THREE.Color(P.deep);
-    const sl = P.snowLine, tl = Math.min(sl - 6, 34); // tree line
+    const sl = P.snowLine, tl = P.treeLine || Math.min(sl - 6, 34); // tree line
     for (let i = 0; i < p.count; i++) p.setY(i, terrainHeight(p.getX(i), p.getZ(i)));
     geo.computeVertexNormals();
     const nrm = geo.attributes.normal;
@@ -519,7 +536,8 @@ export class World {
         c.copy(grass).lerp(grass2, n * 0.9);
         c.lerp(dark, Math.min(1, smoothstep(0.42, 0.62, big) * (1 - smoothstep(tl - 8, tl + 6, h + (mid - 0.5) * 14)) * 0.85));
         // exposed rock: steep faces, ridges and random outcrops, more of it higher up
-        let rk = smoothstep(0.18, 0.42, steep + (mid - 0.5) * 0.35) * smoothstep(3, 9, h);
+        const RS = P.rockSteep || [0.18, 0.42]; // gentle forested hills (lake) vs. bare crags
+        let rk = smoothstep(RS[0], RS[1], steep + (mid - 0.5) * 0.35) * smoothstep(3, 9, h);
         rk = Math.max(rk, smoothstep(tl - 10, tl + 10, h + (big - 0.5) * 26));
         rk = Math.min(1, rk + smoothstep(0.62, 0.72, mid) * smoothstep(5, 12, h) * 0.8);
         // rock itself varies: darker gullies, lighter scree, faint strata
@@ -530,12 +548,15 @@ export class World {
           // snow settles on gentle slopes first, patchy at its lower edge
           const sn = smoothstep(sl - 6, sl + 8, h + (mid - 0.5) * 16 + (big - 0.5) * 10) * (1 - smoothstep(0.35, 0.6, steep) * 0.7);
           c.lerp(snow, sn);
+          mtnA[i * 2 + 1] = sn;
         }
+        mtnA[i * 2] = rk;
       }
       const shade = (0.85 + n * 0.3) * (0.88 + 0.24 * big);
       colors[i * 3] = c.r * shade; colors[i * 3 + 1] = c.g * shade; colors[i * 3 + 2] = c.b * shade;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aMtn', new THREE.BufferAttribute(mtnA, 2));
     // world-space UVs for tiling ground detail
     const uvs = geo.attributes.uv;
     for (let i = 0; i < p.count; i++) uvs.setXY(i, p.getX(i) / 6, p.getZ(i) / 6);
@@ -547,19 +568,26 @@ export class World {
         roughness: 0.93, metalness: 0,
       });
     this.causticU = { uTime: { value: 0 }, uSunI: { value: 1 } };
+    const RT = rockTextures();
     const caustics = this.Q.refl > 0;
-    mat.customProgramCacheKey = () => 'terrain2' + caustics;
+    mat.customProgramCacheKey = () => 'terrain3' + caustics;
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = this.causticU.uTime;
       sh.uniforms.uSunI = this.causticU.uSunI;
+      sh.uniforms.uRAlb = { value: RT.alb };
+      sh.uniforms.uRHgt = { value: RT.hgt };
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nattribute vec2 aMtn;\nvarying vec2 vMtn;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvMtn = aMtn;');
       // ground detail without visible tiling: two rotated scales mixed by a macro mask, side projection
       // on steep faces (no vertical streaks), and a fade to the texture's average colour in the distance
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
-        .replace('#include <map_fragment>', `#ifdef USE_MAP
+        .replace('#include <common>', `#include <common>
+          varying vec3 vWPos; varying vec2 vMtn;
+          uniform sampler2D uRAlb; uniform sampler2D uRHgt;
+          vec4 mTri(sampler2D t, vec3 p, vec3 w) { return texture2D(t, p.zy) * w.x + texture2D(t, p.xz + 0.31) * w.y + texture2D(t, p.xy + 0.67) * w.z; }`)
+        .replace('#include <map_fragment>', `float mtnH = 0.0, mtnW = 0.0;
+          #ifdef USE_MAP
           vec3 tWn = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
           vec3 tW = pow(abs(tWn), vec3(4.0)); tW /= (tW.x + tW.y + tW.z);
           vec2 pa = vWPos.xz / 6.0;
@@ -572,7 +600,44 @@ export class World {
           float tDist = length(vWPos - cameraPosition);
           tex = mix(tex, texture2D(map, pa, 14.0), smoothstep(45.0, 180.0, tDist));
           diffuseColor *= tex;
+          // mountain slopes: rock with strata, forest canopy and wind-packed snow at landscape scale,
+          // which (unlike the ground detail above) does not fade away with distance
+          mtnW = smoothstep(3.0, 12.0, vWPos.y) * smoothstep(25.0, 70.0, tDist);
+          if (mtnW > 0.001) {
+            // three scales; the finest fades out with distance so far slopes do not shimmer
+            vec3 mp = vWPos / 16.0, mq = vWPos / 55.0, mr = vWPos / 170.0;
+            float fineK = 1.0 - smoothstep(70.0, 170.0, tDist);
+            float hq = mTri(uRHgt, mq + 0.2, tW).r, hr = mTri(uRHgt, mr + 0.6, tW).r;
+            float rH = mix(hq * 0.6 + hr * 0.4, mTri(uRHgt, mp, tW).r * 0.4 + hq * 0.35 + hr * 0.25, fineK);
+            vec3 aq = mTri(uRAlb, mq + 0.4, tW).rgb, ar = mTri(uRAlb, mr + 0.1, tW).rgb;
+            vec3 rA = mix(aq * 0.6 + ar * 0.4, mTri(uRAlb, mp, tW).rgb * 0.4 + aq * 0.35 + ar * 0.25, fineK);
+            float rL = dot(rA, vec3(0.333));
+            // sedimentary bands following the height, bent by the rock texture
+            float strata = 0.5 + 0.5 * sin(vWPos.y * 0.45 + hq * 4.0 + texture2D(uRHgt, vWPos.xz / 180.0).r * 9.0);
+            vec3 rockM = mix(vec3(1.0), rA / max(rL, 0.05), 0.5) * (0.8 + rL * 0.3) * (0.88 + 0.2 * strata) * (0.82 + hr * 0.4);
+            // canopy: lumpy crowns with darker gaps between stands
+            float can = mix(texture2D(uRHgt, vWPos.xz / 40.0 + 0.3).r, texture2D(uRHgt, vWPos.xz / 13.0).r * 0.5 + texture2D(uRHgt, vWPos.xz / 40.0 + 0.3).r * 0.5, fineK);
+            vec3 forM = vec3(0.45 + can * 1.1) * vec3(0.94, 1.0, 0.92);
+            vec3 snowM = vec3(0.94 + hq * 0.1);
+            float rk = clamp(vMtn.x + (hq - 0.5) * 0.5, 0.0, 1.0);
+            float sn = smoothstep(0.25, 0.75, vMtn.y + (hq - 0.5) * 0.6);
+            vec3 m = mix(mix(forM, rockM, rk), snowM, sn);
+            diffuseColor.rgb *= mix(vec3(1.0), m, mtnW);
+            // only the coarse relief goes into the lighting
+            mtnH = mix(mix(can * 0.9, hq * 0.55 + hr * 0.45, rk), hq * 0.3, sn);
+          }
           #endif`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          if (mtnW > 0.001) {
+            // bump the mountain detail into the lighting (screen-space derivatives)
+            vec3 dpdx = dFdx(-vViewPosition), dpdy = dFdy(-vViewPosition);
+            float hh = mtnH * 2.2 * mtnW;
+            float dhx = dFdx(hh), dhy = dFdy(hh);
+            vec3 r1 = cross(dpdy, normal), r2 = cross(normal, dpdx);
+            float det = dot(dpdx, r1);
+            vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
+            normal = normalize(abs(det) * normal - grad);
+          }`)
         .replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (1.0 - smoothstep(35.0, 140.0, length(vWPos - cameraPosition)));');
       if (!caustics) return;
       sh.fragmentShader = sh.fragmentShader

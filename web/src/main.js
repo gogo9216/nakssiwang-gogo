@@ -19,7 +19,7 @@ import { BAITS, baitById, favoriteBait } from './bait.js';
 import { BaitRig, BaitCloseup } from './baitmodel.js';
 import { STATS, STAT_MAX, MAX_LEVEL, xpToNext, catchXP, levelReq, defaultChar, addXP } from './rpg.js';
 import { Sound } from './audio.js';
-import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, rodBonus, rodBonusText } from './skills.js';
+import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
 const $ = (id) => document.getElementById(id);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -1201,6 +1201,7 @@ function updateFight(dt, swing) {
   const sp = f.sp;
   const rd = effRod();
   const on = (id) => (F.act[id] || 0) > 0; // skill running now
+  const E = (id) => skEff(id, skLv(id));      // its strength at the angler's skill level
   let anyOn = false;
   for (const k in F.act) { F.act[k] = Math.max(0, F.act[k] - dt); if (F.act[k] > 0) anyOn = true; }
   for (const k in F.cds) F.cds[k] = Math.max(0, F.cds[k] - dt);
@@ -1224,8 +1225,8 @@ function updateFight(dt, swing) {
 
   let pull = sp.power * (0.6 + 0.6 * F.sizeF) * (0.3 + 0.7 * F.stamina) * (F.burst > 0 ? 1.7 : 1) / rd.power;
   if (F.stunT > 0) pull *= 0.15;
-  if (on('reel')) pull *= 0.6;
-  if (on('calm')) { pull *= 0.5; F.runT = 0; F.lateralT = 0; F.burst = 0; }
+  if (on('reel')) pull *= E('reel').pull;
+  if (on('calm')) { pull *= E('calm').pull; F.runT = 0; F.lateralT = 0; F.burst = 0; }
   const counter = clamp(-F.lateral * steer, -1, 1); // + = tilting against the fish = good
 
   if (swing > 0 && F.jumpT < 0) {
@@ -1241,7 +1242,7 @@ function updateFight(dt, swing) {
 
   const steerMul = 1 - 0.38 * counter;
   let target = pull * 0.55 * (0.55 + 0.6 * F.runAway) * steerMul + (reeling ? 0.26 + 0.22 * pull : -0.14) - 0.06 * raise + F.pump;
-  if (on('hold')) target *= 0.7;
+  if (on('hold')) target *= 1 - E('hold').cut;
   if (on('phoenix')) target = clamp(target, 0.35, 0.75);
   if (F.stunT > 0 || (on('calm') || on('tide'))) target = Math.max(target, 0.3); // line stays tight on a stunned / calmed fish
   if (on('reel')) target = Math.min(target + 0.25, 0.92); // fast but never over the limit
@@ -1252,9 +1253,9 @@ function updateFight(dt, swing) {
   let lineOut = pull * sp.speed * 1.5 * F.runAway * (reeling ? 0.3 : 1) * dt;
   if (F.tension > 0.95) lineOut += (F.tension - 0.95) * 4 * dt; // drag slips
   let lineIn = reeling ? rd.reel * (1 - Math.min(0.85, pull * 0.55 * F.runAway)) * dt : 0;
-  if (on('reel')) { lineIn = rd.reel * 2.5 * dt; lineOut *= 0.2; F.stamina -= dt * 0.12 / sp.stamina; }
-  if (on('tide')) { lineIn *= 1.8; lineOut *= 0.5; }
-  if (on('phoenix')) lineIn *= 1.5;
+  if (on('reel')) { const e = E('reel'); lineIn = rd.reel * e.mul * (1 - Math.min(0.5, pull * 0.35)) * dt; lineOut *= e.out; F.stamina -= dt * e.drain / sp.stamina; }
+  if (on('tide')) { const e = E('tide'); lineIn *= e.mul; lineOut *= e.out; }
+  if (on('phoenix')) lineIn *= E('phoenix').mul;
   if (inHidden()) { lineIn *= 2; lineOut *= 0.6; } // the vortex current pulls fish towards the angler
   F.dist = clamp(F.dist + lineOut - lineIn, 0, 75);
   F.ang += F.lateral * 0.2 * sp.speed * dt * (1 - 0.6 * Math.max(counter, 0));
@@ -1692,7 +1693,7 @@ function useSkill(id) {
     Haptics.pattern([[30, 255], [30, 0], [30, 255], [30, 0], [250, 255]]);
   } else if (id === 'king') {
     F.stamina = Math.max(0, F.stamina - P);
-    F.dist = Math.max(3.2, F.dist - 10 * G2);
+    F.dist = Math.max(3.2, F.dist - 7 * G2);
     stun(D);
     fx.splash(G.fish.group.position, 2.2, 140);
     fx.ripple(G.fish.group.position, 6, 2.4);
@@ -1701,7 +1702,7 @@ function useSkill(id) {
     Haptics.pattern([[90, 255], [40, 0], [160, 255], [40, 0], [300, 230]]);
   } else if (id === 'dragon') {
     F.stamina = Math.max(0, F.stamina - P);
-    F.dist = Math.max(3.2, F.dist - 8 * G2);
+    F.dist = Math.max(3.2, F.dist - 5 * G2);
     stun(D);
     fx.splash(G.fish.group.position, 1.8, 110);
     fx.ripple(G.fish.group.position, 4, 2);

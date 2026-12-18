@@ -59,7 +59,7 @@ export function rockGeometry(seed, detail = 3) {
 
 let TEX = null;
 /** rock albedo + height textures (tileable) */
-function rockTextures() {
+export function rockTextures() {
   if (TEX) return TEX;
   const S = 512, r = rng(4242);
   // tileable value noise into a float field
