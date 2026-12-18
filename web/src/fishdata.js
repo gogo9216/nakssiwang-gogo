@@ -901,9 +901,12 @@ export const SPECIES = [
 
 export const RODS = [
   { id: 0, name: '대나무 낚싯대', power: 1.0, reel: 2.4, tolerance: 0.55, price: 0, color: '#c8a45a', desc: '가볍고 손맛이 좋은 입문용.' },
-  { id: 1, name: '카본 낚싯대', power: 1.6, reel: 3.0, tolerance: 0.7, price: 250, color: '#2b2f36', desc: '잉어·송어도 상대할 수 있는 튼튼한 낚싯대.' },
-  { id: 2, name: '프로 루어대', power: 2.4, reel: 3.6, tolerance: 0.85, price: 900, color: '#1f4fa0', desc: '대물 전용. 강한 드랙과 빠른 릴.' },
-  { id: 3, name: '전설의 낚싯대', power: 3.6, reel: 4.2, tolerance: 1.0, price: 3000, color: '#d4a017', desc: '철갑상어도 끌어낼 수 있는 꿈의 장비.' },
+  { id: 1, name: '카본 낚싯대', power: 1.6, reel: 3.0, tolerance: 0.7, price: 250, color: '#2b2f36', desc: '잉어·송어도 상대할 수 있는 튼튼한 낚싯대.',
+    skill: { id: 'hold', name: '강철 버티기', icon: '🛡️', color: '#7fc8ff', dur: 4, cd: 18, desc: '4초 동안 줄이 절대 끊어지지 않고 장력이 30% 낮아진다' } },
+  { id: 2, name: '프로 루어대', power: 2.4, reel: 3.6, tolerance: 0.85, price: 900, color: '#1f4fa0', desc: '대물 전용. 강한 드랙과 빠른 릴.',
+    skill: { id: 'reel', name: '파워 릴링', icon: '⚡', color: '#ffe066', dur: 3, cd: 16, desc: '3초 동안 릴이 저절로 2.5배 빠르게 감기고 물고기 힘을 빼앗는다' } },
+  { id: 3, name: '전설의 낚싯대', power: 3.6, reel: 4.2, tolerance: 1.0, price: 3000, color: '#d4a017', desc: '철갑상어도 끌어낼 수 있는 꿈의 장비.',
+    skill: { id: 'dragon', name: '용의 일격', icon: '🐉', color: '#ff9a3a', dur: 2.5, cd: 24, desc: '물고기 체력 35%를 단숨에 빼앗고 8m 끌어당긴다. 2.5초 동안 물고기가 기절한다' } },
 ];
 
 export function speciesById(id) {

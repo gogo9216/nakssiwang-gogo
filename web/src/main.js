@@ -487,6 +487,7 @@ function setState(s) {
   G.t = 0;
   document.body.dataset.state = s;
   updateActionButton();
+  if (s === 'fight') setupSkillBtn();
   if (!['ready', 'walk'].includes(s)) $('baitDrawer')?.classList.remove('show');
   if (s === 'ready' && G.baitOut) {
     const b = G.baitOut; G.baitOut = null;
@@ -604,6 +605,7 @@ function hookSet(strength) {
     snapT: 0, slackT: 0,
     jumpT: -1, jumpDur: 1, jumpH: 0.8,
     pump: 0,
+    skillT: 0, skillCd: 0, stunT: 0,
     sizeF,
     depth: -0.4,
     dragAcc: 0, reelAcc: 0,
@@ -1044,9 +1046,16 @@ function updateFight(dt, swing) {
   const f = G.fish;
   const sp = f.sp;
   const rd = effRod();
+  const SK = F.skillT > 0 ? RODS[save.rod].skill : null; // rod skill running now
+  F.skillT = Math.max(0, F.skillT - dt);
+  F.skillCd = Math.max(0, F.skillCd - dt);
+  F.stunT = Math.max(0, F.stunT - dt);
+  updateSkillBtn(F);
+  if (F.skillT <= 0 && rod.blankMat.emissiveIntensity > 0) rod.blankMat.emissiveIntensity = Math.max(0, rod.blankMat.emissiveIntensity - dt * 2);
 
   F.modeT -= dt;
-  if (F.modeT <= 0) chooseFightMode(F, sp);
+  if (F.stunT > 0) { F.runT = 0; F.lateralT = 0; } // stunned fish just hangs there
+  else if (F.modeT <= 0) chooseFightMode(F, sp);
   F.burst = Math.max(0, F.burst - dt);
   F.lateral += (F.lateralT - F.lateral) * Math.min(1, dt * 2.2);
   F.runAway += (F.runT - F.runAway) * Math.min(1, dt * 2.5);
@@ -1056,6 +1065,8 @@ function updateFight(dt, swing) {
   const reeling = G.reelHeld;
 
   let pull = sp.power * (0.6 + 0.6 * F.sizeF) * (0.3 + 0.7 * F.stamina) * (F.burst > 0 ? 1.7 : 1) / rd.power;
+  if (F.stunT > 0) pull *= 0.15;
+  if (SK && SK.id === 'reel') pull *= 0.6;
   const counter = clamp(-F.lateral * steer, -1, 1); // + = tilting against the fish = good
 
   if (swing > 0 && F.jumpT < 0) {
@@ -1071,13 +1082,17 @@ function updateFight(dt, swing) {
 
   const steerMul = 1 - 0.38 * counter;
   let target = pull * 0.55 * (0.55 + 0.6 * F.runAway) * steerMul + (reeling ? 0.26 + 0.22 * pull : -0.14) - 0.06 * raise + F.pump;
+  if (SK && SK.id === 'hold') target *= 0.7;
+  if (F.stunT > 0) target = Math.max(target, 0.3); // line stays tight on the stunned fish
+  if (SK && SK.id === 'reel') target = Math.min(target + 0.25, 0.92); // fast but never over the limit
   target = clamp(target, 0, 1.45);
   F.tension += (target - F.tension) * Math.min(1, dt * (target > F.tension ? 4 : 2.2));
 
   // line in/out
   let lineOut = pull * sp.speed * 1.5 * F.runAway * (reeling ? 0.3 : 1) * dt;
   if (F.tension > 0.95) lineOut += (F.tension - 0.95) * 4 * dt; // drag slips
-  const lineIn = reeling ? rd.reel * (1 - Math.min(0.85, pull * 0.55 * F.runAway)) * dt : 0;
+  let lineIn = reeling ? rd.reel * (1 - Math.min(0.85, pull * 0.55 * F.runAway)) * dt : 0;
+  if (SK && SK.id === 'reel') { lineIn = rd.reel * 2.5 * dt; lineOut *= 0.2; F.stamina -= dt * 0.12 / sp.stamina; }
   F.dist = clamp(F.dist + lineOut - lineIn, 0, 75);
   F.ang += F.lateral * 0.2 * sp.speed * dt * (1 - 0.6 * Math.max(counter, 0));
   if (counter > 0) F.ang -= Math.sign(F.ang) * 0.04 * counter * dt;
@@ -1113,7 +1128,7 @@ function updateFight(dt, swing) {
   }
 
   // lose conditions
-  if (F.tension > 1.0) F.snapT += dt; else F.snapT = Math.max(0, F.snapT - dt * 0.6);
+  if (F.tension > 1.0 && !(SK && SK.id === 'hold')) F.snapT += dt; else F.snapT = Math.max(0, F.snapT - dt * (SK && SK.id === 'hold' ? 2 : 0.6));
   if (F.snapT > rd.tolerance) {
     Haptics.snap();
     sound.snap();
@@ -1121,7 +1136,7 @@ function updateFight(dt, swing) {
     fail(save.rod < sp.minRod ? '줄이 끊어졌다! 더 튼튼한 낚싯대가 필요해요' : '줄이 끊어졌다! 장력을 조절하세요');
     return;
   }
-  if (F.tension < 0.1) F.slackT += dt; else F.slackT = Math.max(0, F.slackT - dt);
+  if (F.tension < 0.1 && F.stunT <= 0) F.slackT += dt; else F.slackT = Math.max(0, F.slackT - dt * (F.stunT > 0 ? 3 : 1)); // a stunned fish never slips off
   if (F.slackT > 2.8) { fail('줄이 느슨해져 물고기가 빠져나갔다'); return; }
   if (F.dist > F.maxDist + 15) { fail('줄이 다 풀려버렸다…'); return; }
 
@@ -1453,6 +1468,63 @@ function closePanel() {
 }
 $('btnDex').addEventListener('click', () => openPanel('panelDex'));
 $('btnShop').addEventListener('click', () => openPanel('panelShop'));
+
+// ================================================================ rod skills (fight only)
+function useSkill() {
+  const F = G.fight;
+  const sk = RODS[save.rod].skill;
+  if (G.state !== 'fight' || !F || !sk) return;
+  if (F.skillCd > 0 || F.skillT > 0) { toast(`${sk.icon} ${sk.name} 재사용까지 ${Math.ceil(F.skillCd)}초`, 0.9, 'warn'); return; }
+  F.skillT = sk.dur;
+  F.skillCd = sk.cd + sk.dur;
+  rod.blankMat.emissive.set(sk.color);
+  rod.blankMat.emissiveIntensity = 1.2;
+  const fl = $('skillFlash');
+  fl.style.setProperty('--sc', sk.color);
+  fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
+  $('skillName').textContent = `${sk.icon} ${sk.name}`;
+  $('skillName').style.color = sk.color;
+  $('skillName').classList.remove('go'); void $('skillName').offsetWidth; $('skillName').classList.add('go');
+  if (sk.id === 'dragon') {
+    F.stamina = Math.max(0, F.stamina - 0.35);
+    F.dist = Math.max(3.2, F.dist - 8);
+    F.stunT = sk.dur; F.runT = 0; F.runAway = 0; F.burst = 0; F.jumpT = -1;
+    fx.splash(G.fish.group.position, 1.8, 110);
+    fx.ripple(G.fish.group.position, 4, 2);
+    cam.shake = 1.2;
+    sound.legendTitle();
+    Haptics.pattern([[90, 255], [40, 0], [160, 255], [40, 0], [260, 200]]);
+  } else if (sk.id === 'reel') {
+    sound.click(0.2, 2400);
+    Haptics.pattern([[30, 200], [20, 0], [30, 200], [20, 0], [30, 200], [20, 0], [120, 255]]);
+  } else {
+    F.snapT = 0;
+    sound.plop(0.8);
+    Haptics.pattern([[160, 180], [60, 0], [120, 140]]);
+  }
+}
+function updateSkillBtn(F) {
+  const sk = RODS[save.rod].skill;
+  const b = $('skillBtn');
+  if (!sk) return;
+  const ready = F.skillCd <= 0 && F.skillT <= 0;
+  const frac = F.skillT > 0 ? 1 : 1 - F.skillCd / (sk.cd + sk.dur);
+  b.style.setProperty('--p', (frac * 100).toFixed(1));
+  b.style.setProperty('--sc', sk.color);
+  b.classList.toggle('ready', ready);
+  b.classList.toggle('active', F.skillT > 0);
+  $('skillCd').textContent = ready ? '' : F.skillT > 0 ? '발동 중' : Math.ceil(F.skillCd) + '초';
+}
+function setupSkillBtn() {
+  const sk = RODS[save.rod].skill;
+  document.body.classList.toggle('hasSkill', !!sk);
+  if (!sk) return;
+  $('skillIcon').textContent = sk.icon;
+  $('skillLabel').textContent = sk.name;
+}
+$('skillBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); useSkill(); });
+window.addEventListener('keydown', (e) => { if ((e.key === 'r' || e.key === 'R') && G.state === 'fight') useSkill(); });
+setupSkillBtn();
 
 // ================================================================ character (RPG)
 function updateLvChip() {
@@ -2147,7 +2219,8 @@ function renderShop() {
     el.className = 'shopItem' + (eq ? ' equipped' : '');
     el.innerHTML = `<div class="rodSwatch" style="background:${r.color}"></div>
       <div class="si"><b>${r.name}</b><br><small>${r.desc}</small><br>
-      <small>힘 ${'■'.repeat(Math.round(r.power * 1.4))} · 릴 속도 ${r.reel.toFixed(1)} · 내구 ${'■'.repeat(Math.round(r.tolerance * 5))}</small></div>`;
+      <small>힘 ${'■'.repeat(Math.round(r.power * 1.4))} · 릴 속도 ${r.reel.toFixed(1)} · 내구 ${'■'.repeat(Math.round(r.tolerance * 5))}</small>
+      ${r.skill ? `<br><small class="rodSkill" style="--sc:${r.skill.color}">${r.skill.icon} 고유 기술 <b>${r.skill.name}</b> — ${r.skill.desc} (재사용 ${r.skill.cd}초)</small>` : '<br><small style="opacity:.6">고유 기술 없음</small>'}</div>`;
     const btn = document.createElement('button');
     if (eq) { btn.textContent = '장착 중'; btn.disabled = true; }
     else if (owned) { btn.textContent = '장착'; btn.onclick = () => { save.rod = r.id; applySettings(); persist(); renderShop(); updateHud(true); sound.click(); }; }
