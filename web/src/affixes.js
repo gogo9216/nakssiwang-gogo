@@ -5,7 +5,7 @@ import { locationById } from './locations.js';
 import { LEGEND_FISH } from './legend.js';
 
 /** legendary fish can only be caught on location (GPS), so they are worth a fortune */
-export const LEGEND_PREMIUM = 50;
+export const LEGEND_PREMIUM = 10; // on top of SELL_MULT (5): legends keep their old ×50 price
 
 const AFFIXES = [
   { id: 'value', w: 10, range: [10, 30], text: (v) => `판매 가치 <em>+${v}%</em>`, mult: (v) => 1 + v / 100 },
@@ -43,10 +43,15 @@ export function rollAffixes(sp) {
 
 function affixDef(id) { return AFFIXES.find((a) => a.id === id); }
 
+/** market rate on top of the base table prices: early catches must pay for the first gear quickly.
+ *  The vortex pond bites very fast, so its own fish get less of the raise. */
+export const SELL_MULT = 5;
+function sellMult(sp) { return sp.locs && sp.locs.length === 1 && sp.locs[0] === 'hidden' ? 3 : SELL_MULT; }
+
 /** Computes sell value, size percentile and "fish power" for a caught fish record. */
 export function appraise(rec, sp) {
   const sizeF = Math.min(1, Math.max(0, (rec.len - sp.len[0]) / (sp.len[1] - sp.len[0])));
-  let value = sp.price * (0.7 + 1.3 * sizeF) * RARITY_MULT[sp.rarity];
+  let value = sp.price * (0.7 + 1.3 * sizeF) * RARITY_MULT[sp.rarity] * sellMult(sp);
   for (const a of rec.affixes) { const d = affixDef(a.id); if (d) value *= d.mult(a.v); }
   if (rec.ancient) value *= 2;
   if (LEGEND_FISH.has(sp.id)) value *= LEGEND_PREMIUM;
@@ -108,7 +113,7 @@ export function tooltipHTML(rec, sp, opts = {}) {
       <div class="ft">
         ${sp.minRod > 0 ? `<div class="req">필요 장비: ${['', '중급', '상급', '최상급'][sp.minRod]} 이상 낚싯대 <span style="opacity:.6">(${RODS.filter((r) => r.tier === sp.minRod).map((r) => r.name).join(', ')} 등)</span></div>` : ''}
         ${levelReq(sp) > 1 ? `<div class="req">필요 레벨: Lv.${levelReq(sp)}</div>` : ''}
-        ${LEGEND_FISH.has(sp.id) ? `<div class="row legendPrem"><span>📍 전설 프리미엄</span><span class="gold">×${LEGEND_PREMIUM}</span></div>` : ''}
+        ${LEGEND_FISH.has(sp.id) ? `<div class="row legendPrem"><span>📍 전설 프리미엄</span><span class="gold">×${LEGEND_PREMIUM * SELL_MULT}</span></div>` : ''}
         <div class="row"><span>판매 가치</span><span class="gold">${ap.value.toLocaleString()} <b class="coin"></b></span></div>
         <div class="row dim"><span>${sp.en}</span><span>${rec.hour !== undefined ? hourText(rec.hour) : ''}</span></div>
       </div>
