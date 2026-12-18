@@ -162,6 +162,13 @@ function foldLook() {
   SPOT.yaw = wrapA(SPOT.yaw + d);
   look.yaw -= d; look.tYaw -= d;
 }
+let bumpT = 0;
+function bump() {
+  if (performance.now() - bumpT < 600) return;
+  bumpT = performance.now();
+  Haptics.tick();
+  sound.step('earth');
+}
 function updateWalk(dt) {
   const K = walk.keys;
   const turn = (K.tr - K.tl);
@@ -188,7 +195,15 @@ function updateWalk(dt) {
       const rise = g - g0, len = Math.hypot(x - CAMERA_POS.x, z - CAMERA_POS.z) || 1e-4;
       return rise < 0.9 || rise / len < 1.1 || Math.abs(rise) < 0.08; // up a step or gentle slope only
     };
-    const tryMove = (x, z) => { if (!ok(x, z)) return false; CAMERA_POS.x = x; CAMERA_POS.z = z; return true; };
+    const tryMove = (x, z) => {
+      // trees and boulders push the angler aside, so they slide around trunks instead of passing through
+      const [rx, rz, hit] = world.resolveCollision(x, z, 0.42);
+      if (!ok(rx, rz)) return false;
+      if (hit) bump();
+      if (hit && Math.hypot(rx - CAMERA_POS.x, rz - CAMERA_POS.z) < step * 0.15) return false;
+      CAMERA_POS.x = rx; CAMERA_POS.z = rz;
+      return true;
+    };
     // slide along shores and pier edges instead of sticking to them
     if (!tryMove(CAMERA_POS.x + dx, CAMERA_POS.z + dz) && !tryMove(CAMERA_POS.x + dx, CAMERA_POS.z) && !tryMove(CAMERA_POS.x, CAMERA_POS.z + dz)) walk.speed *= 0.5;
     const before = walk.phase;
@@ -1622,6 +1637,8 @@ window.__debug = {
   moveSpot: (id) => moveSpot(id),
   get spot() { return SPOT; },
   walk, startWalk, stopWalk, walkGround,
+  teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
+  colliders: () => [...world.colGrid.values()].flat(),
   G, input, world, save,
   cast: (p = 0.6) => doCast(p),
   swing: (v = 8) => input.swingQueue.push(v),

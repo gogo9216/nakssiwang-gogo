@@ -166,6 +166,7 @@ export class World {
     const quality = this.Q.trees;
     setBasin(loc.basin);
     this.spots = computeSpots(loc);
+    this.colGrid = new Map(); // solid obstacles (tree trunks, boulders) for the walking angler
     this.root = new THREE.Group();
     scene.add(this.root);
     this.scene = this.root;
@@ -241,6 +242,36 @@ export class World {
       if ((x - b.x) ** 2 + (z - b.z) ** 2 < r * r) return true;
     }
     return false;
+  }
+
+  addCollider(x, z, r) {
+    const key = (Math.floor(x / 8) * 4096) + Math.floor(z / 8);
+    let cell = this.colGrid.get(key);
+    if (!cell) this.colGrid.set(key, (cell = []));
+    cell.push({ x, z, r });
+  }
+
+  /** push a walker of radius pr at (x, z) out of every obstacle it overlaps; returns [x, z, hit] */
+  resolveCollision(x, z, pr = 0.3) {
+    let hit = false;
+    for (let it = 0; it < 3; it++) {
+      let moved = false;
+      const cx = Math.floor(x / 8), cz = Math.floor(z / 8);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const cell = this.colGrid.get((cx + i) * 4096 + cz + j);
+        if (!cell) continue;
+        for (const c of cell) {
+          const dx = x - c.x, dz = z - c.z, rr = c.r + pr;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= rr * rr) continue;
+          const d = Math.sqrt(d2) || 1e-4;
+          x = c.x + (dx / d) * rr; z = c.z + (dz / d) * rr;
+          hit = moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+    return [x, z, hit];
   }
 
   spotById(id) { return this.spots.find((s) => s.def.id === id) || this.spots[0]; }
@@ -672,6 +703,7 @@ export class World {
       q.setFromAxisAngle(v.set(0, 1, 0), Math.random() * 6.28);
       s.set(sc, sc * (0.85 + Math.random() * 0.4), sc);
       m.compose(v.set(x, h - 0.3, z), q, s);
+      this.addCollider(x, z, 0.28 + sc * 0.22);
       if (Math.random() < T.pine) {
         pineMesh.setMatrixAt(np, m);
         const l = 0.75 + Math.random() * 0.3;
@@ -870,8 +902,11 @@ export class World {
       if (Math.abs(x) < 6 && z > -14 && z < 12) continue;
       const sc = 0.5 + Math.pow(Math.random(), 2) * 3.2;
       q.setFromEuler(new THREE.Euler(Math.random() * 3, Math.random() * 3, Math.random() * 3));
-      m.compose(v.set(x, h + sc * 0.2, z), q, s.set(sc, sc * (0.6 + Math.random() * 0.5), sc));
+      const sy = sc * (0.6 + Math.random() * 0.5);
+      m.compose(v.set(x, h + sc * 0.2, z), q, s.set(sc, sy, sc));
       mesh.setMatrixAt(n, m);
+      // pebbles can be stepped over; anything knee high blocks the way
+      if (sc * 0.2 + sy * 0.8 > 0.45) this.addCollider(x, z, sc * 1.02);
       col.copy(base).multiplyScalar(0.75 + Math.random() * 0.5);
       if (this.loc.trees.snowy && Math.random() < 0.5) col.set('#e8eef4');
       mesh.setColorAt(n++, col);
