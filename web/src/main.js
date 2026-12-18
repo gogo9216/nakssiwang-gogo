@@ -2757,7 +2757,7 @@ function openAquarium() {
   $('panelAqua').classList.add('show');
   document.body.classList.add('aquaOpen');
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
-  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff);
+  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx);
   aquarium.resize(window.innerWidth, window.innerHeight);
   renderAquaList();
   renderDecorBar();
@@ -2772,7 +2772,7 @@ let aquaWarm = { state: 'idle', key: '' };
 function warmAquarium() {
   if (aquaWarm.state === 'busy' || G.panel === 'panelAqua') return;
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
-  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff);
+  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx);
   const key = aquarium.fishKey + '#' + aquarium.decorKey;
   if (aquaWarm.key === key && aquaWarm.state === 'done') return;
   aquaWarm.state = 'busy';
@@ -2793,7 +2793,7 @@ function renderDecorBar() {
     b.innerHTML = `<span>${pl.icon}</span>${pl.name}`;
     b.onclick = () => {
       save.plantsOff = on ? [...save.plantsOff, pl.id] : save.plantsOff.filter((x) => x !== pl.id);
-      aquarium.setPlants(save.plantsOff);
+      aquarium.setPlants(save.plantsOff, save.tankIdx);
       persist(); renderDecorBar(); sound.plop(0.4); Haptics.tick();
     };
     bar.appendChild(b);
@@ -2808,7 +2808,7 @@ function renderDecorBar() {
     b.innerHTML = `<span>${d.icon}</span>${d.name}`;
     b.onclick = () => {
       save.decorOn = on ? save.decorOn.filter((x) => x !== d.id) : [...save.decorOn, d.id];
-      aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff);
+      aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx);
       persist(); renderDecorBar(); sound.plop(0.5); Haptics.tick();
     };
     bar.appendChild(b);
@@ -2874,7 +2874,7 @@ function buyTank() {
 }
 function refreshAqua() {
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
-  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff);
+  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx);
   renderAquaList();
   renderDecorBar();
 }

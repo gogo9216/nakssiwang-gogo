@@ -232,18 +232,71 @@ export const PLANTS = [
 ];
 
 /**
+ * Where the free-standing plants grow. Layout 0 is the original hand-placed tank; every other tank
+ * number gets its own arrangement from a seed: tape grass clumps along the back, sword rosettes,
+ * crypt groups, stem bushes, carpet patches and floating-plant rafts at new spots clear of the rocks.
+ * (Anubias and java fern grow on the rocks and driftwood, so they stay put.)
+ */
+export function plantLayout(layout, rocks = []) {
+  if (!layout) {
+    return {
+      val: [[-1.72, -0.68, 26], [-0.85, -0.82, 18], [0.15, -0.86, 20], [1.05, -0.84, 16], [1.86, -0.66, 22]],
+      sword: [[-0.72, -0.32, 20, [0.45, 0.85], 0.17, [0.5, 0.9]], [1.5, -0.2, 14, [0.35, 0.65], 0.14, [0.6, 1.0]]],
+      crypt: [[0.45, -0.05], [-1.25, 0.15], [1.05, 0.2], [-0.05, 0.15]],
+      stem: [[-1.3, -0.45, 18], [1.9, -0.25, 10], [-0.25, -0.75, 10]],
+      carpet: [[-0.35, 0.5, 0.65], [0.85, 0.55, 0.5], [-1.5, 0.6, 0.4], [1.75, 0.62, 0.32], [0.25, 0.68, 0.4]],
+      float: [[1.6, -0.5], [-1.55, -0.55]],
+    };
+  }
+  const R = rnd(9001 + layout * 7919);
+  const nRock = rocks.length;
+  const taken = rocks.map(([x, z, r]) => [x, z, r + 0.12]);
+  // tall back plants may grow behind a rock (only its core is off limits)
+  const free = (x, z, r, rockK) => taken.every(([tx, tz, tr], i) => Math.hypot(x - tx, (z - tz) * 1.3) > r + tr * (i < nRock ? rockK : 1));
+  // place n items in a band; keep them apart from rocks and from each other
+  const pick = (n, x0, x1, z0, z1, r, keep = true, rockK = 1) => {
+    const out = [];
+    for (let tries = 0; out.length < n && tries < 600; tries++) {
+      const x = x0 + R() * (x1 - x0), z = z0 + R() * (z1 - z0);
+      if (!free(x, z, r, rockK)) continue;
+      out.push([x, z]);
+      if (keep) taken.push([x, z, r]);
+    }
+    return out;
+  };
+  // a few styles so tanks differ in character, not only in jitter
+  const style = layout % 3; // 0: island in the middle, 1: heavy left, 2: heavy right
+  const side = style === 1 ? -1 : style === 2 ? 1 : 0;
+  const bx = (lo, hi) => side ? [side < 0 ? lo : -hi * 0.4, side < 0 ? hi * 0.4 : hi] : [lo, hi];
+  const nVal = 4 + Math.floor(R() * 3);
+  const val = pick(nVal, -1.95, 1.95, -0.9, -0.62, 0.2, true, 0.45).map(([x, z]) => [x, z, 16 + Math.floor(R() * 14)]);
+  const [sx0, sx1] = bx(-1.6, 1.6);
+  const sword = pick(1 + Math.floor(R() * 2) + (style === 0 ? 1 : 0), sx0, sx1, -0.4, -0.05, 0.3).map(([x, z]) => { const big = 0.55 + R() * 0.35; return [x, z, 12 + Math.floor(R() * 10), [big * 0.53, big], 0.12 + big * 0.06, [0.5, 0.95]]; });
+  if (style === 0) sword.push(...pick(1, -0.4, 0.4, -0.15, 0.1, 0.28).map(([x, z]) => [x, z, 18, [0.4, 0.75], 0.16, [0.5, 0.9]]));
+  const crypt = pick(3 + Math.floor(R() * 3), -1.8, 1.8, -0.1, 0.32, 0.14);
+  const [tx0, tx1] = bx(-1.9, 1.9);
+  const stem = pick(3 + Math.floor(R() * 2), tx0, tx1, -0.85, -0.3, 0.18, true, 0.5).map(([x, z]) => [x, z, 10 + Math.floor(R() * 10)]);
+  const carpet = pick(3 + Math.floor(R() * 3), -1.7, 1.7, 0.45, 0.7, 0.25, false).map(([x, z]) => [x, z, 0.3 + R() * 0.35]);
+  const float = [[-1.6 + R() * 3.2, -0.6 + R() * 0.3], [-1.6 + R() * 3.2, -0.6 + R() * 0.3]];
+  return { val, sword, crypt, stem, carpet, float };
+}
+
+let TX = null; // leaf textures are shared by every layout
+
+/**
  * Builds all plants of the tank. env: { sandY, SURF, BOT, TW, TD, lite, rocks: [[x,z,r]], woodPoints: [Vector3] }
  * Returns { group, floaters } (floaters = floating leaves for gentle drift).
  */
 export function buildPlants(env) {
   const { sandY, SURF, lite } = env;
-  const R = rnd(2024);
+  const L = plantLayout(env.layout || 0, env.rocks);
+  const R = rnd(2024 + (env.layout || 0) * 977);
   const group = new THREE.Group();
   const dens = lite ? 0.55 : 1;
 
   // ---- tape grass along the back
   const val = new Batch();
-  for (const [cx, cz, n] of [[-1.72, -0.68, 26], [-0.85, -0.82, 18], [0.15, -0.86, 20], [1.05, -0.84, 16], [1.86, -0.66, 22]]) {
+  for (const [cx, cz, n] of L.val) {
     for (let i = 0; i < Math.round(n * dens); i++) {
       const x = cx + (R() - 0.5) * 0.4, z = cz + (R() - 0.5) * 0.22;
       const y0 = sandY(x, z) - 0.02;
@@ -271,9 +324,10 @@ export function buildPlants(env) {
       batch.add(g, y0, flex, tint(R, (R() - 0.5) * 0.03, -0.1 * inner));
     }
   };
-  rosette(sword, -0.72, -0.32, Math.round(20 * dens) + 4, [0.45, 0.85], 0.17, [0.5, 0.9], 0.02);
-  rosette(sword, 1.5, -0.2, Math.round(14 * dens) + 4, [0.35, 0.65], 0.14, [0.6, 1.0], 0.02);
-  for (const [x, z] of [[0.45, -0.05], [-1.25, 0.15], [1.05, 0.2], [-0.05, 0.15]]) {
+  for (const [x, z, n, lenR, wid, bendR] of L.sword) {
+    rosette(sword, x, z, Math.round(n * dens) + 4, lenR, wid, bendR, 0.02);
+  }
+  for (const [x, z] of L.crypt) {
     rosette(crypt, x, z, Math.round(9 * dens) + 3, [0.16, 0.3], 0.085, [0.6, 1.1], 0.015);
   }
 
@@ -300,7 +354,7 @@ export function buildPlants(env) {
 
   // ---- stem plants (rotala-like): whorls of small leaves, red tops; a dense bush in the back left
   const stem = new Batch(), stalk = new Batch();
-  const stemSpots = [[-1.3, -0.45, 18], [1.9, -0.25, 10], [-0.25, -0.75, 10]];
+  const stemSpots = L.stem;
   for (const [cx, cz, n] of stemSpots) {
     for (let s = 0; s < Math.round(n * dens) + 2; s++) {
       const x = cx + (R() - 0.5) * 0.32, z = cz + (R() - 0.5) * 0.22;
@@ -333,8 +387,8 @@ export function buildPlants(env) {
     }
   }
 
-  const tx = {};
-  for (const k in LEAVES) tx[k] = LEAVES[k]();
+  if (!TX) { TX = {}; for (const k in LEAVES) TX[k] = LEAVES[k](); }
+  const tx = TX;
   for (const [b, map, o, id] of [
     [val, tx.val, { glow: 0.2, roughness: 0.6 }, 'val'],
     [sword, tx.sword, { glow: 0.12, roughness: 0.45 }, 'sword'],
@@ -355,7 +409,7 @@ export function buildPlants(env) {
   const cMat = aquaPatch(new THREE.MeshStandardMaterial({ map: tx.carpet, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.6 }), { glow: 0.06 });
   const carpet = new THREE.InstancedMesh(cGeo, cMat, cN);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), v = new THREE.Vector3(), e = new THREE.Euler(), col = new THREE.Color();
-  const patches = env.carpetPatches;
+  const patches = L.carpet;
   for (let i = 0; i < cN; i++) {
     const p = patches[i % patches.length];
     const a = R() * Math.PI * 2, d = Math.pow(R(), 0.7) * p[2];
@@ -397,7 +451,7 @@ export function buildPlants(env) {
   const floaters = new THREE.InstancedMesh(fGeo, fMat, fN);
   const fl = [];
   for (let i = 0; i < fN; i++) {
-    const p = i % 3 === 0 ? [1.6, -0.5] : [-1.55, -0.55];
+    const p = i % 3 === 0 ? L.float[0] : L.float[1];
     const a = R() * 6.28, d = Math.sqrt(R()) * 0.42;
     fl.push({ x: p[0] + Math.cos(a) * d, z: p[1] + Math.sin(a) * d * 0.7, r: R() * 6.28, k: 0.6 + R() * 0.8, ph: R() * 6.28 });
     floaters.setColorAt(i, col.setRGB(1, 1, 1).multiplyScalar(0.8 + R() * 0.3));

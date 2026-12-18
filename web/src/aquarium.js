@@ -485,17 +485,16 @@ export class Aquarium {
 
     // ---------------------------------------------------------- plants
     const R = rnd(77);
-    const plantSet = buildPlants({
+    this.plantEnv = {
       sandY, SURF, BOT, TW, TD, lite,
+      rocks: rocks.map(([x, z, r]) => [x, z, r]),
       anubiasSpots: [
         [-1.45, sandY(-1.45, -0.5) + 0.3, -0.32, 7], [1.3, sandY(1.3, -0.5) + 0.36, -0.28, 9], [0.75, sandY(0.75, -0.72) + 0.16, -0.6, 4],
       ],
       fernSpots: [[-0.3, BOT + 0.52, -0.52, 8], [0.12, BOT + 0.88, -0.64, 6], [0.62, BOT + 0.56, -0.36, 5]],
-      carpetPatches: [[-0.35, 0.5, 0.65], [0.85, 0.55, 0.5], [-1.5, 0.6, 0.4], [1.75, 0.62, 0.32], [0.25, 0.68, 0.4]],
-    });
-    s.add(plantSet.group);
-    this.plantGroup = plantSet.group;
-    this.floaters = plantSet.floaters;
+    };
+    this.plantLayoutId = -1;
+    this.setPlantLayout(0);
 
     // loose gravel in the foreground
     const gravelN = lite ? 160 : 420;
@@ -690,8 +689,23 @@ export class Aquarium {
     }
   }
 
-  /** hide the plant kinds the player switched off in this tank */
-  setPlants(off = []) {
+  /** each tank has its own planting: rebuild the plants when another tank is shown */
+  setPlantLayout(id) {
+    if (id === this.plantLayoutId) return;
+    this.plantLayoutId = id;
+    if (this.plantGroup) {
+      this.scene.remove(this.plantGroup);
+      this.plantGroup.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+    }
+    const set = buildPlants({ ...this.plantEnv, layout: id });
+    this.scene.add(set.group);
+    this.plantGroup = set.group;
+    this.floaters = set.floaters;
+  }
+
+  /** hide the plant kinds the player switched off in this tank; layout = tank number */
+  setPlants(off = [], layout = this.plantLayoutId) {
+    this.setPlantLayout(layout);
     const o = new Set(off);
     for (const m of this.plantGroup.children) m.visible = !o.has(m.userData.plant);
   }
