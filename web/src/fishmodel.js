@@ -713,6 +713,30 @@ function flukeTexture() {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+let _hairTex = null;
+function hairTexture() {
+  // fine strands running pole to pole: on a sphere they fan out from the crown like combed hair
+  if (_hairTex) return _hairTex;
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#6e2012'; g.fillRect(0, 0, 512, 128);
+  let seed = 11;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const shades = ['#8e2c16', '#a83a1c', '#c24e24', '#5a180c', '#b4461e', '#d8683a'];
+  for (let i = 0; i < 900; i++) {
+    const x = rnd() * 512, w = 0.6 + rnd() * 1.6;
+    g.strokeStyle = shades[(rnd() * shades.length) | 0];
+    g.globalAlpha = 0.35 + rnd() * 0.5;
+    g.lineWidth = w;
+    g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + (rnd() - 0.5) * 8, 40, x + (rnd() - 0.5) * 8, 90, x + (rnd() - 0.5) * 6, 128); g.stroke();
+  }
+  _hairTex = new THREE.CanvasTexture(c);
+  _hairTex.colorSpace = THREE.SRGBColorSpace;
+  _hairTex.wrapS = THREE.RepeatWrapping;
+  return _hairTex;
+}
+
 function buildMermaid(inner, uniforms, add, setParent) {
   const M = (o) => specialMat(uniforms, o);
   const skin = M({ color: '#ecc2a4', roughness: 0.48, clearcoat: 0.18, clearcoatRoughness: 0.5, sheen: 0.6, sheenColor: new THREE.Color('#ffc8b4'), sheenRoughness: 0.5 });
@@ -846,58 +870,139 @@ function buildMermaid(inner, uniforms, add, setParent) {
   H.rotation.z = 0.28;
   up.add(H);
   setParent(H, 0);
-  add(ellipsoid(0.058, 0.064, 0.05, 28), skin, -0.006, 0.006, 0); // cranium
-  add(ellipsoid(0.04, 0.036, 0.04, 20), skin, 0.02, -0.03, 0); // jaw
-  add(ellipsoid(0.018, 0.016, 0.03, 14), skin, 0.036, -0.044, 0); // chin
-  for (const s of [1, -1]) add(ellipsoid(0.017, 0.012, 0.012, 12), skin, 0.03, -0.012, s * 0.026); // cheeks
-  // nose
-  const nose = new THREE.SphereGeometry(1, 14, 10);
-  nose.scale(0.009, 0.014, 0.0062);
-  nose.rotateZ(0.35);
-  add(nose, skin, 0.052, -0.004, 0);
-  // eyes: white, iris, pupil, upper lid line, brow
-  const white = M({ color: '#f8f4f0', roughness: 0.15, clearcoat: 1 });
-  const iris = M({ color: '#2f7a8a', roughness: 0.2, clearcoat: 1, metalness: 0.1 });
-  const pupil = M({ color: '#0a0a10', roughness: 0.1, clearcoat: 1 });
-  const lash = M({ color: '#2a1410', roughness: 0.6 });
-  const brow = M({ color: '#5a1c10', roughness: 0.7 });
-  for (const s of [1, -1]) {
-    add(ellipsoid(0.0085, 0.0062, 0.0105, 14), white, 0.044, 0.013, s * 0.021);
-    add(new THREE.SphereGeometry(0.0052, 12, 10), iris, 0.0505, 0.013, s * 0.021);
-    add(new THREE.SphereGeometry(0.0026, 10, 8), pupil, 0.0545, 0.013, s * 0.021);
-    const lid = taperTube([new THREE.Vector3(0.047, 0.016, s * 0.012), new THREE.Vector3(0.052, 0.021, s * 0.021), new THREE.Vector3(0.046, 0.017, s * 0.031)], () => 0.0014, 10, 5);
-    add(lid, lash);
-    add(taperTube([new THREE.Vector3(0.05, 0.026, s * 0.01), new THREE.Vector3(0.052, 0.031, s * 0.021), new THREE.Vector3(0.044, 0.029, s * 0.033)], (u) => 0.0022 * (1 - u * 0.5), 10, 5), brow);
+  // one smooth sculpted head: a sphere pushed into skull, jaw and chin, with the face modelled into it
+  const HC = new THREE.Vector3(-0.004, 0.004, 0), HR = new THREE.Vector3(0.054, 0.064, 0.046);
+  const headG = new THREE.SphereGeometry(1, 200, 150);
+  const hp = headG.attributes.position;
+  const hcol = new Float32Array(hp.count * 3);
+  const skinC = new THREE.Color('#f3cdb2'), lipC = new THREE.Color('#d05868'), blushC = new THREE.Color('#f2a08e'), lidC = new THREE.Color('#c99a8a');
+  const g2 = (Y, Z, y0, z0, sy, sz) => Math.exp(-(((Y - y0) / sy) ** 2) - (((Z - z0) / sz) ** 2));
+  const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const spow = (v, e) => Math.sign(v) * Math.abs(v) ** e;
+  const tmpC = new THREE.Color();
+  for (let i = 0; i < hp.count; i++) {
+    const nx = hp.getX(i), ny = hp.getY(i), nz = hp.getZ(i);
+    const front = ss(-0.1, 0.5, nx);
+    let x = spow(nx, 1 - front * (ny < 0 ? 0.45 : 0.25)) * HR.x, y = ny * HR.y, z = spow(nz, 0.9) * HR.z;
+    const low = ss(0.0, -0.95, ny); // lower face narrows into a soft jaw and small chin
+    z *= 1 - 0.46 * low * (0.6 + 0.4 * front);
+    x *= 1 - low * (nx > 0 ? 0.06 : 0.42);
+    const Y = y, Z = z, wf = ss(0.35, 0.85, nx);
+    let dx = 0;
+    const sock = g2(Y, Z, 0.001, 0.019, 0.008, 0.011) + g2(Y, Z, 0.001, -0.019, 0.008, 0.011);
+    dx -= 0.0042 * sock; // eye sockets
+    dx += 0.0016 * (g2(Y, Z, 0.012, 0.02, 0.005, 0.013) + g2(Y, Z, 0.012, -0.02, 0.005, 0.013)); // brow bone
+    const t = Math.min(1, Math.max(0, (0.006 - Y) / 0.032));
+    dx += (0.001 + 0.0062 * t ** 1.7) * Math.exp(-((Z / (0.0034 + 0.0026 * t)) ** 2)) * ss(0.01, 0.0, Y) * ss(-0.034, -0.027, Y); // nose bridge
+    dx += 0.0028 * g2(Y, Z, -0.0245, 0, 0.004, 0.0045); // nose tip
+    dx += 0.0012 * (g2(Y, Z, -0.027, 0.0055, 0.0026, 0.0026) + g2(Y, Z, -0.027, -0.0055, 0.0026, 0.0026)); // nostril wings
+    dx -= 0.0004 * g2(Y, Z, -0.031, 0, 0.0022, 0.01); // under the nose
+    const lipU = g2(Y, Z, -0.0372, 0, 0.0029, 0.0108) + 0.35 * (g2(Y, Z, -0.0352, 0.0028, 0.0018, 0.0025) + g2(Y, Z, -0.0352, -0.0028, 0.0018, 0.0025));
+    const lipL = g2(Y, Z, -0.0432, 0, 0.0034, 0.0095);
+    dx += 0.0031 * lipU + 0.0032 * lipL;
+    dx -= 0.0028 * g2(Y, Z, -0.0402, 0, 0.0008, 0.0112); // parting of the lips
+    dx -= 0.001 * (g2(Y, Z, -0.0402, 0.0105, 0.0018, 0.0018) + g2(Y, Z, -0.0402, -0.0105, 0.0018, 0.0018)); // mouth corners
+    dx -= 0.0011 * g2(Y, Z, -0.048, 0, 0.0024, 0.008);
+    dx += 0.0026 * g2(Y, Z, -0.0545, 0, 0.0055, 0.011); // chin
+    dx += 0.0024 * (g2(Y, Z, -0.008, 0.027, 0.01, 0.01) + g2(Y, Z, -0.008, -0.027, 0.01, 0.01)); // cheekbones
+    hp.setXYZ(i, x + dx * wf + HC.x, y + HC.y, z + HC.z);
+    // pigment: lips, a little blush, warmer eyelids
+    const lipMask = Math.min(1, ss(0.25, 0.75, lipU) + ss(0.25, 0.75, lipL)) * wf;
+    const blush = (g2(Y, Z, -0.016, 0.026, 0.011, 0.012) + g2(Y, Z, -0.016, -0.026, 0.011, 0.012)) * wf;
+    tmpC.copy(skinC).lerp(blushC, Math.min(1, blush) * 0.4).lerp(lidC, Math.min(1, sock) * 0.3 * wf).lerp(lipC, lipMask);
+    hcol[i * 3] = tmpC.r; hcol[i * 3 + 1] = tmpC.g; hcol[i * 3 + 2] = tmpC.b;
   }
-  // lips
-  const lipM = M({ color: '#c8606a', roughness: 0.3, clearcoat: 0.8 });
-  add(ellipsoid(0.006, 0.0042, 0.013, 12), lipM, 0.051, -0.03, 0);
-  add(ellipsoid(0.0058, 0.0048, 0.012, 12), lipM, 0.048, -0.037, 0);
+  headG.setAttribute('color', new THREE.BufferAttribute(hcol, 3));
+  headG.computeVertexNormals();
+  const faceM = M({ color: '#ffffff', vertexColors: true, roughness: 0.46, clearcoat: 0.2, clearcoatRoughness: 0.45, sheen: 0.6, sheenColor: new THREE.Color('#ffc8b4'), sheenRoughness: 0.5 });
+  add(headG, faceM, 0, 0, 0);
+  // the face surface's forward extent at a point (to seat eyes and brows on it)
+  const surfX = (Yw, Zw) => {
+    let best = -1;
+    for (let i = 0; i < hp.count; i++) {
+      if (hp.getX(i) < 0) continue;
+      const d = (hp.getY(i) - Yw) ** 2 + (hp.getZ(i) - Zw) ** 2;
+      if (d < 0.0016 ** 2 && hp.getX(i) > best) best = hp.getX(i);
+    }
+    return best;
+  };
+  // eyes: eyeball, iris and pupil caps, a catchlight, almond lids and lashes
+  const white = M({ color: '#fbf8f4', roughness: 0.12, clearcoat: 1 });
+  const iris = M({ color: '#2a8a8e', roughness: 0.18, clearcoat: 1, metalness: 0.05 });
+  const irisRim = M({ color: '#14444a', roughness: 0.2, clearcoat: 1 });
+  const pupil = M({ color: '#06080a', roughness: 0.08, clearcoat: 1 });
+  const glint = M({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 1.2, roughness: 0.1 });
+  const lash = M({ color: '#241010', roughness: 0.6 });
+  const lidM = M({ color: '#ecbfa6', roughness: 0.5, sheen: 0.6, sheenColor: new THREE.Color('#ffc8b4') });
+  const brow = M({ color: '#6a2414', roughness: 0.8 });
+  const cap = (r, theta, axisRotZ) => { const g = new THREE.SphereGeometry(r, 32, 12, 0, Math.PI * 2, 0, theta); g.rotateZ(axisRotZ); return g; };
+  const ER = 0.0112;
+  for (const s of [1, -1]) {
+    const ez = s * 0.0185, ey = HC.y + 0.0012;
+    const ex = surfX(ey, ez) - 0.0068;
+    const look = (g) => { g.rotateY(-s * 0.06); return g; }; // a hint of outward gaze
+    add(new THREE.SphereGeometry(ER, 28, 20), white, ex, ey, ez);
+    add(look(cap(ER * 1.004, 0.62, -Math.PI / 2)), irisRim, ex, ey, ez);
+    add(look(cap(ER * 1.008, 0.54, -Math.PI / 2)), iris, ex, ey, ez);
+    add(look(cap(ER * 1.012, 0.24, -Math.PI / 2)), pupil, ex, ey, ez);
+    add(new THREE.SphereGeometry(0.0013, 8, 6), glint, ex + ER * 0.93, ey + 0.0032, ez + s * 0.0018);
+    // upper lid covers the top third, lower lid a sliver: an almond opening
+    const upRot = -0.22, loRot = Math.PI + 0.3;
+    add(cap(ER * 1.1, 1.0, upRot), lidM, ex, ey, ez);
+    add(cap(ER * 1.07, 0.95, loRot), lidM, ex, ey, ez);
+    // lash line along the upper lid edge, thicker and flicked at the outer corner
+    const edge = (th, rotZ, r, n, ph0, ph1) => {
+      const pts = [];
+      for (let i = 0; i <= n; i++) {
+        const ph = ph0 + (ph1 - ph0) * (i / n);
+        const v = new THREE.Vector3(Math.sin(th) * Math.cos(ph) * r, Math.cos(th) * r, Math.sin(th) * Math.sin(ph) * r);
+        v.applyAxisAngle(new THREE.Vector3(0, 0, 1), rotZ);
+        pts.push(v.add(new THREE.Vector3(ex, ey, ez)));
+      }
+      return pts;
+    };
+    const up = edge(1.0, upRot, ER * 1.12, 16, -1.35, 1.35);
+    if (s < 0) up.reverse(); // run inner corner -> outer corner
+    const outer = up[up.length - 1].clone();
+    up.push(outer.clone().add(new THREE.Vector3(-0.001, 0.0018, s * 0.0028)));
+    add(taperTube(up, (u) => 0.0003 + 0.00075 * Math.sin(Math.min(1, u * 1.15) * Math.PI * 0.85), 40, 6), lash);
+    const lo = edge(0.95, loRot, ER * 1.08, 12, -1.1, 1.1);
+    add(taperTube(lo, (u) => 0.00025 + 0.00025 * Math.sin(u * Math.PI), 24, 5), lash);
+    // eyebrow: a soft arch sitting on the brow bone
+    const bp = [];
+    for (let i = 0; i <= 10; i++) {
+      const u = i / 10, zz = s * (0.0085 + u * 0.026);
+      const yy = HC.y + 0.0142 + Math.sin(Math.min(1, u * 1.2) * Math.PI * 0.85) * 0.0036 - u * 0.0022;
+      bp.push(new THREE.Vector3(surfX(yy, zz) + 0.0004, yy, zz));
+    }
+    add(taperTube(bp, (u) => 0.0009 * (1 - u * 0.7) * Math.min(1, 0.55 + u * 3), 30, 6), brow);
+  }
   // hair: a cap over the scalp and long strands flowing back over the shoulders and down the back
-  add(ellipsoid(0.06, 0.066, 0.052, 28), M({ color: '#7a2414', roughness: 0.75, sheen: 1, sheenColor: new THREE.Color('#ff9a6a') }), -0.01, 0.009, 0);
+  add(ellipsoid(0.058, 0.064, 0.052, 40), M({ map: hairTexture(), roughness: 0.55, sheen: 1, sheenColor: new THREE.Color('#ff9a6a') }), -0.016, 0.012, 0);
   let seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   // side-swept front locks: from a parting on top, over the hairline and temples, back past the ears
-  const capC = new THREE.Vector3(-0.01, 0.009, 0), capR = new THREE.Vector3(0.06, 0.066, 0.052);
-  const crC = new THREE.Vector3(-0.006, 0.006, 0), crR = new THREE.Vector3(0.058, 0.064, 0.05), O = new THREE.Vector3(-0.008, 0.008, 0);
+  const capC = new THREE.Vector3(-0.016, 0.012, 0), capR = new THREE.Vector3(0.058, 0.064, 0.052);
+  const crC = HC, crR = new THREE.Vector3(0.056, 0.064, 0.048), O = new THREE.Vector3(-0.008, 0.008, 0);
   const proj = (p, c, r, lift) => p.clone().sub(c).divide(r).normalize().multiplyScalar(1 + lift).multiply(r).add(c);
   const onCap = (p, lift) => { const a = proj(p, capC, capR, lift), b = proj(p, crC, crR, lift); return a.distanceTo(O) > b.distanceTo(O) ? a : b; };
-  for (let k = 0; k < 64; k++) {
+  for (let k = 0; k < 96; k++) {
     const s = k % 2 ? 1 : -1, f = rnd(), lift = 0.03 + rnd() * 0.03;
     const a = new THREE.Vector3(0.03 - f * 0.05, 0.075, s * 0.003);
-    const b = new THREE.Vector3(0.056 - f * 0.01, 0.036 + f * 0.006, s * (0.006 + f * 0.03));
-    const c = new THREE.Vector3(0.022 - f * 0.026, -0.012 + f * 0.01, s * 0.06);
-    const d = new THREE.Vector3(-0.03 - f * 0.025, -0.05 + f * 0.012, s * 0.05);
+    const w = rnd(), q = rnd();
+    const b = new THREE.Vector3(0.056 - f * 0.012, 0.032 + f * 0.016, s * (0.006 + f * 0.03));
+    const c = new THREE.Vector3(0.026 - w * 0.04, -0.02 + w * 0.045, s * (0.05 + q * 0.012));
+    const d = new THREE.Vector3(-0.02 - w * 0.045, -0.06 + w * 0.05, s * (0.04 + q * 0.015));
     const pts = [];
     for (let i = 0; i <= 12; i++) {
       const u = i / 12, v = u * 3, j = Math.min(2, Math.floor(v)), t = v - j;
       const P = [a, b, c, d];
       pts.push(onCap(P[j].clone().lerp(P[j + 1], t * t * (3 - 2 * t)), lift));
     }
-    add(taperTube(pts, (u) => 0.0055 * (1 - u * 0.6), 24, 5), hairCols[k % hairCols.length]);
+    add(taperTube(pts, (u) => 0.0036 * (1 - u * 0.6), 24, 5), hairCols[k % hairCols.length]);
   }
   // crown: strands combed from the parting back over the top of the head
-  for (let k = 0; k < 56; k++) {
+  for (let k = 0; k < 80; k++) {
     const s = k % 2 ? 1 : -1, f = rnd(), w = rnd(), lift = 0.03 + rnd() * 0.04;
     const P = [new THREE.Vector3(0.04 - f * 0.07, 0.075, s * 0.003), new THREE.Vector3(-0.015 - f * 0.02, 0.072, s * (0.01 + w * 0.04)), new THREE.Vector3(-0.07, 0.025, s * (0.012 + w * 0.04)), new THREE.Vector3(-0.08, -0.025, s * (0.01 + w * 0.035))];
     const pts = [];
@@ -905,7 +1010,7 @@ function buildMermaid(inner, uniforms, add, setParent) {
       const u = i / 12, v = u * 3, j = Math.min(2, Math.floor(v)), t = v - j;
       pts.push(onCap(P[j].clone().lerp(P[j + 1], t * t * (3 - 2 * t)), lift));
     }
-    add(taperTube(pts, () => 0.0052, 24, 5), hairCols[k % hairCols.length]);
+    add(taperTube(pts, () => 0.0036, 24, 5), hairCols[k % hairCols.length]);
   }
   setParent(up, 0);
   // the back's surface (top of the torso cross sections), so strands lie on it
