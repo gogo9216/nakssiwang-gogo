@@ -311,6 +311,14 @@
   .lgName { font-weight: 700; font-size: 15px; }
   .lgFish { font-size: 13px; margin: 2px 0; }
   .lgDist { font-size: 12px; opacity: .85; }
+  /* build flavour */
+  body.releaseBuild .devBtn, body.releaseBuild .labDev, body.releaseBuild #devReal { display: none !important; }
+  #devMark { position: absolute; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); text-align: left; padding: 5px 11px; border-radius: 10px; border: 2px dashed #ffcf4a; background: rgba(60,40,0,.72); color: #ffe7a0; font-size: 12.5px; font-weight: 800; animation: devBlink 1.6s ease-in-out infinite alternate; }
+  #devMark b { color: #fff; margin-left: 4px; }
+  #devMark small { display: block; font-size: 10px; font-weight: 500; opacity: .85; margin-top: 2px; }
+  @keyframes devBlink { from { box-shadow: 0 0 0 rgba(255,207,74,0); } to { box-shadow: 0 0 18px rgba(255,207,74,.55); } }
+  #verMark { position: absolute; right: 14px; bottom: 10px; font-size: 11px; opacity: .55; }
+  #devRibbon { position: fixed; left: -34px; bottom: 16px; z-index: 40; transform: rotate(45deg); width: 130px; padding: 3px 0; text-align: center; background: rgba(255,170,0,.85); color: #2a1a00; font-size: 10px; font-weight: 900; letter-spacing: 1px; pointer-events: none; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
   .devBtn { margin-top: 6px; padding: 5px 10px; border-radius: 10px; border: 1px dashed rgba(255,255,255,.45); background: rgba(90,90,120,.35); color: #dde; font-size: 12px; }
   #devReal { width: 100%; margin-top: 4px; }
   #tankBadge:not(:empty) { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; border-radius: 9px; background: #ff5a3a; font-size: 11px; font-weight: 800; line-height: 18px; padding: 0 4px; }
@@ -683,7 +691,7 @@
 
 <div id="title">
   <h1>낚시왕고고</h1>
-  <div class="sub">호수·계곡·바다·빙하호를 누비며 26종의 물고기를 모두 낚아보세요!</div>
+  <div class="sub" id="titleSub">호수·계곡·바다·빙하호를 누비며 여러 물고기를 모두 낚아보세요!</div>
   <div class="how">
     <div class="glass"><b>📱↗</b>폰을 낚싯대처럼 <br>앞으로 휘둘러 캐스팅</div>
     <div class="glass"><b>📳</b>진동으로 입질을 느끼고<br>찌가 잠기면 확 채기!</div>

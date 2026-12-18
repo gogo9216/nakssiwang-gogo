@@ -2,6 +2,12 @@ plugins {
     id 'com.android.application'
 }
 
+// release signing: android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword), kept out of git.
+// Without it the release APK is signed with the debug key so the build still works.
+def ksFile = rootProject.file('keystore.properties')
+def ks = new Properties()
+if (ksFile.exists()) ksFile.withInputStream { ks.load(it) }
+
 android {
     namespace 'com.lakelegend.fishing'
     compileSdk 35
@@ -10,13 +16,30 @@ android {
         applicationId 'com.lakelegend.fishing'
         minSdk 26
         targetSdk 35
-        versionCode 23
-        versionName '2.9'
+        versionCode 24
+        versionName '3.0'
+    }
+
+    signingConfigs {
+        release {
+            if (ksFile.exists()) {
+                storeFile rootProject.file(ks['storeFile'])
+                storePassword ks['storePassword']
+                keyAlias ks['keyAlias']
+                keyPassword ks['keyPassword']
+            }
+        }
     }
 
     buildTypes {
+        // dev build: own app id and name so it installs next to the release app
+        debug {
+            applicationIdSuffix '.dev'
+            versionNameSuffix '-dev'
+        }
         release {
             minifyEnabled false
+            signingConfig ksFile.exists() ? signingConfigs.release : signingConfigs.debug
         }
     }
     compileOptions {

@@ -30,10 +30,15 @@ const HOUR_SECONDS = 45; // real seconds per in-game hour
 // ===================================================================== save
 const SAVE_KEY = 'nakssiwang-gogo-v1';
 // test build: plenty of coins to try out the shop (existing saves get the bonus once)
-const TEST_COINS = 200000;
+/* global __DEV__, __VERSION__ */
+// build flavour: the dev build has test coins, dev buttons and a "dev build" mark; the release build has none
+const DEV = __DEV__; // set by build.sh
+const VERSION = __VERSION__;
+const TEST_COINS = DEV ? 200000 : 0;
+const START_COINS = DEV ? TEST_COINS : 300;
 function defaultSave() {
   return {
-    coins: TEST_COINS, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
+    coins: START_COINS, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
     loc: 'lake', unlocked: ['lake'], tanks: [[]], tankIdx: 0, spot: {}, spotsOwned: [], walkPos: {}, decorOwned: [], tankDecor: [[]],
     bait: 'worm', baits: {}, char: defaultChar(), skills: {}, slots: [], mats: {}, hidden: null, hiddenVisits: 0, recipes: [],
     settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium' },
@@ -102,7 +107,28 @@ function tankWithRoom() {
 }
 // GPS state for the legend areas (see the GPS legends section)
 const geo = { pos: null, acc: 0, status: 'idle', here: null, announced: null };
-if (!save.testBonus) { save.testBonus = 1; save.coins += TEST_COINS; }
+if (DEV && !save.testBonus) { save.testBonus = 1; save.coins += TEST_COINS; }
+document.body.classList.add(DEV ? 'devBuild' : 'releaseBuild');
+{
+  // title line: species counts come from the data, so they stay right as species are added
+  const fishable = SPECIES.filter((sp) => !sp.special).length, made = SPECIES.length - fishable;
+  const el = document.getElementById('titleSub');
+  if (el) el.textContent = `호수·계곡·바다·빙하호를 누비며 ${fishable}종의 물고기를 모두 낚아보세요!${made ? ` (합성 특이종 ${made}종 별도)` : ''}`;
+}
+{
+  // dev build mark: on the title screen, and a small ribbon in the corner that stays
+  const ver = VERSION ? `v${VERSION}` : '';
+  const t = document.getElementById('title');
+  const m = document.createElement('div');
+  if (DEV) {
+    m.id = 'devMark';
+    m.innerHTML = `🛠 개발 확인용 빌드 <b>${ver}-dev</b><small>테스트 코인 · 개발용 버튼 포함 · 배포용이 아니에요</small>`;
+    const r = document.createElement('div');
+    r.id = 'devRibbon'; r.textContent = `DEV ${ver}`;
+    document.body.appendChild(r);
+  } else { m.id = 'verMark'; m.textContent = ver; }
+  if (t) t.appendChild(m);
+}
 /** bait on the hook now; a bait that ran out falls back to the endless worm */
 function curBait() { return baitById(save.bait); }
 function baitLeft(b) { return b.pack === Infinity || b.reusable ? Infinity : (save.baits[b.id] || 0); }

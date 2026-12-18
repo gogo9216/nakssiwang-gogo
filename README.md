@@ -4,7 +4,15 @@ Three.js로 만든 3D 낚시 게임을 Android WebView에 담고, 네이티브 �
 **모션 센서(중력·자이로)** 와 **진동기(세기 조절 포함)** 를 연결한 앱입니다.
 
 ## 설치
-`NakssiwangGogo.apk` 를 폰에 복사해 설치 (출처를 알 수 없는 앱 허용 필요). Android 8.0 이상.
+APK가 두 가지입니다. 폰에 복사해 설치하세요 (출처를 알 수 없는 앱 허용 필요, Android 8.0 이상).
+
+| 파일 | 앱 이름 | 용도 |
+|---|---|---|
+| `NakssiwangGogo-release.apk` | 낚시왕고고 | **배포용**. 시작 코인 300, 개발용 버튼 없음, 릴리즈 키로 서명 |
+| `NakssiwangGogo-dev.apk` | 낚시왕고고 DEV | **개발 확인용**. 시작 화면 왼쪽 위에 「🛠 개발 확인용 빌드」 표시, 화면 구석에 `DEV` 리본, 테스트 코인 200,000과 🛠 개발용 버튼 포함 |
+
+두 앱은 패키지 이름이 달라서(`com.lakelegend.fishing` / `com.lakelegend.fishing.dev`) 한 폰에 같이 설치할 수 있고 저장 데이터도 따로입니다.
+v2.9 이전에 설치한 `NakssiwangGogo.apk`는 서명 키가 달라 배포용으로 덮어 설치할 수 없으니, 먼저 지운 뒤 설치하세요.
 
 ## 조작
 | 단계 | 모션 센서 | 터치(센서 없을 때) |
@@ -211,8 +219,8 @@ Three.js로 만든 3D 낚시 게임을 Android WebView에 담고, 네이티브 �
 총 26종 — 각각 절차적 3D 모델(몸통 형태, 지느러미, 수염, 뼈판, 무늬, 광어는 납작한 몸에 눈이 한쪽)과
 활동 시간·서식 거리·힘·경계심이 다릅니다. 시간이 흐르며(게임 1시간 = 45초) 새벽/낮/노을/밤이 바뀝니다.
 
-## 물고기 도감 (81종)
-v1.9에서 어종을 **26종 → 81종**으로 늘렸습니다 (새 일반 어종 53종 + 서울 전설 2종).
+## 물고기 도감 (낚시 84종 + 합성 특이종 3종)
+v1.9에서 어종을 **26종 → 81종**으로 늘렸습니다 (새 일반 어종 53종 + 서울 전설 2종). 이후 히든 낚시터 전용 3종이 더해져 낚을 수 있는 어종은 **84종**, 합성 특이종 3종까지 도감에는 **87종**이 있습니다.
 | 장소 | 어종 수 | 새로 추가된 어종 예 |
 |---|---|---|
 | 🏞️ 고요한 호수 | 27 | 누치, 납자루, 떡붕어, 미꾸라지, 끄리, 강준치, 동자개, 향어, 초어, 드렁허리, 황쏘가리, 백련어, 강꼬치고기 |
@@ -311,7 +319,9 @@ v1.9에서 어종을 **26종 → 81종**으로 늘렸습니다 (새 일반 어�
 
 ## 빌드
 ```sh
-cd web && npm install && ./build.sh
-cd ../android && ./gradlew assembleDebug   # local.properties 에 sdk.dir 지정
+cd web && npm install && ./build.sh           # dist/ (개발용) 과 dist-release/ (배포용) 두 번 번들
+cd ../android && ./gradlew assembleDebug assembleRelease   # local.properties 에 sdk.dir 지정
 ```
+- `assembleDebug` → 개발 확인용 APK (`src/debug/assets/game`, 앱 이름 「낚시왕고고 DEV」)
+- `assembleRelease` → 배포용 APK (`src/release/assets/game`). `android/keystore.properties`(storeFile, storePassword, keyAlias, keyPassword)와 키스토어 파일이 있으면 그 키로 서명하고, 없으면 디버그 키로 서명됩니다. 키스토어와 비밀번호는 git에 올리지 않습니다 (.gitignore).
 `web/dist/index.html`을 브라우저에서 열면 PC에서도(키보드: ←→ 기울기, ↑↓ 들기, Space 휘두르기, R 릴) 테스트할 수 있습니다.
