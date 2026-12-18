@@ -7,6 +7,7 @@ import { createFish, disposeFish } from './fishmodel.js';
 import { noiseCanvas, normalMapFrom } from './textures.js';
 import { AQUA, aquaPatch } from './aquashader.js';
 import { buildPlants, updateFloaters } from './plants.js';
+import { STYLES, swimStyleOf } from './swimstyle.js';
 import { buildDecor } from './decor.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 
@@ -771,18 +772,128 @@ export class Aquarium {
       f.dispLen = L;
       f.index = i;
       f.flat = !!rec.sp.shape.flat;
-      f.group.position.copy(this.randomPoint(L, f.flat));
-      f.data = { heading: Math.random() * 6.28, target: this.randomPoint(L, f.flat), speed: 0.25 + Math.random() * 0.2, pause: 0 };
+      const style = swimStyleOf(rec.sp), S = STYLES[style];
+      f.style = style;
+      f.speciesId = rec.sp.id;
+      f.data = {
+        S, heading: Math.random() * 6.28, speed: S.speed[0] + Math.random() * (S.speed[1] - S.speed[0]),
+        mode: 'swim', modeT: 1 + Math.random() * 3, spdMul: 1, beatMul: 1, ampMul: 1, pitch: 0, seed: Math.random() * 100,
+        loopDir: Math.random() < 0.5 ? 1 : -1, loopA: Math.random() * 6.28, loopR: 0.75 + Math.random() * 0.25,
+        offs: new THREE.Vector3((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.25, (Math.random() - 0.5) * 0.4),
+      };
+      f.data.target = this.stylePoint(f);
+      f.group.position.copy(this.stylePoint(f));
       f.group.traverse((o) => { o.userData.fishIndex = i; if (o.isMesh) o.castShadow = true; });
       this.scene.add(f.group);
       return f;
     });
   }
 
-  randomPoint(L, flat = false) {
-    const x = (Math.random() - 0.5) * (TW - L - 0.4), z = (Math.random() - 0.5) * (TD - 0.7);
-    const floor = sandY(x, z) + 0.12 + L * 0.08;
-    return new THREE.Vector3(x, flat ? floor + Math.random() * 0.15 : floor + 0.1 + Math.random() * (SURF - 0.35 - floor), z);
+  /** a point in the part of the water this fish likes (style y band) */
+  stylePoint(f, near = 0) {
+    const L = f.dispLen, S = f.data.S, p = f.group.position;
+    let x, z;
+    if (near) { const a = Math.random() * 6.28, r = near * (0.5 + Math.random() * 0.5); x = p.x + Math.cos(a) * r; z = p.z + Math.sin(a) * r * 0.7; }
+    else { x = (Math.random() - 0.5) * (TW - L - 0.4); z = (Math.random() - 0.5) * (TD - 0.7); }
+    const mx = TW / 2 - L * 0.5 - 0.15, mz = TD / 2 - L * 0.3 - 0.15;
+    x = Math.max(-mx, Math.min(mx, x)); z = Math.max(-mz, Math.min(mz, z));
+    const lo = this.floorY(f, x, z), hi = SURF - 0.3;
+    const k = S.y[0] + Math.random() * (S.y[1] - S.y[0]);
+    return new THREE.Vector3(x, lo + (hi - lo) * k, z);
+  }
+  floorY(f, x, z) { return sandY(x, z) + 0.06 + f.dispLen * (f.flat ? 0.02 : 0.07); }
+
+  /** one fish's behaviour for this frame: a small state machine of swim / rest / dash / glide */
+  steer(f, dt) {
+    const d = f.data, S = d.S, p = f.group.position;
+    d.modeT -= dt;
+    const pickRest = () => { d.mode = 'rest'; d.modeT = S.rest[0] + Math.random() * (S.rest[1] - S.rest[0]); };
+    const newLeg = () => {
+      if (S.hop) { d.target = this.stylePoint(f, 0.5 + Math.random() * 0.6); d.mode = 'dash'; d.modeT = S.still ? 1.6 : 0.35 + Math.random() * 0.2; return; }
+      if (S.dash && d.mode === 'rest') { d.target = this.stylePoint(f); d.mode = 'dash'; d.modeT = 0.45 + Math.random() * 0.3; return; }
+      d.target = this.stylePoint(f);
+      // a grazer often heads for the sand to root about
+      if (S.floorRest && S.floorRest < 1 && Math.random() < S.floorRest) d.target.y = this.floorY(f, d.target.x, d.target.z) + 0.04;
+      d.mode = S.burst ? 'dash' : 'swim'; d.modeT = S.burst ? 0.25 + Math.random() * 0.25 : 3 + Math.random() * 4;
+    };
+    // shoaling: followers keep near the first fish of their species
+    let leader = null;
+    if (S.school) {
+      leader = this.fish.find((o) => o.speciesId === f.speciesId);
+      if (leader === f) leader = null;
+    }
+    if (S.loop) {
+      // cruisers chase a point running round a big ellipse
+      d.loopA += d.loopDir * dt * d.speed / 1.4;
+      const a = d.loopA + d.loopDir * 0.6;
+      const ex = (TW / 2 - f.dispLen * 0.5 - 0.3) * d.loopR, ez = (TD / 2 - 0.35) * d.loopR;
+      d.target.set(Math.cos(a) * ex, d.target.y, Math.sin(a) * ez);
+      if (d.modeT <= 0) { d.modeT = 4 + Math.random() * 5; const q = this.stylePoint(f); d.target.y = q.y; if (Math.random() < 0.25) d.loopR = 0.6 + Math.random() * 0.4; }
+    } else if (leader) {
+      d.target.copy(leader.group.position).add(d.offs);
+      d.mode = leader.data.mode === 'rest' ? 'rest' : leader.data.mode;
+      if (d.mode === 'rest') d.modeT = 1;
+    } else {
+      const dist = Math.hypot(d.target.x - p.x, d.target.z - p.z);
+      if (d.mode === 'rest') { if (d.modeT <= 0) newLeg(); }
+      else if (d.mode === 'dash' && d.modeT <= 0) {
+        if (S.burst && dist > 0.3) { d.mode = 'glide'; d.modeT = 0.5 + Math.random() * 0.8; }
+        else if (S.hop || S.dash) { d.mode = 'glide'; d.modeT = 0.6; }
+        else d.mode = 'swim';
+      } else if (d.mode === 'glide' && d.modeT <= 0) {
+        if (S.hop || S.dash) pickRest();
+        else { d.mode = 'dash'; d.modeT = 0.2 + Math.random() * 0.3; }
+      }
+      if (d.mode !== 'rest' && (dist < 0.22 || (d.mode === 'swim' && d.modeT <= 0))) {
+        if (Math.random() < (S.restP || 0)) pickRest(); else newLeg();
+      }
+    }
+    // speed, tail beat and amplitude per mode
+    const M = {
+      swim: [1, 1, 1], rest: [S.still ? 0 : 0.06, S.still ? 0.03 : 0.3, S.still ? 0.05 : 0.45],
+      dash: [S.hop ? (S.still ? 1.3 : 2.6) : S.dash || 2.5, 1.9, 1.25], glide: [0.45, 0.15, 0.4],
+    }[d.mode];
+    const k = Math.min(1, dt * (d.mode === 'dash' ? 8 : 2.5));
+    d.spdMul += (M[0] - d.spdMul) * k;
+    d.beatMul += (M[1] - d.beatMul) * Math.min(1, dt * 5);
+    d.ampMul += (M[2] - d.ampMul) * Math.min(1, dt * 4);
+    // heading toward the target, eels meander
+    const dx = d.target.x - p.x, dz = d.target.z - p.z;
+    let diff = Math.atan2(-dz, dx) - d.heading;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    if (d.mode === 'rest') diff *= 0.15; // resting fish barely turn
+    const turn = S.turn * (d.mode === 'dash' ? 1.8 : 1);
+    d.heading += Math.max(-turn * dt, Math.min(turn * dt, diff));
+    if (S.wiggle && d.mode !== 'rest') d.heading += Math.sin(this.time * 1.3 + d.seed) * S.wiggle * dt;
+    const dist = Math.hypot(dx, dz);
+    const sp = d.speed * d.spdMul * (d.mode === 'swim' || leader ? 0.45 + Math.min(1, dist * 1.5) * 0.55 : 1) * (leader && dist > 0.6 ? 1.6 : 1);
+    p.x += Math.cos(d.heading) * sp * dt;
+    p.z -= Math.sin(d.heading) * sp * dt;
+    // vertical: follow the target; floor dwellers settle on the sand when resting
+    let ty = d.target.y;
+    if (d.mode === 'rest' && S.floorRest >= 1) ty = this.floorY(f, p.x, p.z);
+    if (S.arc && d.mode !== 'rest') ty += Math.sin(this.time * 0.5 + d.seed) * S.arc;
+    if (S.bob) ty += Math.sin(this.time * 1.4 + d.seed) * S.bob;
+    if (S.hop && d.mode === 'dash' && !S.still) ty += 0.08; // a little hop off the bottom
+    const vy = Math.max(-0.18, Math.min(0.18, (ty - p.y) * 1.2)) * (d.mode === 'dash' ? 1.6 : 1);
+    p.y += vy * dt;
+    const mx = TW / 2 - f.dispLen * 0.5 - 0.1, mz = TD / 2 - f.dispLen * 0.3 - 0.1;
+    p.x = Math.max(-mx, Math.min(mx, p.x));
+    p.z = Math.max(-mz, Math.min(mz, p.z));
+    p.y = Math.max(this.floorY(f, p.x, p.z), Math.min(SURF - 0.25, p.y));
+    // pitch: nose follows climbs and dives; grazers root nose-down while resting on the bottom
+    let pt = Math.atan2(vy, sp + 0.08) * 0.8;
+    if (S.noseDown && d.mode === 'rest' && p.y < this.floorY(f, p.x, p.z) + 0.12) pt = -S.noseDown;
+    if (f.flat) pt = 0;
+    d.pitch += (Math.max(-0.5, Math.min(0.5, pt)) - d.pitch) * Math.min(1, dt * 3);
+    // flatfish already lie on their blind side (createFish turns the inner group), so they only get a heading
+    f.group.rotation.set(0, d.heading, f.flat ? 0 : d.pitch);
+    // body: bend into turns, tail beat and amplitude by style and mode
+    f.uniforms.uBend.value += (Math.max(-0.14, Math.min(0.14, -diff * 0.25)) - f.uniforms.uBend.value) * Math.min(1, dt * 3);
+    f.uniforms.uFreq.value = 1;
+    f.uniforms.uTime.value += dt * S.beat * d.beatMul;
+    f.uniforms.uAmp.value = S.amp * d.ampMul;
   }
 
   resize(w, h) {
@@ -872,37 +983,7 @@ export class Aquarium {
     AQUA.uAquaTime.value = this.time;
     this.ripple.offset.set(this.time * 0.02, this.time * 0.013);
     updateFloaters(this.floaters, this.time, SURF, TW, TD);
-    for (const f of this.fish) {
-      const d = f.data;
-      const p = f.group.position;
-      const t = d.target;
-      if (d.pause > 0) { d.pause -= dt; }
-      const dx = t.x - p.x, dy = t.y - p.y, dz = t.z - p.z;
-      const dist = Math.hypot(dx, dz);
-      const desired = Math.atan2(-dz, dx);
-      let diff = desired - d.heading;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      d.heading += Math.max(-1.2 * dt, Math.min(1.2 * dt, diff));
-      const sp = d.pause > 0 ? 0.03 : d.speed * (0.4 + Math.min(1, dist));
-      p.x += Math.cos(d.heading) * sp * dt;
-      p.z -= Math.sin(d.heading) * sp * dt;
-      p.y += Math.max(-0.15, Math.min(0.15, dy)) * dt;
-      // stay inside the glass and above the substrate
-      const mx = TW / 2 - f.dispLen * 0.5 - 0.1, mz = TD / 2 - f.dispLen * 0.3 - 0.1;
-      p.x = Math.max(-mx, Math.min(mx, p.x));
-      p.z = Math.max(-mz, Math.min(mz, p.z));
-      p.y = Math.max(sandY(p.x, p.z) + 0.1 + f.dispLen * 0.06, Math.min(SURF - 0.25, p.y));
-      f.group.rotation.y = d.heading;
-      f.uniforms.uBend.value += (Math.max(-0.12, Math.min(0.12, -diff * 0.25)) - f.uniforms.uBend.value) * Math.min(1, dt * 3);
-      f.uniforms.uFreq.value = 1;
-      f.uniforms.uTime.value += dt * (d.pause > 0 ? 3 : 7);
-      f.uniforms.uAmp.value = d.pause > 0 ? 0.025 : 0.055;
-      if (dist < 0.25) {
-        d.target = this.randomPoint(f.dispLen, f.flat);
-        if (Math.random() < 0.3) d.pause = 1 + Math.random() * 2;
-      }
-    }
+    for (const f of this.fish) this.steer(f, dt);
     for (let i = 0; i < this.bubbleN; i++) {
       const sz = this.bubbleSize[i];
       this.bubblePos[i * 3 + 1] += dt * (0.3 + sz * 14);
