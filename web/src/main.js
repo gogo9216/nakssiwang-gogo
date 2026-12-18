@@ -22,7 +22,7 @@ const SAVE_KEY = 'nakssiwang-gogo-v1';
 function defaultSave() {
   return {
     coins: 0, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
-    loc: 'lake', unlocked: ['lake'], tank: [],
+    loc: 'lake', unlocked: ['lake'], tank: [], spot: {}, spotsOwned: [],
     settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium' },
   };
 }
@@ -68,6 +68,18 @@ resize();
 
 const TANK_MAX = 12;
 let world = new World(scene, locationById(save.loc), renderer, QNAME);
+// current fishing point inside the location; game logic works in the angler's own frame
+let SPOT = null;
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+/** world-space direction of an angle measured from the angler's forward (+ = right) */
+function spotDir(rel) { const a = rel - SPOT.yaw; return [Math.sin(a), -Math.cos(a)]; }
+function applySpot(id) {
+  SPOT = world.spotById(id);
+  CAMERA_POS.copy(SPOT.pos);
+  save.spot[save.loc] = SPOT.def.id;
+  look.tYaw = look.yaw = 0; look.tPitch = look.pitch = 0;
+  cam.yaw = cam.tYaw = 0;
+}
 // soft fill light from the viewer so fish facing the camera are never pitch black
 const fill = new THREE.DirectionalLight(0xffffff, 0.5);
 scene.add(fill, fill.target);
@@ -102,15 +114,16 @@ function updateCamera(dt, t) {
   cam.shake = Math.max(0, cam.shake - dt * 2);
   const sx = Math.sin(t * 0.6) * 0.008 + (Math.random() - 0.5) * cam.shake * 0.02;
   const sy = Math.sin(t * 0.83) * 0.01 + (Math.random() - 0.5) * cam.shake * 0.02;
-  camera.position.set(CAMERA_POS.x + sx, CAMERA_POS.y + sy, CAMERA_POS.z);
+  const bob = world.spotBob(SPOT);
+  camera.position.set(CAMERA_POS.x + sx, CAMERA_POS.y + sy + bob.y, CAMERA_POS.z);
   // anything that needs the player's attention brings the view back to the water in front
   if (!LOOK_FREE.has(G.state) && !look.drag) { look.tYaw = 0; look.tPitch = 0; }
   const k = Math.min(1, dt * (look.drag ? 14 : LOOK_FREE.has(G.state) ? 6 : 3.5));
   look.yaw += (look.tYaw - look.yaw) * k;
   look.pitch += (look.tPitch - look.pitch) * k;
-  _eul.set(cam.pitch + sy * 0.2, cam.yaw + sx * 0.2, 0);
+  _eul.set(cam.pitch + sy * 0.2 + bob.pitch * 0.6, SPOT.yaw + cam.yaw + sx * 0.2, bob.roll * 0.6);
   baseQuat.setFromEuler(_eul);
-  camera.rotation.set(clamp(cam.pitch + look.pitch + sy * 0.2, -1.2, 1.2), cam.yaw + look.yaw + sx * 0.2, 0);
+  camera.rotation.set(clamp(cam.pitch + look.pitch + sy * 0.2 + bob.pitch * 0.6, -1.2, 1.2), SPOT.yaw + cam.yaw + look.yaw + sx * 0.2, bob.roll * 0.6);
   camera.updateMatrixWorld();
   $('btnRecenter').classList.toggle('show', LOOK_FREE.has(G.state) && (Math.abs(look.tYaw) > 0.25 || Math.abs(look.tPitch) > 0.2));
   fill.position.copy(camera.position).add(V3().set(0.6, 1.2, 0.8).applyQuaternion(camera.quaternion));
@@ -122,11 +135,13 @@ function updateCamera(dt, t) {
 // ============================================================ ambient fish
 function pickLakePoint(minDepth = -1.8) {
   for (let i = 0; i < 60; i++) {
-    const x = CAMERA_POS.x + (Math.random() - 0.5) * 100;
-    const z = CAMERA_POS.z - 8 - Math.random() * 75;
+    const [dx, dz] = spotDir((Math.random() - 0.5) * 1.8);
+    const d = 8 + Math.random() * 75;
+    const x = CAMERA_POS.x + dx * d, z = CAMERA_POS.z + dz * d;
     if (terrainHeight(x, z) < minDepth) return new THREE.Vector3(x, 0, z);
   }
-  return new THREE.Vector3(0, 0, -40);
+  const [dx, dz] = spotDir(0);
+  return new THREE.Vector3(CAMERA_POS.x + dx * 30, 0, CAMERA_POS.z + dz * 30);
 }
 function weightedPick(items, wf) {
   let total = 0;
@@ -150,6 +165,7 @@ function addAmbient() {
   scene.add(f.group);
   ambient.push(f);
 }
+applySpot(save.spot[save.loc] || 'pier');
 for (let i = 0; i < 7; i++) addAmbient();
 let ambientSwapT = 30;
 
@@ -286,11 +302,15 @@ function doCast(power) {
   let d = 7 + power * 41;
   const cx = CAMERA_POS.x, cz = CAMERA_POS.z;
   for (; d > 5; d -= 0.8) {
-    const x = cx + Math.sin(G.aim) * d, z = cz - Math.cos(G.aim) * d;
+    const [ax, az] = spotDir(G.aim);
+    const x = cx + ax * d, z = cz + az * d;
     if (terrainHeight(x, z) < -0.8) { G.target.set(x, 0, z); break; }
   }
   G.castDist = d;
   G.zone = zoneOf(d);
+  const shift = (SPOT.def.bonus && SPOT.def.bonus.zoneShift) || 0;
+  const Z = ['near', 'mid', 'far'];
+  G.fishZone = Z[clamp(Z.indexOf(G.zone) + shift, 0, 2)];
   G.released = false;
   G.flightDur = 0.55 + d * 0.02;
   setState('casting');
@@ -304,7 +324,9 @@ function pickSpecies() {
   return weightedPick(localSpecies(), (sp) => {
     let w = RARITY[sp.rarity].weight;
     w *= isActiveHour(sp, hour) ? 1 : 0.1;
-    w *= sp.zone === G.zone ? 1.9 : 0.65;
+    w *= sp.zone === (G.fishZone || G.zone) ? 1.9 : 0.65;
+    const B = SPOT.def.bonus || {};
+    if (B.rare && sp.rarity >= 3) w *= B.rare;
     if (save.rod < sp.minRod) w *= 0.45;
     return w;
   });
@@ -313,7 +335,8 @@ function pickSpecies() {
 function spawnBiter() {
   let sp = pickSpecies();
   if (pickSpeciesOverride) { sp = pickSpeciesOverride; pickSpeciesOverride = null; }
-  const len = randomLength(sp);
+  const B = SPOT.def.bonus || {};
+  const len = randomLength(sp, 1.7 / (B.size || 1));
   const f = createFish(sp, len);
   let start = null;
   for (let i = 0; i < 12; i++) {
@@ -321,7 +344,7 @@ function spawnBiter() {
     const x = G.target.x + Math.cos(a) * 7, z = G.target.z + Math.sin(a) * 7;
     if (terrainHeight(x, z) < -1.4) { start = new THREE.Vector3(x, -1.4, z); break; }
   }
-  if (!start) start = new THREE.Vector3(G.target.x, -1.2, G.target.z - 5);
+  if (!start) { const [ax, az] = spotDir(G.aim); start = new THREE.Vector3(G.target.x + ax * 5, -1.2, G.target.z + az * 5); }
   f.group.position.copy(start);
   f.data = { heading: Math.atan2(-(G.target.z - start.z), G.target.x - start.x), speed: 0.9 };
   f.group.rotation.y = f.data.heading;
@@ -343,7 +366,7 @@ function hookSet(strength) {
   const dx = G.target.x - CAMERA_POS.x, dz = G.target.z - CAMERA_POS.z;
   G.fight = {
     dist: Math.hypot(dx, dz),
-    ang: Math.atan2(dx, -dz),
+    ang: wrapA(Math.atan2(dx, -dz) + SPOT.yaw),
     stamina: 1,
     tension: 0.45,
     lateral: 0, lateralT: 0,
@@ -718,7 +741,8 @@ function updateFight(dt, swing) {
   F.ang = clamp(F.ang, -0.8, 0.8);
 
   // keep the fish in the water
-  const fx_ = CAMERA_POS.x + Math.sin(F.ang) * F.dist, fz = CAMERA_POS.z - Math.cos(F.ang) * F.dist;
+  const [fdx, fdz] = spotDir(F.ang);
+  const fx_ = CAMERA_POS.x + fdx * F.dist, fz = CAMERA_POS.z + fdz * F.dist;
   if (terrainHeight(fx_, fz) > -0.4 && F.dist > 4) { F.ang *= 0.98; F.lateralT = -Math.sign(F.ang) * 0.5; }
 
   F.stamina -= dt * (0.022 + 0.05 * F.tension + 0.05 * Math.max(counter, 0) + 0.02 * Math.max(raise, 0)) / sp.stamina;
@@ -764,14 +788,15 @@ function updateFight(dt, swing) {
   // fish transform
   F.depth += ((F.mode === 'rest' ? -0.25 : -0.45 - F.runAway * 0.25) - F.depth) * Math.min(1, dt * 1.5);
   const pos = f.group.position;
-  const nx = CAMERA_POS.x + Math.sin(F.ang) * F.dist;
-  const nz = CAMERA_POS.z - Math.cos(F.ang) * F.dist;
+  const [adx, adz] = spotDir(F.ang);
+  const nx = CAMERA_POS.x + adx * F.dist;
+  const nz = CAMERA_POS.z + adz * F.dist;
   const moveX = nx - pos.x, moveZ = nz - pos.z;
   pos.x = nx; pos.z = nz;
   pos.y = (jumpY > 0 ? jumpY : F.depth);
   // heading: mostly away from the angler, biased sideways
-  const awayX = Math.sin(F.ang), awayZ = -Math.cos(F.ang);
-  const sideX = Math.cos(F.ang), sideZ = Math.sin(F.ang);
+  const awayX = adx, awayZ = adz;
+  const sideX = -adz, sideZ = adx;
   const hx = awayX * (0.4 + F.runAway) + sideX * F.lateral * 1.2 + moveX * 2;
   const hz = awayZ * (0.4 + F.runAway) + sideZ * F.lateral * 1.2 + moveZ * 2;
   const desired = Math.atan2(-hz, hx);
@@ -907,7 +932,7 @@ function updateHud(force) {
   $('coins').textContent = save.coins.toLocaleString();
   $('rodName').textContent = RODS[save.rod].name;
   const L = locationById(save.loc);
-  $('locName').textContent = `${L.icon} ${L.name}`;
+  $('locName').textContent = `${L.icon} ${L.name} · ${SPOT.def.icon} ${SPOT.def.name}`;
   $('tankBadge').textContent = save.tank.length ? save.tank.length : '';
   const on = sensorsOn();
   sensorDot.classList.toggle('on', on);
@@ -1020,6 +1045,7 @@ function openPanel(id) {
   if (id === 'panelShop') renderShop();
   if (id === 'panelSettings') renderSettings();
   if (id === 'panelMap') renderMap();
+  if (id === 'panelSpot') renderSpots();
   sound.click(0.08, 1800);
 }
 function closePanel() {
@@ -1166,6 +1192,69 @@ function renderMap() {
   }
 }
 
+// ------------------------------------------------------------ fishing points
+const BONUS_TEXT = (b = {}) => [
+  b.zoneShift > 0 ? '🌊 깊은 물 어종 ↑' : b.zoneShift < 0 ? '🌿 얕은 물 어종 ↑' : '',
+  b.rare ? `✨ 희귀 어종 ×${b.rare}` : '',
+  b.size ? `📏 대물 확률 ↑` : '',
+].filter(Boolean).join(' · ') || '기본 포인트';
+function spotOwned(def) { return !def.price || save.spotsOwned.includes(save.loc + ':' + def.id); }
+function renderSpots() {
+  const L = locationById(save.loc);
+  $('spotTitle').textContent = `${L.icon} ${L.name}`;
+  $('spotCoins').textContent = save.coins.toLocaleString();
+  const list = $('spotList');
+  list.innerHTML = '';
+  for (const s of world.spots) {
+    const d = s.def;
+    const here = SPOT.def.id === d.id;
+    const owned = spotOwned(d);
+    const el = document.createElement('div');
+    el.className = 'mapItem spotItem' + (here ? ' here' : '') + (owned ? '' : ' locked');
+    el.style.background = L.card;
+    el.innerHTML = `<div class="mi">${d.icon}</div>
+      <div class="mt"><b>${d.name}</b>${here ? ' <span class="tag">여기서 낚시 중</span>' : ''}<br><small>${d.desc || ''}</small>
+      <div class="mf">${BONUS_TEXT(d.bonus)}</div></div>`;
+    const btn = document.createElement('button');
+    if (here) { btn.textContent = '현재'; btn.disabled = true; }
+    else if (owned) { btn.textContent = '이동'; btn.onclick = () => moveSpot(d.id); }
+    else {
+      btn.textContent = `${d.kind === 'boat' ? '🚣 대여' : '🔓'} ${d.price.toLocaleString()}`;
+      btn.disabled = save.coins < d.price;
+      btn.onclick = () => {
+        if (save.coins < d.price) return;
+        save.coins -= d.price;
+        save.spotsOwned.push(save.loc + ':' + d.id);
+        sound.coin();
+        moveSpot(d.id);
+      };
+    }
+    el.appendChild(btn);
+    list.appendChild(el);
+  }
+}
+function moveSpot(id) {
+  if (!['ready', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
+  closePanel();
+  const s = world.spotById(id);
+  const fade = $('fade');
+  $('fadeText').textContent = `${s.def.icon} ${s.def.name}${s.def.kind === 'boat' ? '(으)로 노 저어 가는 중…' : '(으)로 이동 중…'}`;
+  fade.classList.add('show');
+  setTimeout(() => {
+    if (G.fish) { fleeFish(G.fish); G.fish = null; }
+    applySpot(id);
+    for (const f of ambient) { scene.remove(f.group); disposeFish(f); }
+    ambient.length = 0;
+    for (let i = 0; i < 7; i++) addAmbient();
+    setState('ready');
+    persist();
+    updateHud(true);
+    setTimeout(() => { fade.classList.remove('show'); toast(`${s.def.icon} ${s.def.name}`, 2); }, 250);
+  }, 650);
+}
+$('btnSpot').addEventListener('click', () => openPanel('panelSpot'));
+$('locChip').addEventListener('click', () => openPanel('panelSpot'));
+
 function travel(id) {
   if (!['ready', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
   closePanel();
@@ -1179,6 +1268,7 @@ function travel(id) {
     save.loc = id;
     world = new World(scene, loc, renderer, QNAME);
     world.setHour(hour);
+    applySpot(save.spot[id] || 'pier');
     window.__debug.world = world;
     for (const f of ambient) { scene.remove(f.group); disposeFish(f); }
     ambient.length = 0;
@@ -1370,6 +1460,8 @@ requestAnimationFrame(frame);
 let pickSpeciesOverride = null;
 window.__debug = {
   look,
+  moveSpot: (id) => moveSpot(id),
+  get spot() { return SPOT; },
   G, input, world, save,
   cast: (p = 0.6) => doCast(p),
   swing: (v = 8) => input.swingQueue.push(v),

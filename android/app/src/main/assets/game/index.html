@@ -219,6 +219,7 @@
   #btnRecenter.show { display: block; }
   body.aquaOpen #btnRecenter { display: none !important; }
   #scene { touch-action: none; }
+  #hud button.locChip { width: auto; height: auto; padding: 6px 12px; font-size: 14px; font-weight: 600; white-space: nowrap; display: block; overflow: hidden; text-overflow: ellipsis; max-width: 38vw; }
 </style>
 </head>
 <body data-state="title">
@@ -229,8 +230,9 @@
   <div class="chip glass"><span id="sensorDot"></span><span id="clock">새벽 06:00</span></div>
   <div class="chip glass">💰 <span id="coins">0</span></div>
   <div class="chip glass hideNarrow">🎣 <span id="rodName"></span></div>
-  <div class="chip glass"><span id="locName"></span></div>
+  <button id="locChip" class="chip glass locChip"><span id="locName"></span> ▾</button>
   <div class="spacer"></div>
+  <button id="btnSpot" class="glass" aria-label="낚시 포인트">📍</button>
   <button id="btnMap" class="glass" aria-label="장소">🗺️</button>
   <button id="btnAqua" class="glass" aria-label="어항">🐠<span id="tankBadge"></span></button>
   <button id="btnDex" class="glass" aria-label="도감">📖</button>
@@ -284,6 +286,10 @@
   <div class="body"><div id="mapList"></div></div>
 </div>
 
+<div id="panelSpot" class="panel glass">
+  <h2>📍 낚시 포인트 <span id="spotTitle" style="font-size:15px;opacity:.85"></span> <span style="font-size:15px">💰 <span id="spotCoins">0</span></span><span class="grow"></span><button class="close">✕</button></h2>
+  <div class="body"><div id="spotList"></div></div>
+</div>
 <div id="panelAqua" class="panel">
   <div id="aquaView"></div>
   <h2>🐠 나의 어항 <span id="aquaCount" style="font-size:15px;opacity:.8"></span><span class="grow"></span><button class="close">✕</button></h2>

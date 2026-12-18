@@ -6,6 +6,7 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Lensflare, LensflareElement } from 'three/examples/jsm/objects/Lensflare.js';
 import { groundDetail, pineTexture, leafTreeTexture, crossedPlanes, flareTexture, noiseCanvas } from './textures.js';
 import { WATER_TINT } from './fishmodel.js';
+import { computeSpots, buildSpotProps, spotBob, HOME_POS } from './spots.js';
 
 export const QUALITY = {
   high: { shadows: true, shadowSize: 2048, refl: 0.5, trees: 1, flare: true, pixelRatio: 1.6 },
@@ -164,6 +165,7 @@ export class World {
     this.Q = QUALITY[qualityName] || QUALITY.high;
     const quality = this.Q.trees;
     setBasin(loc.basin);
+    this.spots = computeSpots(loc);
     this.root = new THREE.Group();
     scene.add(this.root);
     this.scene = this.root;
@@ -207,6 +209,7 @@ export class World {
     else this.reedUniforms = { uTime: { value: 0 } };
     if (loc.lilies) this.buildLilies();
     this.buildPier();
+    buildSpotProps(this, this.spots, woodTexture());
     this.buildClouds();
     if (this.Q.flare) this.buildFlare();
     const ex = loc.extras;
@@ -229,6 +232,21 @@ export class World {
     }
     this.setHour(this.hour);
   }
+
+  /** true if (x, z) is within r metres of a fishing point other than the pier */
+  nearSpot(x, z, r) {
+    for (const s of this.spots) {
+      if (s.def.kind === 'pier') continue;
+      const b = s.base;
+      if ((x - b.x) ** 2 + (z - b.z) ** 2 < r * r) return true;
+    }
+    return false;
+  }
+
+  spotById(id) { return this.spots.find((s) => s.def.id === id) || this.spots[0]; }
+
+  /** wave motion of the floor at a fishing point (boat, ice floe) */
+  spotBob(s) { return spotBob(this, s, this.time); }
 
   dispose() {
     this.realScene.remove(this.root);
@@ -643,12 +661,13 @@ export class World {
       tries++;
       const ang = Math.random() * Math.PI * 2;
       const rad = 14 + Math.pow(Math.random(), 0.8) * 280;
-      const x = CAMERA_POS.x + Math.cos(ang) * rad * 1.2;
-      const z = CAMERA_POS.z - 50 + Math.sin(ang) * rad;
+      const x = HOME_POS.x + Math.cos(ang) * rad * 1.2;
+      const z = HOME_POS.z - 50 + Math.sin(ang) * rad;
       const h = terrainHeight(x, z);
       if (h < 0.9 || h > 34) continue;
       if (Math.abs(x) < 7 && z > -8 && z < 30) continue; // keep pier and path clear
-      if (Math.hypot(x - CAMERA_POS.x, z - CAMERA_POS.z) < 14) continue;
+      if (Math.hypot(x - HOME_POS.x, z - HOME_POS.z) < 14) continue;
+      if (this.nearSpot(x, z, 7)) continue;
       const sc = 0.7 + Math.random() * 0.9;
       q.setFromAxisAngle(v.set(0, 1, 0), Math.random() * 6.28);
       s.set(sc, sc * (0.85 + Math.random() * 0.4), sc);
@@ -715,6 +734,7 @@ export class World {
       const h = terrainHeight(x, z);
       if (h < -0.9 || h > 0.5) continue;
       if (Math.abs(x) < 6 && z > -12 && z < 8) continue;
+      if (this.nearSpot(x, z, 3.2)) continue;
       const height = 1.2 + Math.random() * 1.3;
       q.setFromAxisAngle(v.set(0, 1, 0), Math.random() * 6.28);
       s.set(1, height, 1);
@@ -750,6 +770,7 @@ export class World {
       const h = terrainHeight(x, z);
       if (h > -0.5 || h < -2.5) continue;
       if (Math.abs(x) < 5 && z > -16) continue;
+      if (this.nearSpot(x, z, 4)) continue;
       for (let k = 0; k < 4 && n < count; k++) {
         const px = x + (Math.random() - 0.5) * 3, pz = z + (Math.random() - 0.5) * 3;
         const sc = 0.6 + Math.random() * 0.8;
@@ -841,10 +862,11 @@ export class World {
     const base = new THREE.Color(this.loc.palette.rock);
     while (n < count && tries < 20000) {
       tries++;
-      const x = CAMERA_POS.x + (Math.random() - 0.5) * 260;
-      const z = CAMERA_POS.z - Math.random() * 230 + 20;
+      const x = HOME_POS.x + (Math.random() - 0.5) * 260;
+      const z = HOME_POS.z - Math.random() * 230 + 20;
       const h = terrainHeight(x, z);
       if (h < -1.6 || h > 9) continue;
+      if (this.nearSpot(x, z, 9)) continue;
       if (Math.abs(x) < 6 && z > -14 && z < 12) continue;
       const sc = 0.5 + Math.pow(Math.random(), 2) * 3.2;
       q.setFromEuler(new THREE.Euler(Math.random() * 3, Math.random() * 3, Math.random() * 3));
@@ -1038,6 +1060,7 @@ export class World {
       const h = terrainHeight(x, z);
       if (h > -0.6) continue;
       if (Math.abs(x) < 10 && z > -45) continue; // keep the casting lane open
+      if (this.nearSpot(x, z, 6)) continue;
       q.setFromAxisAngle(v.set(0, 1, 0), Math.random() * 6.28);
       m.compose(v.set(x, 0.04, z), q, s.set(1 + Math.random() * 3.5, 1, 0.8 + Math.random() * 2.5));
       mesh.setMatrixAt(n, m);
