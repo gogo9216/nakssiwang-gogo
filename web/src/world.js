@@ -4,9 +4,12 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Lensflare, LensflareElement } from 'three/examples/jsm/objects/Lensflare.js';
-import { groundDetail, pineTexture, leafTreeTexture, crossedPlanes, flareTexture, noiseCanvas } from './textures.js';
+import { groundDetail, flareTexture, noiseCanvas } from './textures.js';
 import { WATER_TINT } from './fishmodel.js';
 import { rockGeometry, rockMaterial } from './rocks.js';
+import { concreteMaterial, rustyPaint } from './harbor.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { broadleafGeometry, coniferGeometry, treeMaterials } from './trees.js';
 import { computeSpots, buildSpotProps, spotBob, HOME_POS } from './spots.js';
 
 export const QUALITY = {
@@ -724,32 +727,22 @@ export class World {
 
   // ------------------------------------------------------------ trees
   buildTrees() {
+    // 3D trees: bark-textured trunks and textured foliage cards, a few shape variants each, instanced
     const T = this.loc.trees;
     const count = Math.round(T.count * this.quality);
-    const pineTex = cached(T.snowy ? 'pineSnow' : 'pine', () => pineTexture(3, T.snowy));
-    const leafTex = cached('leaf', () => leafTreeTexture(5));
-    const low = this.Q.refl === 0;
-    const mk = (map) => (this.Q.refl < 0.5
-      ? new THREE.MeshLambertMaterial({ map, alphaTest: 0.45, side: THREE.DoubleSide })
-      : new THREE.MeshStandardMaterial({ map, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.85, metalness: 0 }));
-    const pineMat = mk(pineTex), leafMat = mk(leafTex);
-    // billboard normals point outward from the trunk; keep them on back faces too (no flip)
-    for (const tm of [pineMat, leafMat]) {
-      tm.onBeforeCompile = (sh) => {
-        sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
-          'float faceDirection = gl_FrontFacing ? 1.0 : -1.0;\nvec3 normal = normalize( vNormal );\nvec3 nonPerturbedNormal = normal;');
-      };
-      tm.customProgramCacheKey = () => 'treeNoFlip';
-    }
-    pineMat.shadowSide = leafMat.shadowSide = THREE.DoubleSide;
-    const planes = low ? 2 : 3;
-    const pineMesh = new THREE.InstancedMesh(crossedPlanes(6, 11, planes, 0.12), pineMat, count);
-    const leafMesh = new THREE.InstancedMesh(crossedPlanes(9, 9, planes, 0.72), leafMat, count);
-    let np = 0, nl = 0;
+    const simple = this.Q.refl < 0.5, lite = this.Q.refl === 0;
+    const VAR = 3;
+    const pineV = cached('pineGeo' + lite, () => Array.from({ length: VAR }, (_, i) => coniferGeometry(i + 1, lite)));
+    const leafV = cached('leafGeo' + lite, () => Array.from({ length: VAR }, (_, i) => broadleafGeometry(i + 1, lite)));
+    const pm = treeMaterials('pine', { simple, snowy: T.snowy }), lm = treeMaterials('leaf', { simple });
+    this.animated.push((dt, t) => { pm.U.uWindT.value = t; lm.U.uWindT.value = t; });
+    const per = Math.ceil(count / VAR) + 2;
+    const mkSet = (vars, M) => vars.map((v) => ({ bark: new THREE.InstancedMesh(v.bark, M.barkMat, per), leaves: new THREE.InstancedMesh(v.leaves, M.leafMat, per), n: 0 }));
+    const pines = mkSet(pineV, pm), leafs = mkSet(leafV, lm);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3();
-    const col = new THREE.Color();
-    let tries = 0;
-    while (np + nl < count && tries < count * 20) {
+    const col = new THREE.Color(), bcol = new THREE.Color();
+    let placed = 0, tries = 0, ip = 0, il = 0;
+    while (placed < count && tries < count * 20) {
       tries++;
       const ang = Math.random() * Math.PI * 2;
       const rad = 14 + Math.pow(Math.random(), 0.8) * 280;
@@ -763,27 +756,32 @@ export class World {
       const sc = 0.7 + Math.random() * 0.9;
       q.setFromAxisAngle(v.set(0, 1, 0), Math.random() * 6.28);
       s.set(sc, sc * (0.85 + Math.random() * 0.4), sc);
-      m.compose(v.set(x, h - 0.3, z), q, s);
+      m.compose(v.set(x, h, z), q, s);
       this.addCollider(x, z, 0.28 + sc * 0.22);
+      let set;
       if (Math.random() < T.pine) {
-        pineMesh.setMatrixAt(np, m);
-        const l = 0.75 + Math.random() * 0.3;
-        col.setRGB(l * (0.9 + Math.random() * 0.1), l, l * (0.88 + Math.random() * 0.12));
-        pineMesh.setColorAt(np++, col);
+        set = pines[ip++ % VAR];
+        const l = 0.8 + Math.random() * 0.3;
+        col.setRGB(l * (0.9 + Math.random() * 0.12), l, l * (0.88 + Math.random() * 0.12));
       } else {
-        leafMesh.setMatrixAt(nl, m);
-        const l = 0.8 + Math.random() * 0.25;
+        set = leafs[il++ % VAR];
+        const l = 0.85 + Math.random() * 0.3;
         col.setRGB(l * (0.85 + Math.random() * 0.2), l, l * 0.85);
-        if (Math.random() < T.autumn) col.setRGB(2.1, 1.0 + Math.random() * 0.35, 0.3);
-        leafMesh.setColorAt(nl++, col);
+        if (Math.random() < T.autumn) col.setRGB(2.0, 0.95 + Math.random() * 0.4, 0.3);
       }
+      bcol.setScalar(0.85 + Math.random() * 0.3);
+      set.bark.setMatrixAt(set.n, m); set.bark.setColorAt(set.n, bcol);
+      set.leaves.setMatrixAt(set.n, m); set.leaves.setColorAt(set.n, col);
+      set.n++; placed++;
     }
-    pineMesh.count = np; leafMesh.count = nl;
-    for (const mm of [pineMesh, leafMesh]) {
-      mm.frustumCulled = false;
-      mm.castShadow = true;
-      mm.receiveShadow = true;
-      this.scene.add(mm);
+    for (const set of [...pines, ...leafs]) {
+      for (const mm of [set.bark, set.leaves]) {
+        mm.count = set.n;
+        mm.frustumCulled = false;
+        mm.castShadow = true;
+        mm.receiveShadow = true;
+        if (set.n) this.scene.add(mm);
+      }
     }
   }
 
@@ -1043,43 +1041,72 @@ export class World {
 
   buildBreakwater() {
     const deckY = 0.62;
-    const concrete = new THREE.MeshStandardMaterial({ color: '#a8a8a2', roughness: 0.95 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 5, 24), concrete);
+    const concrete = concreteMaterial({ color: '#9c9990', joints: 4, puddles: 1, scale: 0.32 });
+    const body = new THREE.Mesh(new RoundedBoxGeometry(3.4, 5, 24, 2, 0.08), concrete);
     body.position.set(0, deckY - 2.5, 2);
+    body.receiveShadow = true;
     this.scene.add(body);
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.5, 24), new THREE.MeshStandardMaterial({ color: '#c4c4be', roughness: 0.9 }));
-    curb.position.set(-1.55, deckY + 0.25, 2);
-    this.scene.add(curb);
-    // bollards
-    const bollardMat = new THREE.MeshStandardMaterial({ color: '#2a2a2a', roughness: 0.6, metalness: 0.3 });
-    for (const z of [-8.6, -3]) {
-      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.4, 12), bollardMat);
-      b.position.set(1.3, deckY + 0.2, z);
+    // sea-side parapet, cast in sections with a gap every 4 m
+    const parMat = concreteMaterial({ color: '#a8a59c', scale: 0.32 });
+    for (let z = -9.9; z < 14; z += 4) {
+      const len = Math.min(3.94, 14 - z);
+      const sec = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.55, len, 2, 0.05), parMat);
+      sec.position.set(-1.53, deckY + 0.27, z + len / 2);
+      sec.castShadow = sec.receiveShadow = true;
+      this.scene.add(sec);
+    }
+    // mooring bollards: lathe-turned mushroom posts, painted and rusting
+    const bollardMat = rustyPaint('#33332f');
+    const prof = [[0, 0], [0.2, 0], [0.2, 0.04], [0.15, 0.07], [0.13, 0.3], [0.2, 0.34], [0.21, 0.4], [0.17, 0.44], [0, 0.45]].map(([x, y]) => new THREE.Vector2(x, y));
+    const bGeo = new THREE.LatheGeometry(prof, 18);
+    for (const z of [-8.6, -3, 5]) {
+      const b = new THREE.Mesh(bGeo, bollardMat);
+      b.position.set(1.3, deckY, z);
+      b.castShadow = true;
       this.scene.add(b);
     }
+    // steel ladder down the harbour-side wall into the water
+    const ladMat = rustyPaint('#5a6a62');
+    const lad = new THREE.Group();
+    for (const dz of [-0.22, 0.22]) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 3.4, 8), ladMat);
+      rail.position.set(0, -1.1, dz); lad.add(rail);
+      const hook = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.025, 6, 12, Math.PI), ladMat);
+      hook.rotation.y = Math.PI / 2; hook.position.set(-0.18, 0.6, dz); lad.add(hook);
+    }
+    for (let y = 0.3; y > -2.7; y -= 0.3) {
+      const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.44, 6), ladMat);
+      rung.rotation.x = Math.PI / 2; rung.position.set(0, y, 0); lad.add(rung);
+    }
+    lad.position.set(1.76, deckY, 2);
+    this.scene.add(lad);
     // cooler box
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.36, 0.34), new THREE.MeshStandardMaterial({ color: '#2a6ab0', roughness: 0.4 }));
+    const box = new THREE.Mesh(new RoundedBoxGeometry(0.55, 0.36, 0.34, 2, 0.03), new THREE.MeshStandardMaterial({ color: '#2a6ab0', roughness: 0.4 }));
     box.position.set(-0.8, deckY + 0.18, -6);
     box.rotation.y = 0.3;
+    box.castShadow = true;
     this.scene.add(box);
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.57, 0.06, 0.36), new THREE.MeshStandardMaterial({ color: '#f0f0f0', roughness: 0.4 }));
+    const lid = new THREE.Mesh(new RoundedBoxGeometry(0.57, 0.06, 0.36, 2, 0.02), new THREE.MeshStandardMaterial({ color: '#f0f0f0', roughness: 0.4 }));
     lid.position.set(-0.8, deckY + 0.39, -6);
     lid.rotation.y = 0.3;
     this.scene.add(lid);
   }
 
   buildTetrapods() {
+    // four tapered legs with rounded ends around a solid hub
     const dirs = [[1, 1, 1], [-1, -1, 1], [-1, 1, -1], [1, -1, -1]];
-    const parts = dirs.map((d) => {
+    const parts = [new THREE.SphereGeometry(0.47, 16, 12)];
+    for (const d of dirs) {
       const v = new THREE.Vector3(...d).normalize();
-      const c = new THREE.CylinderGeometry(0.22, 0.42, 1.3, 8);
-      c.translate(0, 0.65, 0);
-      c.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v));
-      return c;
-    });
-    const geo = mergeGeometries(parts);
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v);
+      const c = new THREE.CylinderGeometry(0.25, 0.44, 1.25, 14, 3, true);
+      c.translate(0, 0.62, 0); c.applyQuaternion(q); parts.push(c);
+      const cap = new THREE.SphereGeometry(0.25, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+      cap.scale(1, 0.55, 1); cap.translate(0, 1.245, 0); cap.applyQuaternion(q); parts.push(cap);
+    }
+    const geo = mergeGeometries(parts.map((g) => g.toNonIndexed()));
     const count = 90;
-    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95 }), count);
+    const mesh = new THREE.InstancedMesh(geo, concreteMaterial({ color: '#b0ada3', scale: 0.45 }), count);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3(), col = new THREE.Color();
     let n = 0;
     for (const side of [-1, 1]) {
@@ -1091,31 +1118,64 @@ export class World {
         const sc = 0.9 + Math.random() * 0.4;
         m.compose(v.set(x, y, z), q, s.set(sc, sc, sc));
         mesh.setMatrixAt(n, m);
-        col.setHSL(0.1, 0.05, 0.55 + Math.random() * 0.15);
+        const l = 0.82 + Math.random() * 0.2;
+        col.setRGB(l, l * (0.98 + Math.random() * 0.03), l * (0.95 + Math.random() * 0.04));
         mesh.setColorAt(n++, col);
       }
     }
     mesh.count = n;
+    if (this.Q && this.Q.shadows) { mesh.castShadow = true; mesh.receiveShadow = true; }
     this.scene.add(mesh);
   }
 
   buildLighthouse() {
     const g = new THREE.Group();
-    const white = new THREE.MeshStandardMaterial({ color: '#f2f2ee', roughness: 0.6 });
-    const red = new THREE.MeshStandardMaterial({ color: '#c8281e', roughness: 0.6 });
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(4, 5, 4, 10), new THREE.MeshStandardMaterial({ color: '#7a7670', roughness: 1, flatShading: true }));
-    base.position.y = 0;
+    const white = concreteMaterial({ color: '#f2f0e8', paint: 1, tide: 0, scale: 0.6 });
+    const red = concreteMaterial({ color: '#c42a1e', paint: 1, tide: 0, scale: 0.6 });
+    const iron = rustyPaint('#2c3430');
+    // rocky foundation and a concrete plinth
+    const baseMat = rockMaterial({ wetY: 0.1, scale: 0.3 });
+    baseMat.flatShading = true;
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(4, 5, 4, 10, 3), baseMat);
+    const bp = base.geometry.attributes.position;
+    for (let i = 0; i < bp.count; i++) {
+      const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i), k = 1 + (Math.sin(x * 2.1 + z * 1.3) * 0.5 + Math.sin(y * 3.7 + x) * 0.5) * 0.12;
+      if (y < 1.9) bp.setXYZ(i, x * k, y, z * k);
+    }
+    base.geometry.computeVertexNormals();
     g.add(base);
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.1, 0.8, 24), concreteMaterial({ color: '#bdbab0', scale: 0.4, seaY: 0 }));
+    plinth.position.y = 2.2;
+    g.add(plinth);
     for (let i = 0; i < 4; i++) {
-      const seg = new THREE.Mesh(new THREE.CylinderGeometry(1.35 - (i + 1) * 0.1, 1.35 - i * 0.1, 3, 16), i % 2 ? red : white);
-      seg.position.y = 3.5 + i * 3;
+      const seg = new THREE.Mesh(new THREE.CylinderGeometry(1.35 - (i + 1) * 0.1, 1.35 - i * 0.1, 3, 32), i % 2 ? red : white);
+      seg.position.y = 4.1 + i * 3;
       g.add(seg);
     }
+    // door and small windows
+    const dark = new THREE.MeshStandardMaterial({ color: '#1c2a26', roughness: 0.5 });
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.5, 0.2), iron);
+    door.position.set(0, 3.4, 1.28); g.add(door);
+    for (const [y, a] of [[7, 0.4], [10, 2.6], [13, 4.4]]) {
+      const r = 1.33 - (y - 2.6) / 3 * 0.1;
+      const w = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.5, 0.12), dark);
+      w.position.set(Math.sin(a) * r, y, Math.cos(a) * r); w.rotation.y = a; g.add(w);
+    }
+    // gallery deck and railing
+    const gal = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.3, 0.18, 32), iron);
+    gal.position.y = 14.7; g.add(gal);
+    const rail = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.035, 6, 40), iron);
+    rail.rotation.x = Math.PI / 2; rail.position.y = 15.4; g.add(rail);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.62, 5), iron);
+      p.position.set(Math.cos(a) * 1.4, 15.1, Math.sin(a) * 1.4); g.add(p);
+    }
     this.beaconMat = new THREE.MeshStandardMaterial({ color: '#fff2b0', emissive: '#ffd36a', emissiveIntensity: 1 });
-    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 1.2, 12), this.beaconMat);
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 1.2, 16), this.beaconMat);
     lamp.position.y = 15.6;
     g.add(lamp);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.1, 1.2, 12), red);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.1, 1.2, 24), red);
     roof.position.y = 16.8;
     g.add(roof);
     this.beamMat = new THREE.MeshBasicMaterial({ color: '#fff4c0', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
