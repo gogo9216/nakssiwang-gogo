@@ -1,6 +1,10 @@
 // Diablo-style random "affixes" rolled on every catch, and the item-tooltip renderer.
 import { RARITY, RODS } from './fishdata.js';
 import { locationById } from './locations.js';
+import { LEGEND_FISH } from './legend.js';
+
+/** legendary fish can only be caught on location (GPS), so they are worth a fortune */
+export const LEGEND_PREMIUM = 50;
 
 const AFFIXES = [
   { id: 'value', w: 10, range: [10, 30], text: (v) => `판매 가치 <em>+${v}%</em>`, mult: (v) => 1 + v / 100 },
@@ -44,6 +48,7 @@ export function appraise(rec, sp) {
   let value = sp.price * (0.7 + 1.3 * sizeF) * RARITY_MULT[sp.rarity];
   for (const a of rec.affixes) { const d = affixDef(a.id); if (d) value *= d.mult(a.v); }
   if (rec.ancient) value *= 2;
+  if (LEGEND_FISH.has(sp.id)) value *= LEGEND_PREMIUM;
   const u = Math.pow(sizeF, 1 / 1.7);
   const top = Math.max(1, Math.round((1 - u) * 100));
   const power = Math.min(999, Math.round(100 + sp.rarity * 120 + sizeF * 200 + (rec.ancient ? 100 : 0)));
@@ -95,6 +100,7 @@ export function tooltipHTML(rec, sp, opts = {}) {
       <div class="flavor">“${sp.desc}”</div>
       <div class="ft">
         ${sp.minRod > 0 ? `<div class="req">필요 장비: ${RODS[sp.minRod].name}</div>` : ''}
+        ${LEGEND_FISH.has(sp.id) ? `<div class="row legendPrem"><span>📍 전설 프리미엄</span><span class="gold">×${LEGEND_PREMIUM}</span></div>` : ''}
         <div class="row"><span>판매 가치</span><span class="gold">${ap.value.toLocaleString()} <b class="coin"></b></span></div>
         <div class="row dim"><span>${sp.en}</span><span>${rec.hour !== undefined ? hourText(rec.hour) : ''}</span></div>
       </div>
