@@ -3,7 +3,7 @@ import { World, CAMERA_POS, terrainHeight, lakeE, QUALITY } from './world.js';
 import { LOCATIONS, locationById } from './locations.js';
 import { rollAffixes, appraise, tooltipHTML, fmtWeight } from './affixes.js';
 import { Aquarium } from './aquarium.js';
-import { SPECIES, RODS, RARITY, isActiveHour } from './fishdata.js';
+import { SPECIES, RODS, RARITY, isActiveHour, rodTier } from './fishdata.js';
 import { createFish, disposeFish } from './fishmodel.js';
 import { Rod, Bobber, Effects } from './rod.js';
 import { Input } from './input.js';
@@ -305,7 +305,7 @@ function applySettings() {
   sound.setEnabled(s.sound);
   input.useSensors = s.sensors;
   input.sensitivity = s.sens;
-  rod.setColor(RODS[save.rod].color);
+  rod.setStyle(RODS[save.rod]);
 }
 applySettings();
 
@@ -488,7 +488,7 @@ function setState(s) {
   document.body.dataset.state = s;
   updateActionButton();
   if (s === 'fight') setupSkillBtn();
-  if (!['ready', 'walk'].includes(s)) $('baitDrawer')?.classList.remove('show');
+  if (!['ready', 'walk'].includes(s)) { $('baitDrawer')?.classList.remove('show'); $('invDrawer')?.classList.remove('show'); }
   if (s === 'ready' && G.baitOut) {
     const b = G.baitOut; G.baitOut = null;
     setTimeout(() => toast(`${b.icon} ${b.name}을(를) 다 썼어요 · 🪱 지렁이로 바꿨어요 (🛒 상점에서 다시 살 수 있어요)`, 3, 'warn'), 900);
@@ -552,7 +552,7 @@ function pickSpecies() {
       if (!L || L.fish !== sp.id) return 0;
       w *= sp.rarity >= 5 ? 10 : 5; // worth the trip
     }
-    if (save.rod < sp.minRod) w *= 0.45;
+    if (rodTier(save.rod) < sp.minRod) w *= 0.45;
     w *= curBait().factor(sp);
     if (lockedFor(sp)) return 0; // too high level for this angler
     if (sp.rarity >= 3) w *= 1 + 0.05 * ST('luk');
@@ -1051,7 +1051,10 @@ function updateFight(dt, swing) {
   F.skillCd = Math.max(0, F.skillCd - dt);
   F.stunT = Math.max(0, F.stunT - dt);
   updateSkillBtn(F);
-  if (F.skillT <= 0 && rod.blankMat.emissiveIntensity > 0) rod.blankMat.emissiveIntensity = Math.max(0, rod.blankMat.emissiveIntensity - dt * 2);
+  if (F.skillT <= 0 && rod.skillGlow) {
+    rod.blankMat.emissiveIntensity = Math.max(rod.baseGlow ? 0.35 : 0, rod.blankMat.emissiveIntensity - dt * 2);
+    if (rod.blankMat.emissiveIntensity <= (rod.baseGlow ? 0.35 : 0)) { rod.skillGlow = false; rod.blankMat.emissive.set(rod.baseGlow || '#000000'); }
+  }
 
   F.modeT -= dt;
   if (F.stunT > 0) { F.runT = 0; F.lateralT = 0; } // stunned fish just hangs there
@@ -1067,6 +1070,7 @@ function updateFight(dt, swing) {
   let pull = sp.power * (0.6 + 0.6 * F.sizeF) * (0.3 + 0.7 * F.stamina) * (F.burst > 0 ? 1.7 : 1) / rd.power;
   if (F.stunT > 0) pull *= 0.15;
   if (SK && SK.id === 'reel') pull *= 0.6;
+  if (SK && SK.id === 'calm') { pull *= 0.5; F.runT = 0; F.lateralT = 0; F.burst = 0; }
   const counter = clamp(-F.lateral * steer, -1, 1); // + = tilting against the fish = good
 
   if (swing > 0 && F.jumpT < 0) {
@@ -1083,7 +1087,8 @@ function updateFight(dt, swing) {
   const steerMul = 1 - 0.38 * counter;
   let target = pull * 0.55 * (0.55 + 0.6 * F.runAway) * steerMul + (reeling ? 0.26 + 0.22 * pull : -0.14) - 0.06 * raise + F.pump;
   if (SK && SK.id === 'hold') target *= 0.7;
-  if (F.stunT > 0) target = Math.max(target, 0.3); // line stays tight on the stunned fish
+  if (SK && SK.id === 'phoenix') target = clamp(target, 0.35, 0.75);
+  if (F.stunT > 0 || (SK && (SK.id === 'calm' || SK.id === 'tide'))) target = Math.max(target, 0.3); // line stays tight on a stunned / calmed fish
   if (SK && SK.id === 'reel') target = Math.min(target + 0.25, 0.92); // fast but never over the limit
   target = clamp(target, 0, 1.45);
   F.tension += (target - F.tension) * Math.min(1, dt * (target > F.tension ? 4 : 2.2));
@@ -1093,6 +1098,8 @@ function updateFight(dt, swing) {
   if (F.tension > 0.95) lineOut += (F.tension - 0.95) * 4 * dt; // drag slips
   let lineIn = reeling ? rd.reel * (1 - Math.min(0.85, pull * 0.55 * F.runAway)) * dt : 0;
   if (SK && SK.id === 'reel') { lineIn = rd.reel * 2.5 * dt; lineOut *= 0.2; F.stamina -= dt * 0.12 / sp.stamina; }
+  if (SK && SK.id === 'tide') { lineIn *= 1.8; lineOut *= 0.5; }
+  if (SK && SK.id === 'phoenix') lineIn *= 1.5;
   F.dist = clamp(F.dist + lineOut - lineIn, 0, 75);
   F.ang += F.lateral * 0.2 * sp.speed * dt * (1 - 0.6 * Math.max(counter, 0));
   if (counter > 0) F.ang -= Math.sign(F.ang) * 0.04 * counter * dt;
@@ -1128,15 +1135,17 @@ function updateFight(dt, swing) {
   }
 
   // lose conditions
-  if (F.tension > 1.0 && !(SK && SK.id === 'hold')) F.snapT += dt; else F.snapT = Math.max(0, F.snapT - dt * (SK && SK.id === 'hold' ? 2 : 0.6));
+  const shield = SK && (SK.id === 'hold' || SK.id === 'phoenix');
+  if (F.tension > 1.0 && !shield) F.snapT += dt; else F.snapT = Math.max(0, F.snapT - dt * (shield ? 2 : 0.6));
   if (F.snapT > rd.tolerance) {
     Haptics.snap();
     sound.snap();
     cam.shake = 1;
-    fail(save.rod < sp.minRod ? '줄이 끊어졌다! 더 튼튼한 낚싯대가 필요해요' : '줄이 끊어졌다! 장력을 조절하세요');
+    fail(rodTier(save.rod) < sp.minRod ? '줄이 끊어졌다! 더 튼튼한 낚싯대가 필요해요' : '줄이 끊어졌다! 장력을 조절하세요');
     return;
   }
-  if (F.tension < 0.1 && F.stunT <= 0) F.slackT += dt; else F.slackT = Math.max(0, F.slackT - dt * (F.stunT > 0 ? 3 : 1)); // a stunned fish never slips off
+  const hooked = F.stunT > 0 || (SK && (SK.id === 'calm' || SK.id === 'tide' || SK.id === 'phoenix')); // stunned / skill-held fish never slips off
+  if (F.tension < 0.1 && !hooked) F.slackT += dt; else F.slackT = Math.max(0, F.slackT - dt * (hooked ? 3 : 1));
   if (F.slackT > 2.8) { fail('줄이 느슨해져 물고기가 빠져나갔다'); return; }
   if (F.dist > F.maxDist + 15) { fail('줄이 다 풀려버렸다…'); return; }
 
@@ -1479,16 +1488,53 @@ function useSkill() {
   F.skillCd = sk.cd + sk.dur;
   rod.blankMat.emissive.set(sk.color);
   rod.blankMat.emissiveIntensity = 1.2;
+  rod.skillGlow = true;
   const fl = $('skillFlash');
   fl.style.setProperty('--sc', sk.color);
   fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
   $('skillName').textContent = `${sk.icon} ${sk.name}`;
   $('skillName').style.color = sk.color;
   $('skillName').classList.remove('go'); void $('skillName').offsetWidth; $('skillName').classList.add('go');
-  if (sk.id === 'dragon') {
+  const stun = (t) => { F.stunT = Math.max(F.stunT, t); F.runT = 0; F.runAway = 0; F.burst = 0; F.jumpT = -1; };
+  if (sk.id === 'heal') {
+    F.snapT = 0; F.tension = Math.min(F.tension, 0.55); F.slackT = 0;
+    sound.plop(0.6);
+    Haptics.pattern([[60, 150], [40, 0], [60, 150]]);
+  } else if (sk.id === 'magnet') {
+    F.dist = Math.max(3.2, F.dist - 5);
+    F.tension = Math.min(1.0, F.tension + 0.15);
+    sound.click(0.25, 900);
+    Haptics.pattern([[120, 255]]);
+  } else if (sk.id === 'calm' || sk.id === 'tide' || sk.id === 'phoenix') {
+    if (sk.id === 'phoenix') { F.snapT = 0; cam.shake = 0.5; sound.legendTitle(); }
+    else sound.plop(0.7);
+    Haptics.pattern([[80, 160], [60, 0], [140, 200]]);
+  } else if (sk.id === 'freeze') {
+    F.stamina = Math.max(0, F.stamina - 0.12);
+    stun(sk.dur);
+    fx.splash(G.fish.group.position, 1.0, 60);
+    sound.splash(0.6);
+    Haptics.pattern([[40, 120], [30, 0], [40, 160], [30, 0], [200, 220]]);
+  } else if (sk.id === 'thunder') {
+    F.stamina = Math.max(0, F.stamina - 0.25);
+    stun(sk.dur);
+    fx.splash(G.fish.group.position, 1.4, 90);
+    cam.shake = 1.4;
+    sound.snap();
+    Haptics.pattern([[30, 255], [30, 0], [30, 255], [30, 0], [250, 255]]);
+  } else if (sk.id === 'king') {
+    F.stamina = Math.max(0, F.stamina - 0.5);
+    F.dist = Math.max(3.2, F.dist - 10);
+    stun(sk.dur);
+    fx.splash(G.fish.group.position, 2.2, 140);
+    fx.ripple(G.fish.group.position, 6, 2.4);
+    cam.shake = 1.5;
+    sound.legendTitle(); sound.coin();
+    Haptics.pattern([[90, 255], [40, 0], [160, 255], [40, 0], [300, 230]]);
+  } else if (sk.id === 'dragon') {
     F.stamina = Math.max(0, F.stamina - 0.35);
     F.dist = Math.max(3.2, F.dist - 8);
-    F.stunT = sk.dur; F.runT = 0; F.runAway = 0; F.burst = 0; F.jumpT = -1;
+    stun(sk.dur);
     fx.splash(G.fish.group.position, 1.8, 110);
     fx.ripple(G.fish.group.position, 4, 2);
     cam.shake = 1.2;
@@ -1640,7 +1686,7 @@ function renderBaitDrawer() {
   const more = document.createElement('button');
   more.className = 'baitItem shopLink';
   more.innerHTML = '<span class="bi">🛒</span><span class="bn"><b>상점에서 미끼 사기</b><small>떡밥·옥수수·크릴·플라이·생미끼·루어…</small></span>';
-  more.onclick = () => { $('baitDrawer').classList.remove('show'); openPanel('panelShop'); setTimeout(() => document.querySelectorAll('#shopList .shopHead')[0]?.scrollIntoView({ block: 'start' }), 50); };
+  more.onclick = () => { $('baitDrawer').classList.remove('show'); openPanel('panelShop'); setTimeout(() => $('shopBaitHead')?.scrollIntoView({ block: 'start' }), 50); };
   d.appendChild(more);
 }
 $('baitBtn').addEventListener('click', (e) => {
@@ -1648,12 +1694,81 @@ $('baitBtn').addEventListener('click', (e) => {
   const dr = $('baitDrawer');
   if (dr.classList.contains('show')) { dr.classList.remove('show'); return; }
   if (!canSwapBait()) { toast('찌를 거둔 뒤에 미끼를 바꿀 수 있어요', 1.8, 'warn'); return; }
+  $('invDrawer').classList.remove('show');
   renderBaitDrawer();
   dr.classList.add('show');
   sound.click();
 });
 document.addEventListener('pointerdown', (e) => { const dr = $('baitDrawer'); if (dr.classList.contains('show') && !dr.contains(e.target) && e.target.id !== 'baitBtn' && !$('baitBtn').contains(e.target)) dr.classList.remove('show'); });
 updateBaitBtn();
+
+// ================================================================ inventory (owned rods + baits, quick swap)
+const TIER_NAME = ['입문', '중급', '상급', '최상급'];
+function equipRod(id) {
+  if (save.rod === id || !save.owned.includes(id)) return;
+  if (!canSwapBait()) { toast('찌를 거둔 뒤에 낚싯대를 바꿀 수 있어요', 1.8, 'warn'); return; }
+  save.rod = id;
+  applySettings(); persist(); updateHud(true); updateInvBtn();
+  sound.click(); Haptics.tick && Haptics.tick();
+  const r = RODS[id];
+  toast(`🎣 ${r.name} 장착${r.skill ? ` · ${r.skill.icon} ${r.skill.name}` : ''}`, 2);
+  if ($('invDrawer').classList.contains('show')) renderInventory();
+  if (G.panel === 'panelShop') renderShop();
+}
+function updateInvBtn() {
+  const r = RODS[save.rod];
+  $('invRodSw').style.background = r.color;
+  $('invRodSw').style.boxShadow = r.glow ? `0 0 8px ${r.glow}` : '';
+  $('invCount').textContent = save.owned.length > 1 ? save.owned.length : '';
+}
+function renderInventory() {
+  const d = $('invList');
+  d.innerHTML = '';
+  const hd = (t) => { const h = document.createElement('div'); h.className = 'invSec'; h.textContent = t; d.appendChild(h); };
+  const rods = RODS.filter((r) => save.owned.includes(r.id)).sort((a, b) => (b.tier - a.tier) || (b.power - a.power));
+  hd(`🎣 낚싯대 ${rods.length}/${RODS.length}`);
+  for (const r of rods) {
+    const el = document.createElement('button');
+    el.className = 'baitItem invRod' + (save.rod === r.id ? ' on' : '');
+    el.innerHTML = `<span class="invSw" style="background:${r.color};${r.glow ? `box-shadow:0 0 8px ${r.glow}` : ''}"></span>
+      <span class="bn"><b>${r.name} <em class="tierTag t${r.tier}">${TIER_NAME[r.tier]}</em></b>
+      <small>힘 ${r.power.toFixed(1)} · 릴 ${r.reel.toFixed(1)} · 내구 ${r.tolerance.toFixed(2)}</small>
+      <small class="sk" style="color:${r.skill ? r.skill.color : 'inherit'}">${r.skill ? `${r.skill.icon} ${r.skill.name} · 재사용 ${r.skill.cd}초` : '고유 기술 없음'}</small></span>
+      <span class="eqMark">${save.rod === r.id ? '장착 중' : '장착'}</span>`;
+    el.onclick = () => equipRod(r.id);
+    d.appendChild(el);
+  }
+  hd('🪱 미끼');
+  for (const b of BAITS) {
+    if (!baitOwned(b)) continue;
+    const left = baitLeft(b);
+    const el = document.createElement('button');
+    el.className = 'baitItem' + (save.bait === b.id ? ' on' : '');
+    el.innerHTML = `<span class="bi">${b.icon}</span><span class="bn"><b>${b.name}</b><small>${left === Infinity ? (b.reusable ? '영구' : '무제한') : left + '개'} · ${b.good}</small></span>`;
+    el.onclick = () => { setBait(b.id); renderInventory(); };
+    d.appendChild(el);
+  }
+  const more = document.createElement('button');
+  more.className = 'baitItem shopLink';
+  const next = RODS.filter((r) => !save.owned.includes(r.id)).sort((a, b) => a.lv - b.lv)[0];
+  more.innerHTML = `<span class="bi">🛒</span><span class="bn"><b>상점에서 더 보기</b><small>${next ? `다음 낚싯대: ${next.name} (Lv.${next.lv} · 💰${next.price.toLocaleString()})` : '모든 낚싯대를 모았어요!'}</small></span>`;
+  more.onclick = () => { $('invDrawer').classList.remove('show'); openPanel('panelShop'); setTimeout(() => $('shopRodHead')?.scrollIntoView({ block: 'start' }), 50); };
+  d.appendChild(more);
+}
+function toggleInventory() {
+  const dr = $('invDrawer');
+  if (dr.classList.contains('show')) { dr.classList.remove('show'); return; }
+  if (!canSwapBait()) { toast('찌를 거둔 뒤에 장비를 바꿀 수 있어요', 1.8, 'warn'); return; }
+  $('baitDrawer').classList.remove('show');
+  renderInventory();
+  dr.classList.add('show');
+  sound.click();
+}
+$('invBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleInventory(); });
+$('rodChip').addEventListener('click', (e) => { e.stopPropagation(); toggleInventory(); });
+window.addEventListener('keydown', (e) => { if ((e.key === 'i' || e.key === 'I') && canSwapBait() && !G.panel) toggleInventory(); });
+document.addEventListener('pointerdown', (e) => { const dr = $('invDrawer'); if (dr.classList.contains('show') && !dr.contains(e.target) && !$('invBtn').contains(e.target) && !$('rodChip').contains(e.target)) dr.classList.remove('show'); });
+updateInvBtn();
 $('btnSettings').addEventListener('click', () => openPanel('panelSettings'));
 $('btnMap').addEventListener('click', () => openPanel('panelMap'));
 
@@ -1893,7 +2008,7 @@ function renderDex() {
           $('dexDetail').innerHTML = `<b style="color:${r.color}">${sp.name}</b> · ${sp.desc}<br><small>${where} · ${hours} · 최대 ${log.maxLen.toFixed(1)}cm</small>`;
         } else {
           const lg = LEGENDS.find((l) => l.fish === sp.id);
-          $('dexDetail').innerHTML = `<b>???</b> · <span style="color:${r.color}">${r.name}</span><br><small>힌트: ${where}의 ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${RODS[sp.minRod].name} 이상 권장)` : ''}${favoriteBait(sp) ? ` · ${favoriteBait(sp).icon} ${favoriteBait(sp).name}을(를) 좋아한다고 한다.` : ''}${lg ? `<br>📍 실제 <b>${lg.name}</b> 근처에 가야만 나타난다. (🧭 전설 지도)` : ''}${lockedFor(sp) ? `<br>🔒 <b>Lv.${levelReq(sp)}</b> 이상이 되어야 입질한다. (지금 Lv.${save.char.level})` : ''}</small>`;
+          $('dexDetail').innerHTML = `<b>???</b> · <span style="color:${r.color}">${r.name}</span><br><small>힌트: ${where}의 ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${['', '중급', '상급', '최상급'][sp.minRod]} 이상 낚싯대 권장)` : ''}${favoriteBait(sp) ? ` · ${favoriteBait(sp).icon} ${favoriteBait(sp).name}을(를) 좋아한다고 한다.` : ''}${lg ? `<br>📍 실제 <b>${lg.name}</b> 근처에 가야만 나타난다. (🧭 전설 지도)` : ''}${lockedFor(sp) ? `<br>🔒 <b>Lv.${levelReq(sp)}</b> 이상이 되어야 입질한다. (지금 Lv.${save.char.level})` : ''}</small>`;
         }
       });
       grid.appendChild(el);
@@ -2212,32 +2327,38 @@ function renderShop() {
   const list = $('shopList');
   list.innerHTML = '';
   $('shopCoins').textContent = save.coins.toLocaleString();
-  for (const r of RODS) {
+  const rh = document.createElement('h3');
+  rh.className = 'shopHead'; rh.id = 'shopRodHead';
+  rh.textContent = `🎣 낚싯대 (${RODS.length}종)`;
+  list.appendChild(rh);
+  for (const r of [...RODS].sort((a, b) => (a.lv - b.lv) || (a.price - b.price))) {
     const owned = save.owned.includes(r.id);
+    const lvOk = save.char.level >= (r.lv || 1);
     const eq = save.rod === r.id;
     const el = document.createElement('div');
     el.className = 'shopItem' + (eq ? ' equipped' : '');
-    el.innerHTML = `<div class="rodSwatch" style="background:${r.color}"></div>
-      <div class="si"><b>${r.name}</b><br><small>${r.desc}</small><br>
+    el.innerHTML = `<div class="rodSwatch" style="background:${r.color};${r.glow ? `box-shadow:0 0 10px ${r.glow}` : ''}"></div>
+      <div class="si"><b>${r.name}</b> <small class="tag ${lvOk ? '' : 'lvLock'}">${lvOk ? '' : '🔒 '}Lv.${r.lv || 1}</small> <small class="tag tierTag">${['입문', '중급', '상급', '최상급'][r.tier]}</small><br><small>${r.desc}</small><br>
       <small>힘 ${'■'.repeat(Math.round(r.power * 1.4))} · 릴 속도 ${r.reel.toFixed(1)} · 내구 ${'■'.repeat(Math.round(r.tolerance * 5))}</small>
       ${r.skill ? `<br><small class="rodSkill" style="--sc:${r.skill.color}">${r.skill.icon} 고유 기술 <b>${r.skill.name}</b> — ${r.skill.desc} (재사용 ${r.skill.cd}초)</small>` : '<br><small style="opacity:.6">고유 기술 없음</small>'}</div>`;
     const btn = document.createElement('button');
     if (eq) { btn.textContent = '장착 중'; btn.disabled = true; }
-    else if (owned) { btn.textContent = '장착'; btn.onclick = () => { save.rod = r.id; applySettings(); persist(); renderShop(); updateHud(true); sound.click(); }; }
+    else if (owned) { btn.textContent = '장착'; btn.onclick = () => equipRod(r.id); }
     else {
-      btn.textContent = `💰 ${r.price.toLocaleString()}`;
-      btn.disabled = save.coins < r.price;
+      btn.textContent = lvOk ? `💰 ${r.price.toLocaleString()}` : `🔒 Lv.${r.lv} 필요`;
+      btn.disabled = !lvOk || save.coins < r.price;
       btn.onclick = () => {
-        if (save.coins < r.price) return;
+        if (save.coins < r.price || !lvOk) return;
         save.coins -= r.price; save.owned.push(r.id); save.rod = r.id;
-        applySettings(); persist(); renderShop(); updateHud(true); sound.coin(); Haptics.catch();
+        applySettings(); persist(); renderShop(); updateHud(true); updateInvBtn(); sound.coin(); Haptics.catch();
+        toast(`🎒 ${r.name}을(를) 인벤토리에 넣었어요 · 🎒 버튼으로 언제든 바꿀 수 있어요`, 2.6);
       };
     }
     el.appendChild(btn);
     list.appendChild(el);
   }
   const hb = document.createElement('h3');
-  hb.className = 'shopHead';
+  hb.className = 'shopHead'; hb.id = 'shopBaitHead';
   hb.textContent = '🪱 미끼';
   list.appendChild(hb);
   for (const b of BAITS) {

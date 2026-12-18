@@ -70,6 +70,16 @@ export class Rod {
   }
 
   setColor(c) { this.blankMat.color.set(c); }
+  /** look of the equipped rod: colour, length, metal finish and a faint glow */
+  setStyle(r) {
+    this.blankMat.color.set(r.color);
+    this.length = r.len || 2.5;
+    this.blankMat.metalness = r.metal != null ? r.metal : 0.25;
+    this.blankMat.roughness = r.metal ? 0.22 : 0.35;
+    this.baseGlow = r.glow || null;
+    this.blankMat.emissive.set(r.glow || '#000000');
+    this.blankMat.emissiveIntensity = r.glow ? 0.35 : 0;
+  }
 
   /**
    * base: world position of the butt; dir: unit direction of the unbent rod;

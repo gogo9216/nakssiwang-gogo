@@ -106,7 +106,7 @@ export function tooltipHTML(rec, sp, opts = {}) {
       <div class="sep"></div>
       <div class="flavor">“${sp.desc}”</div>
       <div class="ft">
-        ${sp.minRod > 0 ? `<div class="req">필요 장비: ${RODS[sp.minRod].name}</div>` : ''}
+        ${sp.minRod > 0 ? `<div class="req">필요 장비: ${['', '중급', '상급', '최상급'][sp.minRod]} 이상 낚싯대 <span style="opacity:.6">(${RODS.filter((r) => r.tier === sp.minRod).map((r) => r.name).join(', ')} 등)</span></div>` : ''}
         ${levelReq(sp) > 1 ? `<div class="req">필요 레벨: Lv.${levelReq(sp)}</div>` : ''}
         ${LEGEND_FISH.has(sp.id) ? `<div class="row legendPrem"><span>📍 전설 프리미엄</span><span class="gold">×${LEGEND_PREMIUM}</span></div>` : ''}
         <div class="row"><span>판매 가치</span><span class="gold">${ap.value.toLocaleString()} <b class="coin"></b></span></div>
