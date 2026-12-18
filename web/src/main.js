@@ -1539,7 +1539,7 @@ function thumbOf(sp) {
   if (cardPics[sp.id]) return cardPics[sp.id];
   try {
     const c = document.createElement('canvas');
-    c.width = 560; c.height = 300;
+    c.width = 800; c.height = 428;
     const r = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true });
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.setClearColor(0x000000, 0);
