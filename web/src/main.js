@@ -2316,41 +2316,52 @@ function renderDex() {
   const grid = $('dexGrid');
   grid.innerHTML = '';
   const caught = SPECIES.filter((s) => save.log[s.id]).length;
+  // how many of each species live in the tanks right now, and in which tanks
+  const tankN = {}, tankAt = {};
+  save.tanks.forEach((t, ti) => t.forEach((r) => { tankN[r.id] = (tankN[r.id] || 0) + 1; (tankAt[r.id] = tankAt[r.id] || new Set()).add(ti + 1); }));
+  const inTankSp = Object.keys(tankN).length;
   $('dexCount').textContent = `${caught} / ${SPECIES.length}`;
+  const legend = document.createElement('div');
+  legend.className = 'dexLegend';
+  legend.innerHTML = `<span class="lg tank">🐠 어항에 있음 <b>${inTankSp}종</b></span><span class="lg got">✔ 잡아 봄 <b>${caught}종</b></span><span class="lg none">◌ 아직 못 잡음 <b>${SPECIES.length - caught}종</b></span>`;
+  grid.appendChild(legend);
   for (const loc of [...LOCATIONS, HIDDEN_LOC, SPECIAL_LOC]) {
     const list = SPECIES.filter((s) => s.locs[0] === loc.id || (s.locs.includes(loc.id) && !LOCATIONS.some((l) => l.id === s.locs[0])));
     const all = SPECIES.filter((s) => s.locs.includes(loc.id));
     const h = document.createElement('div');
     h.className = 'dexHead';
-    h.innerHTML = `${loc.icon} ${loc.name} <small>${all.filter((s) => save.log[s.id]).length} / ${all.length}</small>`;
+    h.innerHTML = `${loc.icon} ${loc.name} <small>${all.filter((s) => save.log[s.id]).length} / ${all.length} · 🐠 ${all.filter((s) => tankN[s.id]).length}</small>`;
     grid.appendChild(h);
     for (const sp of list) {
       const log = save.log[sp.id];
+      const nT = tankN[sp.id] || 0;
       const r = RARITY[sp.rarity];
       const el = document.createElement('div');
-      el.className = 'dexItem' + (log ? '' : ' unknown');
+      el.className = 'dexItem' + (nT ? ' inTank' : log ? ' got' : ' unknown');
       el.style.setProperty('--rc', r.color);
-      el.innerHTML = `<img data-sp="${sp.id}" src="${thumbs[sp.id] || PLACEHOLDER}" alt="">
-        <div class="dn" style="${log ? `color:${r.color}` : ''}">${log ? sp.name : '???'}</div>
+      el.innerHTML = `<span class="dexMark">${nT ? `🐠 ×${nT}` : log ? '✔' : '◌'}</span><img data-sp="${sp.id}" src="${thumbs[sp.id] || PLACEHOLDER}" alt="">
+        <div class="dn" style="color:${r.color}">${sp.name}</div>
         <div class="ds" style="color:${r.color}">${r.name}</div>
-        <div class="dl">${log ? `최대 ${log.maxLen.toFixed(1)}cm · ${log.n}마리` : '미발견'}</div>
+        <div class="dl">${nT ? `어항 ${[...tankAt[sp.id]].join('·')}에 ${nT}마리 · ` : ''}${log ? `최대 ${log.maxLen.toFixed(1)}cm · ${log.n}마리` : '아직 못 잡음'}</div>
         ${levelReq(sp) > 1 ? `<div class="lvReq ${lockedFor(sp) ? 'locked' : ''}">${lockedFor(sp) ? '🔒' : '✔'} Lv.${levelReq(sp)}</div>` : ''}`;
       el.addEventListener('click', () => {
         const hours = sp.hours.map(([a, b]) => `${a}~${b}시`).join(', ');
         const where = sp.locs.map((l) => locationById(l).name).join(', ');
-        if (log && log.best) {
-          showTooltipModal(tooltipHTML(log.best, sp, { img: thumbOf(sp), badge: '🏆 최고 기록', footer: `<div class="d4note">활동 시간 ${hours} · ${ZONE_NAME[sp.zone]} · 총 ${log.n}마리${favoriteBait(sp) ? ` · 좋아하는 미끼 ${favoriteBait(sp).icon} ${favoriteBait(sp).name}` : ''}</div>` }));
-        } else if (log) {
-          $('dexDetail').innerHTML = `<b style="color:${r.color}">${sp.name}</b> · ${sp.desc}<br><small>${where} · ${hours} · 최대 ${log.maxLen.toFixed(1)}cm</small>`;
-        } else {
-          const lg = LEGENDS.find((l) => l.fish === sp.id);
-          $('dexDetail').innerHTML = `<b>???</b> · <span style="color:${r.color}">${r.name}</span><br><small>힌트: ${where}의 ${ZONE_NAME[sp.zone]}, ${hours}에 활발하다고 한다.${sp.minRod > 0 ? ` (${['', '중급', '상급', '최상급'][sp.minRod]} 이상 낚싯대 권장)` : ''}${favoriteBait(sp) ? ` · ${favoriteBait(sp).icon} ${favoriteBait(sp).name}을(를) 좋아한다고 한다.` : ''}${lg ? `<br>📍 실제 <b>${lg.name}</b> 근처에 가야만 나타난다. (🧭 전설 지도)` : ''}${lockedFor(sp) ? `<br>🔒 <b>Lv.${levelReq(sp)}</b> 이상이 되어야 입질한다. (지금 Lv.${save.char.level})` : ''}</small>`;
-        }
+        const lg = LEGENDS.find((l) => l.fish === sp.id);
+        const rcp = RECIPES.find((x) => x.result === sp.id);
+        const how = sp.special ? `🧪 ${rcp ? rcp.fish.map(spName).join(' + ') + ' + 재료' : '합성'}로 만든다${rcp && !save.recipes.includes(rcp.id) ? ' (📜 레시피 필요)' : ''}`
+          : `${where} · ${ZONE_NAME[sp.zone]} · ${hours}${favoriteBait(sp) ? ` · 좋아하는 미끼 ${favoriteBait(sp).icon} ${favoriteBait(sp).name}` : ''}`;
+        const status = nT ? `<b class="stTank">🐠 지금 어항 ${[...tankAt[sp.id]].join('·')}에 ${nT}마리 있어요</b>` : log ? '<b class="stGot">✔ 잡아 봤지만 지금 어항에는 없어요</b>' : '<b class="stNone">◌ 아직 못 잡았어요</b>';
+        const extra = `${lg ? `<br>📍 실제 <b>${lg.name}</b> 근처에 가야만 나타난다. (🧭 전설 지도)` : ''}${sp.locs.includes('hidden') ? '<br>🌀 차원의 소용돌이 연못(히든 낚시터)에서만 나온다.' : ''}${lockedFor(sp) && !sp.special ? `<br>🔒 <b>Lv.${levelReq(sp)}</b> 이상이 되어야 입질한다. (지금 Lv.${save.char.level})` : ''}`;
+        const footer = `<div class="d4note">${status}<br>${how}${log ? ` · 총 ${log.n}마리` : ''}${extra}</div>`;
+        // never caught: show the species with an average-sized specimen
+        const rec = log && log.best ? log.best : { id: sp.id, len: (sp.len[0] + sp.len[1]) / 2, affixes: [], ancient: false, loc: sp.locs[0], hour: 12, t: 0 };
+        showTooltipModal(tooltipHTML(rec, sp, { img: thumbOf(sp), badge: log && log.best ? '🏆 최고 기록' : log ? '✔ 잡은 기록' : '📖 도감 정보 · 아직 못 잡음', footer }));
       });
       grid.appendChild(el);
     }
   }
-  $('dexDetail').innerHTML = `<small>총 ${save.total}마리를 낚았어요. 잡은 물고기를 누르면 최고 기록 정보를 볼 수 있어요.</small>`;
+  $('dexDetail').innerHTML = `<small>총 ${save.total}마리를 낚았어요. 물고기를 누르면 자세한 정보를 볼 수 있어요.</small>`;
 }
 
 function showTooltipModal(html, buttons) {

@@ -318,7 +318,21 @@
   #dexGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
   .dexItem { background: rgba(255,255,255,.06); border: 1px solid color-mix(in srgb, var(--rc) 50%, transparent); border-radius: 12px; padding: 6px; text-align: center; cursor: pointer; }
   .dexItem img { width: 100%; aspect-ratio: 2 / 1; object-fit: contain; }
-  .dexItem.unknown img { filter: brightness(0) opacity(.45); }
+  .dexItem { position: relative; }
+  .dexItem.unknown { opacity: .62; border-style: dashed; }
+  .dexItem.unknown img { filter: grayscale(.85) brightness(.8); }
+  .dexItem.got { background: rgba(255,255,255,.08); }
+  .dexItem.inTank { background: rgba(60,200,255,.16); border: 2px solid #4cc8ff; box-shadow: 0 0 10px rgba(76,200,255,.45); }
+  .dexMark { position: absolute; top: 4px; left: 5px; font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 8px; background: rgba(0,0,0,.45); z-index: 1; }
+  .dexItem.inTank .dexMark { background: #4cc8ff; color: #002838; }
+  .dexItem.got .dexMark { color: #6fe08a; }
+  .dexItem.unknown .dexMark { opacity: .7; }
+  .dexLegend { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; padding: 2px 2px 6px; }
+  .dexLegend .lg { padding: 3px 9px; border-radius: 10px; background: rgba(255,255,255,.07); }
+  .dexLegend .lg.tank { background: rgba(76,200,255,.22); border: 1px solid #4cc8ff; }
+  .dexLegend .lg.got { color: #8af0a0; }
+  .dexLegend .lg.none { opacity: .7; border: 1px dashed rgba(255,255,255,.35); }
+  .d4note .stTank { color: #2a9ad0; } .d4note .stGot { color: #2a8a40; } .d4note .stNone { opacity: .7; }
   .dexItem .dn { font-weight: 800; font-size: 14px; }
   .dexItem .ds { font-size: 11px; }
   .dexItem .dl { font-size: 11px; opacity: .7; }
