@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Lensflare, LensflareElement } from 'three/examples/jsm/objects/Lensflare.js';
-import { groundDetail, pineTexture, leafTreeTexture, crossedPlanes, flareTexture } from './textures.js';
+import { groundDetail, pineTexture, leafTreeTexture, crossedPlanes, flareTexture, noiseCanvas } from './textures.js';
 import { WATER_TINT } from './fishmodel.js';
 
 export const QUALITY = {
@@ -51,7 +51,10 @@ export function terrainHeight(x, z) {
   }
   const r = e - 1;
   let h = -0.35 + Math.min(r * LAKE.shoreRise, 2.6) + fbm(x * 0.02, z * 0.02, 4) * 5 * Math.min(r * 3, 1);
-  h += Math.pow(Math.max(r - LAKE.mtnStart, 0), 1.6) * LAKE.mtn * (0.35 + fbm(x * 0.008 + 11, z * 0.008 + 5, 5));
+  // mountains rise and then level off into ridges, so the sky stays visible above them
+  const rr = Math.max(r - LAKE.mtnStart, 0);
+  const rise = 1 - Math.exp(-Math.pow(rr, 1.6) * 0.9);
+  h += rise * LAKE.mtn * 1.35 * (0.3 + fbm(x * 0.008 + 11, z * 0.008 + 5, 5)) * (0.85 + 0.3 * fbm(x * 0.03 + 3, z * 0.03 - 7, 3));
   if (LAKE.cliff) {
     // cliff for the waterfall at the far end of the gorge
     const zEnd = LAKE.cz - LAKE.rz;
@@ -125,25 +128,6 @@ function softCircleTexture(size = 64) {
   g.fillStyle = gr;
   g.fillRect(0, 0, size, size);
   const t = new THREE.CanvasTexture(c);
-  return t;
-}
-function cloudTexture(seed) {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 128;
-  const g = c.getContext('2d');
-  let s = seed;
-  const r = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
-  for (let i = 0; i < 26; i++) {
-    const x = 40 + r() * 176, y = 50 + r() * 40 - Math.abs(x - 128) * 0.15;
-    const rad = 18 + r() * 30;
-    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-    gr.addColorStop(0, 'rgba(255,255,255,0.55)');
-    gr.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = gr;
-    g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 function woodTexture() {
@@ -279,7 +263,7 @@ export class World {
       side: THREE.BackSide,
       depthWrite: false,
     });
-    const tb = { lake: 3, valley: 6, sea: 2.2, glacier: 1.6 }[this.loc.id] || 3;
+    const tb = { lake: 2.1, valley: 4, sea: 2, glacier: 1.6 }[this.loc.id] || 2.5;
     const pu = this.physSkyMat.uniforms;
     pu.turbidity.value = tb;
     pu.rayleigh.value = this.loc.id === 'glacier' ? 1.4 : 1.1;
@@ -1091,19 +1075,74 @@ export class World {
 
   // ----------------------------------------------------------- clouds
   buildClouds() {
-    this.clouds = [];
-    for (let i = 0; i < 16; i++) {
-      const mat = new THREE.SpriteMaterial({ map: cloudTexture(i * 977 + 13), transparent: true, depthWrite: false, fog: false, opacity: 0.9 });
-      const s = new THREE.Sprite(mat);
-      const ang = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.6;
-      const r = 220 + Math.random() * 160;
-      s.position.set(Math.cos(ang) * r, 55 + Math.random() * 70, Math.sin(ang) * r - 40);
-      const w = 120 + Math.random() * 110;
-      s.scale.set(w, w * 0.45, 1);
-      s.userData.speed = 0.4 + Math.random() * 0.6;
-      this.clouds.push(s);
-      this.scene.add(s);
-    }
+    // A cloud deck 320 m up: each pixel casts its view ray onto the deck and reads warped, tiling
+    // noise at three scales, so clouds have irregular shapes, gaps, wisps and drift with the wind.
+    const ntex = cached('cloudNoise', () => {
+      const t = new THREE.CanvasTexture(noiseCanvas(256, 71, 6, 4));
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      return t;
+    });
+    const cov = { lake: 0.47, valley: 0.44, sea: 0.5, glacier: 0.46 }[this.loc.id] ?? 0.47;
+    this.cloudU = {
+      uNoise: { value: ntex },
+      uTime: { value: 0 },
+      uCov: { value: cov },
+      uCov0: cov,
+      uOff: { value: new THREE.Vector2(Math.random() * 10, Math.random() * 10) },
+      uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+      uSunCol: { value: new THREE.Color() },
+      uHor: { value: new THREE.Color() },
+      uTop: { value: new THREE.Color() },
+      uNight: { value: 0 },
+    };
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.cloudU,
+      side: THREE.BackSide,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `varying vec3 vW;
+        void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      fragmentShader: `uniform sampler2D uNoise; uniform float uTime; uniform float uCov; uniform vec2 uOff;
+        uniform vec3 uSunDir; uniform vec3 uSunCol; uniform vec3 uHor; uniform vec3 uTop; uniform float uNight;
+        varying vec3 vW;
+        float dens(vec2 p) {
+          vec2 w = vec2(texture2D(uNoise, p * 0.31 + vec2(uTime * 0.0007, 0.13)).r,
+                        texture2D(uNoise, p * 0.29 + vec2(0.57, uTime * 0.0006)).r) - 0.5;
+          float n = texture2D(uNoise, p + w * 0.45).r * 0.62
+                  + texture2D(uNoise, p * 2.9 + w * 0.3 + uTime * 0.0018).r * 0.26
+                  + texture2D(uNoise, p * 7.7 - uTime * 0.0026).r * 0.12;
+          return smoothstep(uCov, uCov + 0.2, n);
+        }
+        void main(){
+          vec3 V = normalize(vW - cameraPosition);
+          if (V.y < 0.015) discard;
+          float t = (320.0 - cameraPosition.y) / V.y;
+          vec2 xz = cameraPosition.xz + V.xz * t;
+          float dist = t * length(V.xz);
+          vec2 p = xz * 0.00042 + uOff + vec2(uTime * 0.0012, uTime * 0.0004);
+          float d = dens(p);
+          if (d < 0.01) discard;
+          // self-shadowing: more cloud toward the sun means a darker underside
+          float d2 = dens(p + normalize(uSunDir.xz + 1e-4) * 0.014);
+          float lit = clamp(0.78 - (d2 - d) * 1.8 - d * 0.32, 0.0, 1.0);
+          vec3 shade = mix(uTop, uHor, 0.6) * 0.55 + vec3(0.1);
+          vec3 sunC = uSunCol / max(max(uSunCol.r, max(uSunCol.g, uSunCol.b)), 0.001);
+          vec3 col = mix(shade, sunC * 1.12, lit);
+          float sv = max(dot(V, uSunDir), 0.0);
+          col += sunC * (pow(sv, 10.0) * 1.4 + pow(sv, 3.0) * 0.25) * (1.0 - d * 0.7); // silver lining
+          col = mix(col, vec3(0.05, 0.06, 0.09) + uHor * 0.25, uNight * 0.9);
+          float far = smoothstep(700.0, 2600.0, dist);
+          col = mix(col, uHor, far * 0.75);
+          gl_FragColor = vec4(col, d * (1.0 - far * 0.85) * 0.96);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.cloudDome = new THREE.Mesh(new THREE.SphereGeometry(800, 48, 24, 0, Math.PI * 2, 0, Math.PI * 0.5), mat);
+    this.cloudDome.renderOrder = -8;
+    this.cloudDome.frustumCulled = false;
+    this.scene.add(this.cloudDome);
   }
 
   // ------------------------------------------------------ time of day
@@ -1168,11 +1207,12 @@ export class World {
     wu.uDay.value = Math.min(1, si / 2.2);
     WATER_TINT.value.copy(wu.uDeep.value).lerp(wu.uShallow.value, 0.5);
 
-    const cloudCol = new THREE.Color().copy(this.skyHor).lerp(new THREE.Color('#ffffff'), 0.55 - this.night * 0.45);
-    for (const c of this.clouds) {
-      c.material.color.copy(cloudCol);
-      c.material.opacity = 0.85 - this.night * 0.45;
-    }
+    const cu = this.cloudU;
+    cu.uSunDir.value.copy(this.sunDir.y > -0.05 ? this.sunDir : moonDir);
+    cu.uSunCol.value.copy(this.sunColor);
+    cu.uHor.value.copy(this.skyHor);
+    cu.uTop.value.copy(this.skyTop);
+    cu.uNight.value = this.night;
     if (this.lantern) {
       this.lantern.intensity = this.night * 3.2;
       this.lanternMat.emissiveIntensity = this.night * 2.5;
@@ -1191,10 +1231,9 @@ export class World {
     this.causticU.uTime.value = this.time;
     if (hourAdvance) this.setHour(this.hour + hourAdvance);
     for (const fn of this.animated) fn(dt, this.time);
-    for (const c of this.clouds) {
-      c.position.x += c.userData.speed * dt;
-      if (c.position.x > 420) c.position.x = -420;
-    }
+    this.cloudU.uTime.value = this.time;
+    // weather slowly changes: clouds build up and clear over a few minutes
+    this.cloudU.uCov.value = this.cloudU.uCov0 + Math.sin(this.time * 0.004 + this.cloudU.uOff.value.x) * 0.07;
   }
 
   waterHeight(x, z) {

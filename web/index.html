@@ -215,6 +215,10 @@
   }
   #setQuality { background:#1b2733; color:#e8eef4; border:1px solid #3b5166; border-radius:8px; padding:6px 8px; font-size:14px; }
   #vignette { position:fixed; inset:0; pointer-events:none; z-index:1; background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.38) 100%); }
+  #btnRecenter { position: fixed; right: max(150px, calc(env(safe-area-inset-right) + 150px)); bottom: max(34px, env(safe-area-inset-bottom)); z-index: 6; display: none; padding: 10px 14px; border-radius: 22px; color: #fff; font-size: 14px; border: 1px solid rgba(255,255,255,.25); }
+  #btnRecenter.show { display: block; }
+  body.aquaOpen #btnRecenter { display: none !important; }
+  #scene { touch-action: none; }
 </style>
 </head>
 <body data-state="title">
@@ -244,6 +248,7 @@
 <div id="dirHint"></div>
 <div id="steerBar" class="fightOnly"><div id="steerThumb"></div></div>
 <div id="tiltPad" class="glass">◀ 드래그해서 기울이기 ▶</div>
+<button id="btnRecenter" class="glass">🎯 정면 보기</button>
 
 <button id="actionBtn" class="hidden"></button>
 

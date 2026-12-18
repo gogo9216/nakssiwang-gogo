@@ -8,7 +8,7 @@ export const LOCATIONS = [
     palette: { deep: '#22301e', mud: '#3d3a26', sand: '#b9a57a', grass: '#4f7a32', grass2: '#7a8c3a', rock: '#77726a', snow: '#eef2f6', snowLine: 38 },
     trees: { count: 900, pine: 0.62, autumn: 0.12, snowy: false },
     reeds: true, lilies: true, pier: 'wood',
-    waterTint: null, calm: 1, fog: [70, 330],
+    waterTint: null, calm: 1, fog: [60, 760],
     extras: [],
   },
   {
@@ -19,7 +19,7 @@ export const LOCATIONS = [
     palette: { deep: '#18281e', mud: '#3a3a30', sand: '#8a8478', grass: '#3f6a2c', grass2: '#56702e', rock: '#6a6862', snow: '#eef2f6', snowLine: 60 },
     trees: { count: 1100, pine: 0.85, autumn: 0.05, snowy: false },
     reeds: false, lilies: false, pier: 'wood',
-    waterTint: { deep: '#0b3a36', shal: '#2f8a76' }, calm: 0.55, fog: [35, 250],
+    waterTint: { deep: '#0b3a36', shal: '#2f8a76' }, calm: 0.55, fog: [40, 560],
     extras: ['rocks', 'waterfall'],
   },
   {
@@ -30,7 +30,7 @@ export const LOCATIONS = [
     palette: { deep: '#1e2a2a', mud: '#5a5440', sand: '#d2c29a', grass: '#5a7a38', grass2: '#7a8a40', rock: '#7a7670', snow: '#eef2f6', snowLine: 60 },
     trees: { count: 260, pine: 0.75, autumn: 0.0, snowy: false },
     reeds: false, lilies: false, pier: 'concrete',
-    waterTint: { deep: '#0a3a6e', shal: '#1d7aa0' }, calm: 1.7, fog: [120, 650], waterSize: 1500,
+    waterTint: { deep: '#0a3a6e', shal: '#1d7aa0' }, calm: 1.7, fog: [140, 950], waterSize: 1500,
     extras: ['tetrapods', 'lighthouse', 'birds'],
   },
   {
@@ -41,7 +41,7 @@ export const LOCATIONS = [
     palette: { deep: '#1a2a30', mud: '#3a4a50', sand: '#a4aeb4', grass: '#e6edf3', grass2: '#c9d6e0', rock: '#6d7880', snow: '#f4f8fb', snowLine: 6 },
     trees: { count: 650, pine: 1, autumn: 0, snowy: true },
     reeds: false, lilies: false, pier: 'snowwood',
-    waterTint: { deep: '#0a3550', shal: '#3a90a8' }, calm: 0.45, fog: [55, 300], skyTint: '#d0e0f0',
+    waterTint: { deep: '#0a3550', shal: '#3a90a8' }, calm: 0.45, fog: [60, 700], skyTint: '#d0e0f0',
     extras: ['ice', 'snow', 'rocks'],
   },
 ];

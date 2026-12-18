@@ -91,6 +91,11 @@ applySettings();
 
 // ================================================================== camera
 const cam = { yaw: 0, pitch: -0.1, tYaw: 0, tPitch: -0.1, shake: 0 };
+// free look: the player can drag the screen to look around the scenery while nothing urgent happens
+const look = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, drag: null, lastTap: 0 };
+const LOOK_FREE = new Set(['ready', 'waiting', 'approach', 'retrieve']);
+const baseQuat = new THREE.Quaternion();
+const _eul = new THREE.Euler(0, 0, 0, 'YXZ');
 function updateCamera(dt, t) {
   cam.yaw += (cam.tYaw - cam.yaw) * Math.min(1, dt * 2.2);
   cam.pitch += (cam.tPitch - cam.pitch) * Math.min(1, dt * 2.2);
@@ -98,8 +103,16 @@ function updateCamera(dt, t) {
   const sx = Math.sin(t * 0.6) * 0.008 + (Math.random() - 0.5) * cam.shake * 0.02;
   const sy = Math.sin(t * 0.83) * 0.01 + (Math.random() - 0.5) * cam.shake * 0.02;
   camera.position.set(CAMERA_POS.x + sx, CAMERA_POS.y + sy, CAMERA_POS.z);
-  camera.rotation.set(cam.pitch + sy * 0.2, cam.yaw + sx * 0.2, 0);
+  // anything that needs the player's attention brings the view back to the water in front
+  if (!LOOK_FREE.has(G.state) && !look.drag) { look.tYaw = 0; look.tPitch = 0; }
+  const k = Math.min(1, dt * (look.drag ? 14 : LOOK_FREE.has(G.state) ? 6 : 3.5));
+  look.yaw += (look.tYaw - look.yaw) * k;
+  look.pitch += (look.tPitch - look.pitch) * k;
+  _eul.set(cam.pitch + sy * 0.2, cam.yaw + sx * 0.2, 0);
+  baseQuat.setFromEuler(_eul);
+  camera.rotation.set(clamp(cam.pitch + look.pitch + sy * 0.2, -1.2, 1.2), cam.yaw + look.yaw + sx * 0.2, 0);
   camera.updateMatrixWorld();
+  $('btnRecenter').classList.toggle('show', LOOK_FREE.has(G.state) && (Math.abs(look.tYaw) > 0.25 || Math.abs(look.tPitch) > 0.2));
   fill.position.copy(camera.position).add(V3().set(0.6, 1.2, 0.8).applyQuaternion(camera.quaternion));
   fill.target.position.copy(camera.position).add(V3().set(0, 0, -3).applyQuaternion(camera.quaternion));
   const show = G.state === 'landing' || G.state === 'showcase';
@@ -239,6 +252,8 @@ const G = {
 window.__game = G;
 
 function setState(s) {
+  // fight-only overlays must not outlive the fight
+  if (s !== 'fight') $('dirHint').classList.remove('show');
   G.state = s;
   G.t = 0;
   document.body.dataset.state = s;
@@ -468,7 +483,7 @@ function update(dt) {
       cam.tPitch = -0.1;
       G.rodElevT = 0.8 + input.raise * 0.2;
       prompt(sens ? '📱 폰을 <b>뒤로 젖혔다가 앞으로 휘둘러</b> 캐스팅!<br><small>세게 휘두를수록 멀리 · 좌우로 기울여 방향 조절</small>'
-        : '🎣 <b>던지기</b> 버튼을 길게 눌러 힘을 모았다가 떼세요');
+        : '🎣 <b>던지기</b> 버튼을 길게 눌러 힘을 모았다가 떼세요<br><small>화면을 드래그하면 주변 풍경을 둘러볼 수 있어요</small>');
       if (swing > 0 && G.t > 0.4) {
         doCast(clamp((swing - 3) / 9, 0.12, 1));
       }
@@ -520,7 +535,7 @@ function update(dt) {
       cam.tPitch = -0.12;
       G.rodElevT = 0.55 + input.raise * 0.15;
       if (G.state === 'waiting') {
-        prompt('찌를 지켜보세요… 🎐<br><small>입질(진동)이 오면 참았다가, 찌가 쑥 들어갈 때 챔질!</small>');
+        prompt('찌를 지켜보세요… 🎐<br><small>입질(진동)이 오면 참았다가, 찌가 쑥 들어갈 때 챔질! · 드래그로 풍경 감상</small>');
         G.waitT -= dt;
         if (G.waitT <= 0) spawnBiter();
       } else if (G.state === 'approach') {
@@ -821,7 +836,7 @@ function updateFight(dt, swing) {
 const rodState = { elev: 0.8, yaw: 0 };
 function updateRodAndLine(dt) {
   rodState.elev += (G.rodElevT - rodState.elev) * Math.min(1, dt * (G.state === 'casting' ? 14 : 5));
-  const q = camera.quaternion;
+  const q = baseQuat;
   const right = V3().set(1, 0, 0).applyQuaternion(q);
   const up = V3().set(0, 1, 0).applyQuaternion(q);
   const fwd = V3().set(0, 0, -1).applyQuaternion(q);
@@ -939,6 +954,29 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => {
   if (e.code === 'KeyR' || e.code === 'Enter') G.reelHeld = false;
 });
+
+// drag the 3D view to look around
+function recenterLook() { look.tYaw = 0; look.tPitch = 0; }
+canvas.addEventListener('pointerdown', (e) => {
+  if (G.panel !== null || !LOOK_FREE.has(G.state)) return;
+  const now = performance.now();
+  if (now - look.lastTap < 300) { recenterLook(); look.lastTap = 0; return; } // double tap: look back at the water
+  look.lastTap = now;
+  look.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', (e) => {
+  const d = look.drag;
+  if (!d || d.id !== e.pointerId) return;
+  const radPerPx = (camera.fov * Math.PI / 180) / window.innerHeight;
+  look.tYaw = clamp(look.tYaw + (e.clientX - d.x) * radPerPx * 1.1, -2.5, 2.5);
+  look.tPitch = clamp(look.tPitch + (e.clientY - d.y) * radPerPx * 1.1, -0.45, 0.85);
+  d.x = e.clientX; d.y = e.clientY;
+});
+const endLook = (e) => { if (look.drag && look.drag.id === e.pointerId) look.drag = null; };
+canvas.addEventListener('pointerup', endLook);
+canvas.addEventListener('pointercancel', endLook);
+$('btnRecenter').addEventListener('click', () => { recenterLook(); Haptics.tick(); });
 
 // touch tilt pad (when no motion sensors)
 const tiltPad = $('tiltPad');
@@ -1331,6 +1369,7 @@ requestAnimationFrame(frame);
 // debugging / automated testing hooks
 let pickSpeciesOverride = null;
 window.__debug = {
+  look,
   G, input, world, save,
   cast: (p = 0.6) => doCast(p),
   swing: (v = 8) => input.swingQueue.push(v),
