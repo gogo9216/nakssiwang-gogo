@@ -151,6 +151,12 @@ const LEAVES = {
   // tiny round carpet leaf
   carpet: () => paintLeaf({ W: 64, H: 64, seed: 15, width: (t) => Math.sqrt(Math.max(0, 1 - ((t - 0.5) / 0.5) ** 2)) * 0.98, cols: ['#4a8a2a', '#5fa834', '#79c046'], veins: 'pinnate', midrib: 1.5, veinStep: 12 }),
   // floating plant: round water-repellent leaf
+  // shop plants
+  ludwigia: () => paintLeaf({ W: 64, H: 128, seed: 19, width: (t) => 0.15 + 0.85 * Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.02)), 0.55), cols: ['#7a3a22', '#b0402c', '#d8603a'], veins: 'pinnate', midrib: 2, veinStep: 12, veinCol: 'rgba(255,190,150,0.45)' }),
+  lotus: () => paintLeaf({ W: 256, H: 512, seed: 21, bladeStart: 0.45, wave: 0.03, waveF: 70, width: (t) => (t < 0.45 ? 0.035 : 0.035 + 0.965 * Math.sqrt(Math.max(0, 1 - ((t - 0.725) / 0.275) ** 2)) * (t > 0.96 ? 0.6 : 1)), cols: ['#4a1a22', '#7a2834', '#a03a44'], veins: 'pinnate', midrib: 4, veinStep: 18, veinCol: 'rgba(230,150,160,0.4)', spots: 60 }),
+  hair: () => paintLeaf({ W: 16, H: 256, seed: 23, width: (t) => 1 - t * 0.7, cols: ['#3a6a22', '#5c9a32', '#8ac04a'], veins: 'parallel', veinCol: 'rgba(220,250,170,0.4)' }),
+  moss: () => paintLeaf({ W: 64, H: 128, seed: 25, wave: 0.35, waveF: 90, width: (t) => 0.25 + 0.75 * Math.sin(Math.PI * Math.min(1, t * 1.05)), cols: ['#2a4a1a', '#3c6a22', '#5a8a2e'], veins: 'pinnate', midrib: 1.5, veinStep: 6, veinCol: 'rgba(140,190,90,0.5)' }),
+  cabomba: () => paintLeaf({ W: 32, H: 128, seed: 27, width: (t) => 0.35 * (1 - t * 0.6), cols: ['#4a8a2a', '#6ab83a', '#9ad858'], veins: 'parallel', veinCol: 'rgba(230,255,190,0.5)' }),
   float: () => paintLeaf({ W: 64, H: 64, seed: 17, width: (t) => Math.sqrt(Math.max(0, 1 - ((t - 0.5) / 0.5) ** 2)) * 0.98, cols: ['#4f8a2e', '#6aa63c', '#7ab448'], veins: 'pinnate', midrib: 1.5, veinStep: 10 }),
 };
 
@@ -230,6 +236,15 @@ export const PLANTS = [
   { id: 'carpet', icon: '🟩', name: '몬테카를로 카펫' },
   { id: 'float', icon: '🍀', name: '부상수초' },
 ];
+/** plants sold in the shop; once bought they join the list above */
+export const SHOP_PLANTS = [
+  { id: 'ludwigia', icon: '🔴', name: '루드위지아', price: 600, desc: '둥근 잎이 마주나는 붉은 유경수초. 빛을 받으면 잎이 주황빛으로 물들어요' },
+  { id: 'cabomba', icon: '🌲', name: '카봄바', price: 800, desc: '가는 잎이 부채처럼 돌려나는 밝은 초록 유경수초. 물살에 살랑살랑' },
+  { id: 'hair', icon: '🌱', name: '헤어그라스', price: 500, desc: '앞쪽 바닥을 덮는 가느다란 풀 잔디' },
+  { id: 'moss', icon: '🟢', name: '자바 모스', price: 700, desc: '유목과 바위를 폭신하게 덮는 이끼' },
+  { id: 'lotus', icon: '🪷', name: '타이거 연꽃', price: 1200, desc: '붉은 얼룩무늬 잎. 긴 줄기 끝의 잎 몇 장은 수면에 떠요' },
+];
+export const plantById = (id) => PLANTS.find((p) => p.id === id) || SHOP_PLANTS.find((p) => p.id === id);
 
 /**
  * Where the free-standing plants grow. Layout 0 is the original hand-placed tank; every other tank
@@ -246,6 +261,10 @@ export function plantLayout(layout, rocks = []) {
       stem: [[-1.3, -0.45, 18], [1.9, -0.25, 10], [-0.25, -0.75, 10]],
       carpet: [[-0.35, 0.5, 0.65], [0.85, 0.55, 0.5], [-1.5, 0.6, 0.4], [1.75, 0.62, 0.32], [0.25, 0.68, 0.4]],
       float: [[1.6, -0.5], [-1.55, -0.55]],
+      ludwigia: [[0.55, -0.42, 12], [-1.88, -0.28, 8]],
+      cabomba: [[1.55, -0.78, 10], [-0.62, -0.84, 8]],
+      hair: [[-1.0, 0.42, 0.3], [1.35, 0.42, 0.28]],
+      lotus: [[-0.42, 0.02]],
     };
   }
   const R = rnd(9001 + layout * 7919);
@@ -278,7 +297,11 @@ export function plantLayout(layout, rocks = []) {
   const stem = pick(3 + Math.floor(R() * 2), tx0, tx1, -0.85, -0.3, 0.18, true, 0.5).map(([x, z]) => [x, z, 10 + Math.floor(R() * 10)]);
   const carpet = pick(3 + Math.floor(R() * 3), -1.7, 1.7, 0.45, 0.7, 0.25, false).map(([x, z]) => [x, z, 0.3 + R() * 0.35]);
   const float = [[-1.6 + R() * 3.2, -0.6 + R() * 0.3], [-1.6 + R() * 3.2, -0.6 + R() * 0.3]];
-  return { val, sword, crypt, stem, carpet, float };
+  const ludwigia = pick(2, -1.9, 1.9, -0.55, -0.15, 0.18, true, 0.6).map(([x, z]) => [x, z, 8 + Math.floor(R() * 6)]);
+  const cabomba = pick(2, -1.9, 1.9, -0.88, -0.6, 0.18, true, 0.45).map(([x, z]) => [x, z, 7 + Math.floor(R() * 5)]);
+  const hair = pick(2, -1.7, 1.7, 0.3, 0.5, 0.25, true).map(([x, z]) => [x, z, 0.22 + R() * 0.1]);
+  const lotus = pick(1, -1.2, 1.2, -0.2, 0.15, 0.25, true);
+  return { val, sword, crypt, stem, carpet, float, ludwigia, cabomba, hair, lotus };
 }
 
 let TX = null; // leaf textures are shared by every layout
@@ -460,7 +483,128 @@ export function buildPlants(env) {
   floaters.userData.leaves = fl;
   floaters.userData.plant = 'float';
   group.add(floaters);
+  buildShopPlants(env, L, group, tx, dens);
   return { group, floaters };
+}
+
+/** the plants bought in the shop (only the owned ones are built) */
+function buildShopPlants(env, L, group, tx, dens) {
+  const own = new Set(env.owned || []);
+  if (!own.size) return;
+  const { sandY, SURF } = env;
+  const R = rnd(5003 + (env.layout || 0) * 131);
+  const add = (b, map, o, id) => { const m = b.mesh(map, o); if (m) { m.userData.plant = id; group.add(m); } };
+
+  // stem plants with whorls of leaves along an arcing stem
+  const bush = (spots, o) => {
+    const leaf = new Batch(), stalk = new Batch();
+    for (const [cx, cz, n] of spots) {
+      for (let s = 0; s < Math.round(n * dens) + 2; s++) {
+        const x = cx + (R() - 0.5) * 0.28, z = cz + (R() - 0.5) * 0.2;
+        const y0 = sandY(x, z) - 0.02;
+        const len = Math.min(SURF - y0 - 0.08, o.h[0] + R() * (o.h[1] - o.h[0]));
+        const lean = R() * 0.22, ry = inward(x, z, R, 2.5);
+        const st = leafCard({ len, wid: o.stemW, segs: 8, bend: lean, fold: 0 });
+        st.rotateY(ry); st.translate(x, y0, z);
+        stalk.add(st, y0, 0.03, o.stemCol);
+        for (let h = 0.05; h < len; h += o.step * (0.85 + R() * 0.3)) {
+          const t = h / len, th = lean * t * 1.6;
+          const ly = len * t * (Math.abs(th) > 0.001 ? Math.sin(th) / th : 1);
+          const lz = len * t * (Math.abs(th) > 0.001 ? (1 - Math.cos(th)) / th : 0);
+          const off = new THREE.Vector3(0, ly, lz).applyAxisAngle(new THREE.Vector3(0, 1, 0), ry);
+          for (let k = 0; k < o.per; k++) {
+            const lg = leafCard({ len: o.leafLen * (0.8 + 0.4 * Math.sin(Math.PI * Math.min(1, t * 1.2))), wid: o.leafW, segs: 3, bend: o.bend, fold: 0.1 });
+            lg.rotateX(o.tilt + (1 - t) * 0.3);
+            lg.rotateY((k * Math.PI * 2) / o.per + h * 9);
+            lg.translate(x + off.x, y0 + off.y, z + off.z);
+            leaf.add(lg, y0, 0.03, o.col(t).multiplyScalar(0.85 + R() * 0.3));
+          }
+        }
+      }
+    }
+    return [leaf, stalk];
+  };
+  if (own.has('ludwigia')) {
+    const [lf, st] = bush(L.ludwigia, {
+      h: [0.45, 1.0], stemW: 0.01, stemCol: new THREE.Color(0.75, 0.38, 0.3), step: 0.05, per: 2, leafLen: 0.075, leafW: 0.05, bend: 0.25, tilt: 1.0,
+      col: (t) => new THREE.Color(0.95, 0.85, 0.75).lerp(new THREE.Color(1.15, 0.95, 0.8), t),
+    });
+    add(lf, tx.ludwigia, { glow: 0.14, roughness: 0.5 }, 'ludwigia'); add(st, tx.stem, { glow: 0.05 }, 'ludwigia');
+  }
+  if (own.has('cabomba')) {
+    const [lf, st] = bush(L.cabomba, {
+      h: [0.7, 1.4], stemW: 0.007, stemCol: new THREE.Color(0.55, 0.62, 0.4), step: 0.035, per: 6, leafLen: 0.07, leafW: 0.03, bend: 0.15, tilt: 1.35,
+      col: (t) => new THREE.Color(0.9, 0.95, 0.85).lerp(new THREE.Color(1.1, 1.15, 0.95), t),
+    });
+    add(lf, tx.cabomba, { glow: 0.2, roughness: 0.6 }, 'cabomba'); add(st, tx.stem, { glow: 0.05 }, 'cabomba');
+  }
+  if (own.has('hair')) {
+    // dense tufts of fine blades in the foreground
+    const b = new Batch();
+    for (const [cx, cz, rad] of L.hair) {
+      for (let t = 0; t < Math.round(70 * dens); t++) {
+        const a = R() * 6.28, d = Math.sqrt(R()) * rad;
+        const x = cx + Math.cos(a) * d, z = Math.min(env.TD / 2 - 0.04, cz + Math.sin(a) * d * 0.6);
+        const y0 = sandY(x, z) - 0.01;
+        for (let k = 0; k < 5; k++) {
+          const g = leafCard({ len: 0.07 + R() * 0.1, wid: 0.007, segs: 4, bend: 0.2 + R() * 0.5, fold: 0 });
+          g.rotateY(R() * 6.28); g.translate(x + (R() - 0.5) * 0.015, y0, z + (R() - 0.5) * 0.015);
+          b.add(g, y0, 0.01, new THREE.Color(1, 1, 1).multiplyScalar(0.75 + R() * 0.4));
+        }
+      }
+    }
+    add(b, tx.hair, { glow: 0.12, roughness: 0.6 }, 'hair');
+  }
+  if (own.has('moss')) {
+    // fuzzy cushions on the driftwood and rocks: many tiny fronds in every direction
+    const b = new Batch();
+    const spots = [...(env.fernSpots || []), ...(env.anubiasSpots || [])];
+    for (const [sx, sy, sz] of spots) {
+      for (let c = 0; c < 3; c++) {
+        const cx = sx + (R() - 0.5) * 0.22, cy = sy - 0.04 + R() * 0.06, cz = sz + (R() - 0.5) * 0.12;
+        for (let k = 0; k < Math.round(80 * dens); k++) {
+          const g = leafCard({ len: 0.05 + R() * 0.04, wid: 0.032, segs: 2, bend: 0.3, fold: 0.05 });
+          g.rotateX(R() * 1.6 - 0.3); g.rotateY(R() * 6.28);
+          const a = R() * 6.28, d = Math.sqrt(R()) * 0.09;
+          g.translate(cx + Math.cos(a) * d, cy + R() * 0.025, cz + Math.sin(a) * d * 0.8);
+          b.add(g, cy, 0.006, new THREE.Color(1.15, 1.3, 1.05).multiplyScalar(0.8 + R() * 0.5));
+        }
+      }
+    }
+    add(b, tx.moss, { glow: 0.05, roughness: 0.8 }, 'moss');
+  }
+  if (own.has('lotus')) {
+    const b = new Batch(), st = new Batch();
+    for (const [x, z] of L.lotus) {
+      const y0 = sandY(x, z) - 0.02;
+      // underwater leaves: a rosette on short petioles
+      for (let i = 0; i < 13; i++) {
+        const g = leafCard({ len: 0.42 + R() * 0.2, wid: 0.26 + R() * 0.07, segs: 10, bend: 0.7 + R() * 0.5, fold: 0.08 });
+        g.rotateY(i * 2.399 + R() * 0.3);
+        g.translate(x, y0, z);
+        b.add(g, y0, 0.02, new THREE.Color(1, 1, 1).multiplyScalar(0.8 + R() * 0.35));
+      }
+      // a few pads on long stems lying on the surface
+      for (let i = 0; i < 3; i++) {
+        const a = R() * 6.28, d = 0.15 + R() * 0.35;
+        const px = x + Math.cos(a) * d, pz = Math.max(-env.TD / 2 + 0.2, Math.min(env.TD / 2 - 0.2, z + Math.sin(a) * d));
+        const top = new THREE.Vector3(px, SURF - 0.01, pz), base = new THREE.Vector3(x, y0, z);
+        const L2 = top.distanceTo(base);
+        const stalk = leafCard({ len: L2, wid: 0.006, segs: 6, bend: 0.05, fold: 0 });
+        const dir = top.clone().sub(base).normalize();
+        stalk.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
+        stalk.translate(x, y0, z);
+        st.add(stalk, y0, 0.03, new THREE.Color(0.6, 0.3, 0.3));
+        const pad = new THREE.CircleGeometry(0.11 + R() * 0.04, 20);
+        const uv = pad.attributes.uv;
+        for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k), 0.45 + uv.getY(k) * 0.55);
+        pad.rotateX(-Math.PI / 2); pad.rotateY(R() * 6.28);
+        pad.translate(px, SURF - 0.008, pz);
+        b.add(pad, SURF - 0.3, 0.0, new THREE.Color(1.1, 1.1, 1.1));
+      }
+    }
+    add(b, tx.lotus, { glow: 0.08, roughness: 0.4 }, 'lotus'); add(st, tx.stem, { glow: 0.03 }, 'lotus');
+  }
 }
 
 export function updateFloaters(floaters, time, surfY, TW, TD) {

@@ -690,22 +690,25 @@ export class Aquarium {
   }
 
   /** each tank has its own planting: rebuild the plants when another tank is shown */
-  setPlantLayout(id) {
-    if (id === this.plantLayoutId) return;
+  setPlantLayout(id, owned = this.plantOwned || []) {
+    const key = id + '|' + owned.slice().sort().join(',');
+    if (key === this.plantKey) return;
+    this.plantKey = key;
     this.plantLayoutId = id;
+    this.plantOwned = owned.slice();
     if (this.plantGroup) {
       this.scene.remove(this.plantGroup);
       this.plantGroup.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
     }
-    const set = buildPlants({ ...this.plantEnv, layout: id });
+    const set = buildPlants({ ...this.plantEnv, layout: id, owned });
     this.scene.add(set.group);
     this.plantGroup = set.group;
     this.floaters = set.floaters;
   }
 
   /** hide the plant kinds the player switched off in this tank; layout = tank number */
-  setPlants(off = [], layout = this.plantLayoutId) {
-    this.setPlantLayout(layout);
+  setPlants(off = [], layout = this.plantLayoutId, owned) {
+    this.setPlantLayout(layout, owned);
     const o = new Set(off);
     for (const m of this.plantGroup.children) m.visible = !o.has(m.userData.plant);
   }

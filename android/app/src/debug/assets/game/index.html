@@ -517,6 +517,16 @@
   .slotRow { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 12.5px; }
   .slotRow .slot { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font-size: 21px; border: 2px dashed rgba(255,255,255,.25); position: relative; }
   .slotRow .slot.full { border: 2px solid var(--nc); box-shadow: 0 0 8px var(--nc); }
+  #charBody .slotRow { position: sticky; top: -1px; z-index: 3; background: rgba(10,22,34,.96); padding: 6px 4px; margin: 0 -4px 8px; border-radius: 10px; }
+  .slotRow .slot { touch-action: none; transition: transform .12s, background .12s; }
+  .slotRow .slot.full { cursor: grab; }
+  .slotRow .slot em { font-style: normal; font-size: 12px; opacity: .35; }
+  .skDragging .slotRow .slot { border-color: rgba(255,230,120,.7); background: rgba(255,230,120,.08); }
+  .slotRow .slot.hot { transform: scale(1.18); background: rgba(255,230,120,.25); border: 2px solid #ffe27a; box-shadow: 0 0 14px #ffe27a; }
+  .skNode.active.learned { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+  .dragSrc { opacity: .45; }
+  .skGhost { position: fixed; left: 0; top: 0; z-index: 100; pointer-events: none; width: 50px; height: 50px; margin: -25px 0 0 -25px; border-radius: 50%; display: grid; place-items: center; font-size: 26px;
+    background: rgba(20,24,40,.85); border: 2px solid var(--nc); box-shadow: 0 0 16px var(--nc), 0 6px 16px rgba(0,0,0,.5); }
   .slotRow .slot i { position: absolute; bottom: -4px; right: -4px; font-style: normal; font-size: 10px; background: #223; border-radius: 6px; padding: 0 4px; }
   #skillFlash { --sc: #fff; position: fixed; inset: 0; z-index: 7; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 55%, transparent 30%, var(--sc) 140%); }
   #skillFlash.go { animation: skFlash .9s ease-out; }

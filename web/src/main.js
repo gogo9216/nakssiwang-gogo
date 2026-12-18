@@ -12,7 +12,7 @@ import { Input } from './input.js';
 import { Haptics } from './haptics.js';
 import { Avatar } from './avatar.js';
 import { DECOR, decorById } from './decor.js';
-import { PLANTS } from './plants.js';
+import { PLANTS, SHOP_PLANTS } from './plants.js';
 import { LEGENDS, LEGEND_FISH, distKm, bearingWord, koreaMapSVG } from './legend.js';
 import { LegendFX } from './legendfx.js';
 import { BAITS, baitById, favoriteBait } from './bait.js';
@@ -70,6 +70,7 @@ if (!Array.isArray(save.tankDecor)) save.tankDecor = [[]];
 while (save.tankDecor.length < save.tanks.length) save.tankDecor.push([]);
 // save.decorOn: decorations of the tank on show (not stored, tankDecor is)
 if (!Array.isArray(save.tankPlantsOff)) save.tankPlantsOff = [];
+if (!Array.isArray(save.plantsOwned)) save.plantsOwned = [];
 while (save.tankPlantsOff.length < save.tanks.length) save.tankPlantsOff.push([]);
 Object.defineProperty(save, 'plantsOff', { get: () => save.tankPlantsOff[save.tankIdx] || [], set: (v) => { save.tankPlantsOff[save.tankIdx] = v; }, enumerable: false, configurable: true });
 Object.defineProperty(save, 'decorOn', { get: () => save.tankDecor[save.tankIdx], set: (v) => { save.tankDecor[save.tankIdx] = v; }, enumerable: false, configurable: true });
@@ -1526,6 +1527,8 @@ tiltPad.addEventListener('pointercancel', endTilt);
 
 // ------------------------------------------------------------------ title
 $('startBtn').addEventListener('click', async () => {
+  sound.setScene(save.loc);
+  sound.setHour(world.hour);
   sound.init();
   applySettings();
   await input.enableBrowserMotion();
@@ -1783,13 +1786,109 @@ function toggleSlot(id) {
   else { toast(`기술 슬롯은 ${SLOT_MAX}칸이에요. 다른 기술을 먼저 빼 주세요`, 1.8, 'warn'); return; }
   persist(); setupSkillBtn(); sound.click(); renderChar();
 }
+// ---- drag a learned active skill onto a slot (long-press on touch, drag right away with a mouse);
+// drag between slots to swap them, drag a slot out of the row to take the skill off
+let skDrag = null, skDragEnd = 0;
+function placeSkill(id, from, to) {
+  const slots = save.slots.slice();
+  const k = skillById(id);
+  if (from < 0 && slots.includes(id)) from = slots.indexOf(id);
+  if (to < 0) {
+    if (from < 0) return;
+    slots.splice(from, 1);
+    toast(`${k.icon} ${k.name}을(를) 슬롯에서 뺐어요`, 1.4);
+  } else if (from >= 0) {
+    if (to === from) return;
+    if (to < slots.length) [slots[from], slots[to]] = [slots[to], slots[from]];
+    else { slots.splice(from, 1); slots.push(id); }
+  } else if (to < slots.length) {
+    const old = skillById(slots[to]);
+    slots[to] = id;
+    toast(`${k.icon} ${k.name} 장착${old ? ` · ${old.icon} ${old.name} 해제` : ''}`, 1.5, 'good');
+  } else {
+    if (slots.length >= SLOT_MAX) return;
+    slots.push(id);
+    toast(`${k.icon} ${k.name}을(를) ${slots.length}번 슬롯에 장착했어요`, 1.5, 'good');
+  }
+  save.slots = slots;
+  persist(); setupSkillBtn(); sound.plop(0.5); Haptics.tick && Haptics.tick();
+}
+function setupSkillDrag(body) {
+  const slotEls = [...body.querySelectorAll('.slotRow .slot')];
+  if (!body.dataset.dragInit) {
+    body.dataset.dragInit = '1';
+    // while dragging, the finger must not scroll the panel
+    body.addEventListener('touchmove', (e) => { if (skDrag) e.preventDefault(); }, { passive: false });
+  }
+  const slotAt = (x, y) => {
+    const el = document.elementFromPoint(x, y);
+    const sl = el && el.closest('.slotRow .slot');
+    return sl ? slotEls.indexOf(sl) : -1;
+  };
+  const move = (e) => {
+    skDrag.gh.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+    const i = slotAt(e.clientX, e.clientY);
+    slotEls.forEach((sl, j) => sl.classList.toggle('hot', j === i));
+  };
+  const begin = (id, from, e, srcEl) => {
+    const k = skillById(id);
+    const gh = document.createElement('div');
+    gh.className = 'skGhost';
+    gh.textContent = k.icon;
+    gh.style.setProperty('--nc', k.color);
+    document.body.appendChild(gh);
+    skDrag = { id, from, gh, srcEl };
+    srcEl.classList.add('dragSrc');
+    body.classList.add('skDragging');
+    move(e);
+    Haptics.tick && Haptics.tick(); sound.click();
+  };
+  const finish = (e, cancel) => {
+    const d = skDrag; skDrag = null;
+    d.gh.remove(); body.classList.remove('skDragging'); d.srcEl.classList.remove('dragSrc');
+    slotEls.forEach((sl) => sl.classList.remove('hot'));
+    skDragEnd = performance.now();
+    if (!cancel) placeSkill(d.id, d.from, slotAt(e.clientX, e.clientY));
+    renderChar();
+  };
+  const arm = (el, id, from) => {
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button > 0 || skDrag) return;
+      const sx = e.clientX, sy = e.clientY, mouse = e.pointerType === 'mouse';
+      let last = e;
+      // touch: hold still a moment to pick the skill up (a quick swipe still scrolls the tree)
+      const timer = mouse || from >= 0 ? null : setTimeout(() => begin(id, from, last, el), 230);
+      const onMove = (ev) => {
+        last = ev;
+        if (skDrag) { move(ev); return; }
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8) {
+          clearTimeout(timer);
+          if (mouse || from >= 0) begin(id, from, ev, el); else stop();
+        }
+      };
+      const stop = () => {
+        clearTimeout(timer);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+      };
+      const onUp = (ev) => { stop(); if (skDrag) finish(ev, false); };
+      const onCancel = (ev) => { stop(); if (skDrag) finish(ev, true); };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+    });
+  };
+  body.querySelectorAll('.skNode.active.learned').forEach((n) => arm(n, n.dataset.id, -1));
+  slotEls.forEach((sl, i) => { if (sl.dataset.id) arm(sl, sl.dataset.id, i); });
+}
 function renderTree(tabs) {
   const ch = save.char;
   const rb = rodBonusText(RODS[save.rod]);
   let html = tabs + `<div class="stHead"><span class="spBox">남은 기술 포인트 <b>${ch.sp || 0}</b></span>
     <span class="rodB">🎣 ${RODS[save.rod].name}: ${rb ? `<b>${rb}</b>` : '기술 보너스 없음'}</span></div>
-    <div class="slotRow">⚔️ 기술 슬롯 ${[0, 1, 2].map((i) => { const id = save.slots[i]; const k = id && skillById(id); return `<span class="slot ${k ? 'full' : ''}" style="--nc:${k ? k.color : '#fff'}">${k ? k.icon : ''}${k ? `<i>${i + 1}</i>` : ''}</span>`; }).join('')}
-    <small style="opacity:.7">익힌 액티브 기술을 눌러 장착/해제 · 싸울 때 버튼으로 사용 (키보드 1·2·3)</small></div><div class="tree">`;
+    <div class="slotRow">⚔️ 기술 슬롯 ${[0, 1, 2].map((i) => { const id = save.slots[i]; const k = id && skillById(id); return `<span class="slot ${k ? 'full' : ''}" data-i="${i}" ${k ? `data-id="${k.id}"` : ''} style="--nc:${k ? k.color : '#fff'}">${k ? k.icon : `<em>${i + 1}</em>`}${k ? `<i>${i + 1}</i>` : ''}</span>`; }).join('')}
+    <small style="opacity:.7">익힌 액티브 기술을 <b>길게 눌러 슬롯으로 끌어다 놓기</b> · 슬롯끼리 끌어 순서 바꾸기 · 밖으로 끌어내면 해제 (키보드 1·2·3)</small></div><div class="tree">`;
   for (const br of BRANCHES) {
     html += `<div class="branch" style="--bc:${br.color}"><h4>${br.icon} ${br.name}<small>${br.desc}</small></h4>`;
     const nodes = SKILLS.filter((k) => k.br === br.id).sort((a, b) => a.row - b.row);
@@ -1817,7 +1916,8 @@ function renderTree(tabs) {
     <button id="chDevUp" class="devBtn">🛠 개발용: 레벨 +1</button><button id="chDevUp5" class="devBtn">🛠 +5</button><button id="skDevSp" class="devBtn">🛠 기술 포인트 +10</button></div>`;
   $('charBody').innerHTML = html;
   const body = $('charBody');
-  body.querySelectorAll('.skNode').forEach((n) => n.onclick = () => { skSel = n.dataset.id; sound.click(); renderChar(); });
+  body.querySelectorAll('.skNode').forEach((n) => n.onclick = () => { if (performance.now() - skDragEnd < 350) return; skSel = n.dataset.id; sound.click(); renderChar(); });
+  setupSkillDrag(body);
   body.querySelectorAll('.skNode .up').forEach((b) => b.onclick = (e) => { e.stopPropagation(); learnSkill(b.dataset.id); });
   if ($('skLearn')) $('skLearn').onclick = () => learnSkill(k.id);
   if ($('skSlot')) $('skSlot').onclick = () => toggleSlot(k.id);
@@ -2730,6 +2830,7 @@ function travel(id, text, portal, arriveMsg) {
     save.loc = id;
     world = new World(scene, loc, renderer, QNAME);
     world.setHour(hour);
+    sound.setScene(id);
     applySpot(save.spot[id] || 'pier');
     window.__debug.world = world;
     for (const f of ambient) { scene.remove(f.group); disposeFish(f); }
@@ -2757,7 +2858,7 @@ function openAquarium() {
   $('panelAqua').classList.add('show');
   document.body.classList.add('aquaOpen');
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
-  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx);
+  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx, save.plantsOwned);
   aquarium.resize(window.innerWidth, window.innerHeight);
   renderAquaList();
   renderDecorBar();
@@ -2772,7 +2873,7 @@ let aquaWarm = { state: 'idle', key: '' };
 function warmAquarium() {
   if (aquaWarm.state === 'busy' || G.panel === 'panelAqua') return;
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
-  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx);
+  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx, save.plantsOwned);
   const key = aquarium.fishKey + '#' + aquarium.decorKey;
   if (aquaWarm.key === key && aquaWarm.state === 'done') return;
   aquaWarm.state = 'busy';
@@ -2785,15 +2886,17 @@ function renderDecorBar() {
   bar.innerHTML = '';
   const head = (html) => { const h = document.createElement('div'); h.className = 'decorEmpty'; h.innerHTML = html; bar.appendChild(h); };
   // plants: every tank has them all; pick which ones grow in this tank
-  head(`<b>어항 ${save.tankIdx + 1}</b> 꾸미기 · 어항마다 따로 배치돼요<br>🌱 <b>수초</b> <small>(${PLANTS.length - save.plantsOff.length}/${PLANTS.length})</small>`);
-  for (const pl of PLANTS) {
+  const plants = [...PLANTS, ...SHOP_PLANTS.filter((p) => save.plantsOwned.includes(p.id))];
+  const nOn = plants.filter((p) => !save.plantsOff.includes(p.id)).length;
+  head(`<b>어항 ${save.tankIdx + 1}</b> 꾸미기 · 어항마다 따로 배치돼요<br>🌱 <b>수초</b> <small>(${nOn}/${plants.length})</small>`);
+  for (const pl of plants) {
     const on = !save.plantsOff.includes(pl.id);
     const b = document.createElement('button');
     b.className = 'decorChip plantChip' + (on ? ' on' : '');
     b.innerHTML = `<span>${pl.icon}</span>${pl.name}`;
     b.onclick = () => {
       save.plantsOff = on ? [...save.plantsOff, pl.id] : save.plantsOff.filter((x) => x !== pl.id);
-      aquarium.setPlants(save.plantsOff, save.tankIdx);
+      aquarium.setPlants(save.plantsOff, save.tankIdx, save.plantsOwned);
       persist(); renderDecorBar(); sound.plop(0.4); Haptics.tick();
     };
     bar.appendChild(b);
@@ -2808,7 +2911,7 @@ function renderDecorBar() {
     b.innerHTML = `<span>${d.icon}</span>${d.name}`;
     b.onclick = () => {
       save.decorOn = on ? save.decorOn.filter((x) => x !== d.id) : [...save.decorOn, d.id];
-      aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx);
+      aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx, save.plantsOwned);
       persist(); renderDecorBar(); sound.plop(0.5); Haptics.tick();
     };
     bar.appendChild(b);
@@ -2874,7 +2977,7 @@ function buyTank() {
 }
 function refreshAqua() {
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
-  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx);
+  aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx, save.plantsOwned);
   renderAquaList();
   renderDecorBar();
 }
@@ -3070,6 +3173,41 @@ function renderShop() {
     el.appendChild(btn);
     list.appendChild(el);
   }
+  const ph = document.createElement('h3');
+  ph.className = 'shopHead';
+  ph.innerHTML = '🌱 수초 <small style="font-weight:400;opacity:.7;font-size:12px">· 산 어항에 바로 심겨요. 다른 어항은 🎨 꾸미기에서 켜세요</small>';
+  list.appendChild(ph);
+  const tn = save.tanks.length > 1 ? ` ${save.tankIdx + 1}` : '';
+  for (const pl of SHOP_PLANTS) {
+    const owned = save.plantsOwned.includes(pl.id);
+    const el = document.createElement('div');
+    el.className = 'shopItem decorItem' + (owned ? ' equipped' : '');
+    el.innerHTML = `<div class="decorIcon">${pl.icon}</div><div class="si"><b>${pl.name}</b> <small class="tag">수초</small><br><small>${pl.desc}</small></div>`;
+    const btn = document.createElement('button');
+    if (owned) {
+      const on = !save.plantsOff.includes(pl.id);
+      btn.textContent = on ? `어항${tn}에 심음` : `어항${tn}에 심기`;
+      btn.onclick = () => {
+        save.plantsOff = on ? [...save.plantsOff, pl.id] : save.plantsOff.filter((x) => x !== pl.id);
+        persist(); renderShop(); sound.click(); setTimeout(warmAquarium, 300);
+      };
+    } else {
+      btn.textContent = `💰 ${pl.price.toLocaleString()}`;
+      btn.disabled = save.coins < pl.price;
+      btn.onclick = () => {
+        if (save.coins < pl.price) return;
+        save.coins -= pl.price;
+        save.plantsOwned.push(pl.id);
+        // planted in the tank being decorated; in the other tanks it starts switched off
+        save.tankPlantsOff.forEach((off, i) => { if (i !== save.tankIdx && !off.includes(pl.id)) off.push(pl.id); });
+        persist(); renderShop(); updateHud(true); sound.coin(); Haptics.catch();
+        toast(`${pl.icon} ${pl.name}을(를) 어항${tn}에 심었어요 · 🐠 어항에서 확인하세요`, 2.2, 'good');
+        setTimeout(warmAquarium, 300);
+      };
+    }
+    el.appendChild(btn);
+    list.appendChild(el);
+  }
 }
 
 function useRealTime() { return !DEV || save.settings.timeMode !== 'manual'; }
@@ -3131,6 +3269,7 @@ $('btnReset').addEventListener('click', () => {
 let last = performance.now();
 let saveT = 0;
 let clockT = 0;
+let sndHourT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const rdt = Math.min(0.05, (now - last) / 1000);
@@ -3147,6 +3286,7 @@ function frame(now) {
     if (clockT <= 0) { clockT = 2; world.setHour(realHour()); }
   }
   world.update(dt, hourAdv);
+  if ((sndHourT -= rdt) <= 0) { sndHourT = 5; sound.setHour(world.hour); }
   if (!paused) update(G.state === 'legendLanding' ? rdt : dt);
   updateCamera(rdt, world.time);
   updateAmbient(dt);
@@ -3214,7 +3354,7 @@ window.__debug = {
   get spot() { return SPOT; },
   walk, startWalk, stopWalk, walkGround,
   teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
-  avatar, renderer, scene, camera,
+  avatar, renderer, scene, camera, sound,
   colliders: () => [...world.colGrid.values()].flat(),
   G, input, world, save,
   cast: (p = 0.6) => doCast(p),

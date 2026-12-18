@@ -1,4 +1,5 @@
 // Small synthesized sound engine (no audio files needed).
+import { Ambience } from './ambience.js';
 export class Sound {
   constructor() {
     this.ctx = null;
@@ -19,8 +20,15 @@ export class Sound {
     this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    this._ambient();
+    // each fishing place has its own soundscape (ambience.js)
+    this.amb = new Ambience(this.ctx, this.master, this.noise);
+    this.amb.setHour(this.sceneHour ?? 12);
+    this.amb.setScene(this.sceneId || 'lake');
   }
+
+  /** switch the background soundscape to a place (cross-fades); safe before init */
+  setScene(id) { this.sceneId = id; if (this.amb) this.amb.setScene(id); }
+  setHour(h) { this.sceneHour = h; if (this.amb) this.amb.setHour(h); }
 
   suspend() { if (this.ctx) this.ctx.suspend(); }
   resume() { if (this.ctx && this.enabled) this.ctx.resume(); }
@@ -35,23 +43,6 @@ export class Sound {
     s.buffer = this.noise;
     s.loop = true;
     return s;
-  }
-
-  _ambient() {
-    // gentle wind + water lapping
-    const src = this._noiseSrc();
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = 420;
-    const g = this.ctx.createGain();
-    g.gain.value = 0.05;
-    const lfo = this.ctx.createOscillator();
-    lfo.frequency.value = 0.18;
-    const lfoG = this.ctx.createGain();
-    lfoG.gain.value = 0.03;
-    lfo.connect(lfoG).connect(g.gain);
-    src.connect(lp).connect(g).connect(this.master);
-    src.start(); lfo.start();
-    this.ambientGain = g;
   }
 
   splash(size = 1) {
