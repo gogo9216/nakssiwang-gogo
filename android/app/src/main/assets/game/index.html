@@ -218,6 +218,17 @@
   #btnRecenter { position: fixed; right: max(150px, calc(env(safe-area-inset-right) + 150px)); bottom: max(34px, env(safe-area-inset-bottom)); z-index: 6; display: none; padding: 10px 14px; border-radius: 22px; color: #fff; font-size: 14px; border: 1px solid rgba(255,255,255,.25); }
   #btnRecenter.show { display: block; }
   body.aquaOpen #btnRecenter { display: none !important; }
+  #btnWalk { position: fixed; left: max(70px, calc(env(safe-area-inset-left) + 70px)); bottom: max(98px, calc(env(safe-area-inset-bottom) + 98px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(255,255,255,.3); }
+  body[data-state="ready"] #btnWalk { display: block; }
+  body:not(.touchMode)[data-state="ready"] #btnWalk { bottom: max(22px, env(safe-area-inset-bottom)); }
+  #walkPad { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom)); z-index: 6; display: none; grid-template-columns: repeat(3, 62px); grid-auto-rows: 62px; gap: 8px; touch-action: none; }
+  body[data-state="walk"] #walkPad { display: grid; }
+  #walkPad button { border-radius: 16px; color: #fff; font-size: 24px; border: 1px solid rgba(255,255,255,.3); touch-action: none; user-select: none; -webkit-user-select: none; }
+  #walkPad button[data-k="tl"], #walkPad button[data-k="tr"] { font-size: 22px; opacity: .85; }
+  #walkPad button.on { background: rgba(80,170,230,.55); transform: scale(.94); }
+  #actionBtn.walk { background: radial-gradient(circle at 35% 30%, #f0b44a, #9a5a12); font-size: 17px; line-height: 1.2; }
+  body[data-state="walk"] #prompt { bottom: max(170px, calc(env(safe-area-inset-bottom) + 170px)); }
+  body.aquaOpen #btnWalk, body.aquaOpen #walkPad { display: none !important; }
   #scene { touch-action: none; }
   #hud button.locChip { width: auto; height: auto; padding: 6px 12px; font-size: 14px; font-weight: 600; white-space: nowrap; display: block; overflow: hidden; text-overflow: ellipsis; max-width: 38vw; }
 </style>
@@ -251,6 +262,11 @@
 <div id="steerBar" class="fightOnly"><div id="steerThumb"></div></div>
 <div id="tiltPad" class="glass">◀ 드래그해서 기울이기 ▶</div>
 <button id="btnRecenter" class="glass">🎯 정면 보기</button>
+<button id="btnWalk" class="glass">🚶 걷기</button>
+<div id="walkPad">
+  <button data-k="tl" class="glass">↺</button><button data-k="f" class="glass">▲</button><button data-k="tr" class="glass">↻</button>
+  <button data-k="l" class="glass">◀</button><button data-k="b" class="glass">▼</button><button data-k="r" class="glass">▶</button>
+</div>
 
 <button id="actionBtn" class="hidden"></button>
 

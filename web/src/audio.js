@@ -72,6 +72,24 @@ export class Sound {
     this.plop(0.6);
   }
 
+  /** footstep: 'wood' knock on planks, soft crunch on earth/snow/stone, small slosh in shallow water */
+  step(kind = 'earth') {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const src = this._noiseSrc();
+    const f = this.ctx.createBiquadFilter();
+    const P = { wood: [520, 2.2, 0.16, 0.09], earth: [900, 0.7, 0.07, 0.07], snow: [2600, 0.6, 0.09, 0.12], stone: [1500, 1.2, 0.08, 0.05], water: [700, 0.9, 0.1, 0.18] }[kind] || [900, 0.7, 0.07, 0.07];
+    f.type = 'bandpass';
+    f.frequency.value = P[0] * (0.85 + Math.random() * 0.3);
+    f.Q.value = P[1];
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(P[2], t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + P[3]);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t, Math.random()); src.stop(t + P[3] + 0.05);
+    if (kind === 'wood') this.tone(110 + Math.random() * 30, 0, 0.07, 'sine', 0.12);
+  }
   plop(vol = 1) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;

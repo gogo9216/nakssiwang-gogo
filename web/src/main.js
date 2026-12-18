@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { World, CAMERA_POS, terrainHeight, QUALITY } from './world.js';
+import { World, CAMERA_POS, terrainHeight, lakeE, QUALITY } from './world.js';
 import { LOCATIONS, locationById } from './locations.js';
 import { rollAffixes, appraise, tooltipHTML, fmtWeight } from './affixes.js';
 import { Aquarium } from './aquarium.js';
@@ -22,7 +22,7 @@ const SAVE_KEY = 'nakssiwang-gogo-v1';
 function defaultSave() {
   return {
     coins: 0, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
-    loc: 'lake', unlocked: ['lake'], tank: [], spot: {}, spotsOwned: [],
+    loc: 'lake', unlocked: ['lake'], tank: [], spot: {}, spotsOwned: [], walkPos: {},
     settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium' },
   };
 }
@@ -74,12 +74,141 @@ const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 /** world-space direction of an angle measured from the angler's forward (+ = right) */
 function spotDir(rel) { const a = rel - SPOT.yaw; return [Math.sin(a), -Math.cos(a)]; }
 function applySpot(id) {
-  SPOT = world.spotById(id);
-  CAMERA_POS.copy(SPOT.pos);
-  save.spot[save.loc] = SPOT.def.id;
+  const wp = save.walkPos && save.walkPos[save.loc];
+  if (id === 'free' && wp && walkGround(wp.x, wp.z) !== null) {
+    SPOT = freeSpot(wp.x, wp.z, wp.yaw);
+    CAMERA_POS.set(wp.x, SPOT.ground + EYE, wp.z);
+    save.spot[save.loc] = 'free';
+  } else {
+    SPOT = world.spotById(id === 'free' ? 'pier' : id);
+    CAMERA_POS.copy(SPOT.pos);
+    save.spot[save.loc] = SPOT.def.id;
+  }
   look.tYaw = look.yaw = 0; look.tPitch = look.pitch = 0;
   cam.yaw = cam.tYaw = 0;
 }
+// ----------------------------------------------------------- walking (first person)
+// The angler can leave the fixed points and walk along the banks and the pier. Wherever they stop
+// becomes a 'free' fishing point; near a named point they get that point's bonus.
+const EYE = 1.65;
+const FREE_DEF = { id: 'free', kind: 'walk', name: '자유 포인트', icon: '🚶', bonus: {} };
+/** ground height the angler can stand on at (x, z), or null for water / off limits */
+function walkGround(x, z) {
+  const kind = locationById(save.loc).pier;
+  if (kind === 'concrete') { if (Math.abs(x) < 1.2 && z > -10 && z < 14) return 0.62; }
+  else if (Math.abs(x) < 1.2 && z > -8.1 && z < 6.1) return 0.62;
+  for (const s of world.spots) {
+    if (s.def.kind === 'rock' && (x - s.base.x) ** 2 + (z - s.base.z) ** 2 < 1.35 * 1.35) return s.ground;
+  }
+  const h = terrainHeight(x, z);
+  if (h < -0.3) return null;          // deeper than the ankles
+  if (lakeE(x, z) > 1.55) return null; // the foot of the mountains
+  return Math.max(h, -0.12);
+}
+function surfaceAt(x, z) {
+  const L = locationById(save.loc);
+  if (walkGround(x, z) === 0.62 && Math.abs(x) < 1.3) return L.pier === 'concrete' ? 'stone' : 'wood';
+  if (terrainHeight(x, z) < 0.02) return 'water';
+  for (const s of world.spots) if (s.def.kind === 'rock' && (x - s.base.x) ** 2 + (z - s.base.z) ** 2 < 2) return 'stone';
+  return save.loc === 'glacier' ? 'snow' : 'earth';
+}
+/** named fishing point the angler is standing at (gives its bonus), or the generic free point */
+function namedSpotAt(x, z) {
+  for (const s of world.spots) {
+    if (s.def.kind === 'boat' || s.def.kind === 'ice') continue;
+    const c = s.def.kind === 'pier' ? s.pos : s.base;
+    const r = s.def.kind === 'pier' ? 3.2 : s.def.kind === 'rock' ? 1.8 : 4.5;
+    if ((x - c.x) ** 2 + (z - c.z) ** 2 < r * r) return s.def;
+  }
+  return FREE_DEF;
+}
+function freeSpot(x, z, yaw) {
+  const ground = walkGround(x, z) ?? 0;
+  return { def: namedSpotAt(x, z), pos: new THREE.Vector3(x, ground + EYE, z), yaw, ground, base: new THREE.Vector3(x, ground, z), free: true };
+}
+const walk = { keys: { f: 0, b: 0, l: 0, r: 0, tl: 0, tr: 0, run: 0 }, speed: 0, phase: 0, holdT: 0, defT: 0 };
+function waterAhead(yaw) {
+  for (let d = 7; d < 48; d += 0.8) {
+    const x = CAMERA_POS.x + Math.sin(-yaw) * d, z = CAMERA_POS.z - Math.cos(yaw) * d;
+    if (terrainHeight(x, z) < -0.8) return true;
+  }
+  return false;
+}
+function startWalk() {
+  if (G.state !== 'ready') return;
+  if (SPOT.def.kind === 'boat' || SPOT.def.kind === 'ice') { toast('여기서는 걸을 수 없어요 · 📍로 물가로 돌아가세요', 2, 'bad'); return; }
+  if (!SPOT.free) SPOT = freeSpot(CAMERA_POS.x, CAMERA_POS.z, SPOT.yaw);
+  walk.speed = 0;
+  setState('walk');
+  Haptics.tick();
+}
+function stopWalk() {
+  if (G.state !== 'walk') return;
+  foldLook();
+  if (!waterAhead(SPOT.yaw)) { toast('앞쪽에 물이 없어요 · 물을 바라보고 다시 눌러 주세요', 2, 'bad'); return; }
+  const d = namedSpotAt(CAMERA_POS.x, CAMERA_POS.z);
+  SPOT.def = d;
+  save.walkPos[save.loc] = { x: CAMERA_POS.x, z: CAMERA_POS.z, yaw: SPOT.yaw };
+  save.spot[save.loc] = 'free';
+  persist();
+  for (const k in walk.keys) walk.keys[k] = 0;
+  setState('ready');
+  updateHud(true);
+  toast(`${d.icon} ${d.name}에서 낚시 시작`, 1.6);
+}
+// in walk mode the view direction is the body direction: fold the free-look yaw into the heading
+function foldLook() {
+  const d = look.yaw;
+  SPOT.yaw = wrapA(SPOT.yaw + d);
+  look.yaw -= d; look.tYaw -= d;
+}
+function updateWalk(dt) {
+  const K = walk.keys;
+  const turn = (K.tr - K.tl);
+  if (turn) look.tYaw -= turn * 1.3 * dt;
+  foldLook();
+  const fwd = K.f - K.b, side = K.r - K.l;
+  const moving = fwd || side;
+  walk.holdT = moving ? walk.holdT + dt : 0;
+  const run = K.run || walk.holdT > 2.2; // keep holding to break into a jog
+  const target = moving ? (run ? 3.4 : 1.6) : 0;
+  walk.speed += (target - walk.speed) * Math.min(1, dt * (moving ? 4 : 8));
+  if (walk.speed > 0.02 && (moving || walk.lastDir)) {
+    if (moving) { const n = Math.hypot(fwd, side); walk.lastDir = [fwd / n, side / n]; }
+    const [f, sd] = walk.lastDir;
+    const yaw = SPOT.yaw;
+    // forward is -z rotated by yaw (three.js camera convention), right is +x rotated
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    const step = walk.speed * dt;
+    const dx = (fx * f + rx * sd) * step, dz = (fz * f + rz * sd) * step;
+    const g0 = walkGround(CAMERA_POS.x, CAMERA_POS.z) ?? SPOT.ground;
+    const ok = (x, z) => {
+      const g = walkGround(x, z);
+      if (g === null) return false;
+      const rise = g - g0, len = Math.hypot(x - CAMERA_POS.x, z - CAMERA_POS.z) || 1e-4;
+      return rise < 0.9 || rise / len < 1.1 || Math.abs(rise) < 0.08; // up a step or gentle slope only
+    };
+    const tryMove = (x, z) => { if (!ok(x, z)) return false; CAMERA_POS.x = x; CAMERA_POS.z = z; return true; };
+    // slide along shores and pier edges instead of sticking to them
+    if (!tryMove(CAMERA_POS.x + dx, CAMERA_POS.z + dz) && !tryMove(CAMERA_POS.x + dx, CAMERA_POS.z) && !tryMove(CAMERA_POS.x, CAMERA_POS.z + dz)) walk.speed *= 0.5;
+    const before = walk.phase;
+    walk.phase += step * 1.9;
+    if (Math.floor(before / Math.PI) !== Math.floor(walk.phase / Math.PI) && walk.speed > 0.6) sound.step(surfaceAt(CAMERA_POS.x, CAMERA_POS.z));
+  } else if (!moving) walk.lastDir = null;
+  const ground = walkGround(CAMERA_POS.x, CAMERA_POS.z) ?? SPOT.ground;
+  SPOT.ground += (ground - SPOT.ground) * Math.min(1, dt * 10);
+  const bobAmp = Math.min(1, walk.speed / 1.6) * (walk.speed > 2 ? 0.05 : 0.032);
+  CAMERA_POS.y = SPOT.ground + EYE + Math.abs(Math.sin(walk.phase)) * bobAmp - bobAmp * 0.5;
+  SPOT.pos.copy(CAMERA_POS);
+  SPOT.base.set(CAMERA_POS.x, SPOT.ground, CAMERA_POS.z);
+  walk.defT -= dt;
+  if (walk.defT <= 0) {
+    walk.defT = 0.3;
+    const d = namedSpotAt(CAMERA_POS.x, CAMERA_POS.z);
+    if (d !== SPOT.def) { SPOT.def = d; updateHud(true); }
+  }
+}
+
 // soft fill light from the viewer so fish facing the camera are never pitch black
 const fill = new THREE.DirectionalLight(0xffffff, 0.5);
 scene.add(fill, fill.target);
@@ -105,7 +234,7 @@ applySettings();
 const cam = { yaw: 0, pitch: -0.1, tYaw: 0, tPitch: -0.1, shake: 0 };
 // free look: the player can drag the screen to look around the scenery while nothing urgent happens
 const look = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, drag: null, lastTap: 0 };
-const LOOK_FREE = new Set(['ready', 'waiting', 'approach', 'retrieve']);
+const LOOK_FREE = new Set(['ready', 'walk', 'waiting', 'approach', 'retrieve']);
 const baseQuat = new THREE.Quaternion();
 const _eul = new THREE.Euler(0, 0, 0, 'YXZ');
 function updateCamera(dt, t) {
@@ -125,7 +254,7 @@ function updateCamera(dt, t) {
   baseQuat.setFromEuler(_eul);
   camera.rotation.set(clamp(cam.pitch + look.pitch + sy * 0.2 + bob.pitch * 0.6, -1.2, 1.2), SPOT.yaw + cam.yaw + look.yaw + sx * 0.2, bob.roll * 0.6);
   camera.updateMatrixWorld();
-  $('btnRecenter').classList.toggle('show', LOOK_FREE.has(G.state) && (Math.abs(look.tYaw) > 0.25 || Math.abs(look.tPitch) > 0.2));
+  $('btnRecenter').classList.toggle('show', LOOK_FREE.has(G.state) && G.state !== 'walk' && (Math.abs(look.tYaw) > 0.25 || Math.abs(look.tPitch) > 0.2));
   fill.position.copy(camera.position).add(V3().set(0.6, 1.2, 0.8).applyQuaternion(camera.quaternion));
   fill.target.position.copy(camera.position).add(V3().set(0, 0, -3).applyQuaternion(camera.quaternion));
   const show = G.state === 'landing' || G.state === 'showcase';
@@ -513,6 +642,15 @@ function update(dt) {
       break;
     }
 
+    case 'walk': {
+      cam.tYaw = 0;
+      cam.tPitch = -0.06;
+      G.rodElevT = 0.55;
+      updateWalk(dt);
+      prompt(`🚶 <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>계속 누르면 뛰어요 · 마음에 드는 곳에서 <b>여기서 낚시</b></small>`);
+      break;
+    }
+
     case 'charging': {
       G.power = 0.5 - 0.5 * Math.cos(G.t * Math.PI * 1.4);
       $('powerFill').style.width = (G.power * 100).toFixed(0) + '%';
@@ -877,7 +1015,7 @@ function updateRodAndLine(dt) {
   let tension = 0.1;
   let bend = 0.03;
   const st = G.state;
-  if (st === 'ready' || st === 'charging' || st === 'title' || (st === 'casting' && !G.released)) {
+  if (st === 'ready' || st === 'walk' || st === 'charging' || st === 'title' || (st === 'casting' && !G.released)) {
     G.bobberPos.copy(rod.tip).add(tmpV.set(0, -0.55, 0));
     end = G.bobberPos;
   } else if (st === 'fight' || st === 'landing' || st === 'showcase') {
@@ -946,12 +1084,13 @@ function updateActionButton() {
   b.className = '';
   let label = '';
   if (st === 'ready') label = '던지기';
+  else if (st === 'walk') { label = '여기서<br>낚시'; b.className = 'walk'; }
   else if (st === 'charging') label = '놓기!';
   else if (st === 'waiting' || st === 'approach' || st === 'nibble') label = '회수';
   else if (st === 'bite') { label = '챔질!'; b.className = 'hot'; }
   else if (st === 'fight') { label = '릴 감기'; b.className = 'reel'; }
   else b.className = 'hidden';
-  b.textContent = label;
+  b.innerHTML = label;
 }
 
 // ================================================================ controls
@@ -961,6 +1100,7 @@ actionBtn.addEventListener('pointerdown', (e) => {
   actionBtn.setPointerCapture(e.pointerId);
   const st = G.state;
   if (st === 'ready') startCharging();
+  else if (st === 'walk') stopWalk();
   else if (st === 'waiting' || st === 'approach' || st === 'nibble') {
     if (st !== 'waiting') { fail('물고기가 놀라 도망갔다'); return; }
     startRetrieve();
@@ -973,12 +1113,31 @@ const releaseAction = () => {
 };
 actionBtn.addEventListener('pointerup', releaseAction);
 actionBtn.addEventListener('pointercancel', releaseAction);
+const WALK_KEYS = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', KeyQ: 'tl', ArrowRight: 'tr', KeyE: 'tr', ShiftLeft: 'run', ShiftRight: 'run' };
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyR' || e.code === 'Enter') G.reelHeld = true;
+  const k = WALK_KEYS[e.code];
+  if (k && G.panel === null) {
+    if (G.state === 'ready' && k !== 'run') startWalk(); // any movement key starts walking
+    if (G.state === 'walk') { walk.keys[k] = 1; e.preventDefault(); }
+  }
+  if (e.code === 'KeyF' && G.state === 'walk') stopWalk();
 });
 window.addEventListener('keyup', (e) => {
   if (e.code === 'KeyR' || e.code === 'Enter') G.reelHeld = false;
+  const k = WALK_KEYS[e.code];
+  if (k) walk.keys[k] = 0;
 });
+$('btnWalk').addEventListener('click', () => startWalk());
+for (const b of document.querySelectorAll('#walkPad [data-k]')) {
+  const k = b.dataset.k;
+  const on = (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); walk.keys[k] = 1; b.classList.add('on'); Haptics.tick(); };
+  const off = () => { walk.keys[k] = 0; b.classList.remove('on'); };
+  b.addEventListener('pointerdown', on);
+  b.addEventListener('pointerup', off);
+  b.addEventListener('pointercancel', off);
+  b.addEventListener('lostpointercapture', off);
+}
 
 // drag the 3D view to look around
 function recenterLook() { look.tYaw = 0; look.tPitch = 0; }
@@ -1234,7 +1393,7 @@ function renderSpots() {
   }
 }
 function moveSpot(id) {
-  if (!['ready', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
+  if (!['ready', 'walk', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
   closePanel();
   const s = world.spotById(id);
   const fade = $('fade');
@@ -1256,7 +1415,7 @@ $('btnSpot').addEventListener('click', () => openPanel('panelSpot'));
 $('locChip').addEventListener('click', () => openPanel('panelSpot'));
 
 function travel(id) {
-  if (!['ready', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
+  if (!['ready', 'walk', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
   closePanel();
   const fade = $('fade');
   const loc = locationById(id);
@@ -1445,7 +1604,7 @@ function watchFps(dt) {
   const fps = fpsN / fpsT;
   fpsT = 0; fpsN = 0;
   slowStreak = fps < 26 ? slowStreak + 1 : 0;
-  if (slowStreak >= 2 && ['title', 'ready', 'waiting'].includes(G.state) && QNAME !== 'low' && !save.settings.qualityLocked && !window.__debug.noAutoQuality) {
+  if (slowStreak >= 2 && ['title', 'ready', 'walk', 'waiting'].includes(G.state) && QNAME !== 'low' && !save.settings.qualityLocked && !window.__debug.noAutoQuality) {
     save.settings.quality = QNAME === 'high' ? 'medium' : 'low';
     save.settings.qualityLocked = true; // only once, so the player's later choice sticks
     persist();
@@ -1462,6 +1621,7 @@ window.__debug = {
   look,
   moveSpot: (id) => moveSpot(id),
   get spot() { return SPOT; },
+  walk, startWalk, stopWalk, walkGround,
   G, input, world, save,
   cast: (p = 0.6) => doCast(p),
   swing: (v = 8) => input.swingQueue.push(v),
