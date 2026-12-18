@@ -13,6 +13,7 @@ import { DECOR, decorById } from './decor.js';
 import { LEGENDS, LEGEND_FISH, distKm, bearingWord, koreaMapSVG } from './legend.js';
 import { LegendFX } from './legendfx.js';
 import { BAITS, baitById, favoriteBait } from './bait.js';
+import { BaitRig, BaitCloseup } from './baitmodel.js';
 import { Sound } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -262,6 +263,9 @@ world.setHour(save.hour);
 const rod = new Rod(scene);
 const avatar = new Avatar(scene);
 const bobber = new Bobber(scene);
+// hook and bait under the bobber, seen while the line is out of the water
+const baitRig = new BaitRig(scene, () => createFish(SPECIES.find((s) => s.id === 'loach'), 8));
+const baitClose = new BaitCloseup(() => createFish(SPECIES.find((s) => s.id === 'loach'), 8));
 const fx = new Effects(scene);
 const lfx = new LegendFX(scene);
 const input = new Input();
@@ -1210,6 +1214,9 @@ function updateRodAndLine(dt) {
   bobber.group.scale.setScalar(1 + Math.max(0, dCam - 3) * 0.15);
   bobber.group.rotation.z = Math.sin(world.time * 1.7) * 0.08;
   bobber.tipMat.emissiveIntensity = 0.5 + world.night * 2.5;
+  baitRig.setBait(save.bait);
+  baitRig.update(V3().copy(G.bobberPos).add(tmpV.set(0, -0.06 * bobber.group.scale.x, 0)), dt,
+    ['ready', 'walk', 'charging', 'casting', 'retrieve'].includes(st) && bobber.group.visible && !(st === 'casting' && G.bobberPos.y < 0.05));
 
   const bendTarget = end;
   const rodVisible = st !== 'showcase';
@@ -1434,6 +1441,7 @@ function useBait() {
 function updateBaitBtn() {
   const b = curBait();
   $('baitIcon').textContent = b.icon;
+  $('baitName').textContent = b.name;
   const left = baitLeft(b);
   $('baitCount').textContent = left === Infinity ? '' : left;
 }
@@ -2207,6 +2215,10 @@ function frame(now) {
     }
     world.prerender(renderer, camera, (on) => avatar.setReflect(on));
     renderer.render(scene, camera);
+    // live close-up of the bait inside the bait button
+    if (['ready', 'walk', 'waiting'].includes(G.state) && !document.body.classList.contains('cine')) {
+      baitClose.render(renderer, $('baitView').getBoundingClientRect(), dt, save.bait);
+    }
   }
   watchFps(dt);
 }
