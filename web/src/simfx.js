@@ -19,6 +19,7 @@ export class SimReveal {
       uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() },
       uGridR: { value: 0 }, uR: { value: 0 }, uSky: { value: 0 }, uTime: { value: 0 }, uTexel: { value: new THREE.Vector2() },
       uTint: { value: new THREE.Color('#5ff2ff') },
+      tSnap: { value: null }, uSnapMix: { value: 0 },
     };
     this.mat = new THREE.ShaderMaterial({
       uniforms: this.u,
@@ -27,6 +28,7 @@ export class SimReveal {
       fragmentShader: `
         uniform sampler2D tColor; uniform sampler2D tDepth; uniform mat4 uInvProj; uniform mat4 uCamWorld;
         uniform float uGridR; uniform float uR; uniform float uSky; uniform float uTime; uniform vec2 uTexel; uniform vec3 uTint;
+        uniform sampler2D tSnap; uniform float uSnapMix;
         varying vec2 vUv;
         vec3 viewPos(vec2 uv) {
           float d = texture2D(tDepth, uv).x;
@@ -74,6 +76,12 @@ export class SimReveal {
           gl_FragColor = vec4(outc, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
+          // arriving: dissolve from the held frame of the place just left (already display-ready)
+          if (uSnapMix > 0.0) {
+            float n = fract(sin(dot(floor(gl_FragCoord.xy / 3.0), vec2(12.9898, 78.233))) * 43758.5453);
+            float m = smoothstep(n - 0.25, n + 0.25, uSnapMix * 1.5 - 0.25);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, texture2D(tSnap, vUv).rgb, m);
+          }
         }`,
     });
     this.quad = new THREE.Mesh(new THREE.BufferGeometry(), this.mat);
@@ -83,11 +91,32 @@ export class SimReveal {
     this.qScene = new THREE.Scene();
     this.qScene.add(this.quad);
     this.qCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    // the held frame while the next place loads: the snapshot with a live scanline shimmer
+    this.holdU = { tSnap: { value: null }, uTime: { value: 0 }, uTint: this.u.uTint };
+    this.holdQuad = new THREE.Mesh(this.quad.geometry, new THREE.ShaderMaterial({
+      uniforms: this.holdU, depthTest: false, depthWrite: false, toneMapped: false,
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `uniform sampler2D tSnap; uniform float uTime; uniform vec3 uTint; varying vec2 vUv;
+        void main() {
+          vec3 c = texture2D(tSnap, vUv).rgb;
+          c *= 0.92 + 0.08 * sin(gl_FragCoord.y * 1.7 + uTime * 40.0);
+          float band = exp(-pow((fract(vUv.y * 0.5 - uTime * 0.35) - 0.5) * 18.0, 2.0));
+          c += uTint * band * 0.12;
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    }));
+    this.holdQuad.frustumCulled = false;
+    this.holdScene = new THREE.Scene();
+    this.holdScene.add(this.holdQuad);
+    this.snap = null;
+    this.holding = false;
   }
 
-  start() { this.active = true; this.out = false; this.t = 0; this.last = performance.now(); }
+  start() { this.active = true; this.out = false; this.holding = false; this.t = 0; this.last = performance.now(); }
   /** the reverse, before leaving: the textures recede into the grid towards the angler (then it holds) */
-  startOut(dur = 0.55) { this.active = true; this.out = true; this.outDur = dur; this.t = 0; this.last = performance.now(); }
+  startOut(dur = 0.55) { this.active = true; this.out = true; this.holding = false; this.outDur = dur; this.t = 0; this.last = performance.now(); }
+  /** resolves once the departure has finished and its last frame is held on screen */
+  whenHeld() { return new Promise((res) => { const chk = () => (this.holding ? res() : setTimeout(chk, 30)); chk(); setTimeout(res, 1500); }); }
 
   ensureRT(renderer) {
     const s = renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -104,6 +133,13 @@ export class SimReveal {
     this.t = this.hold != null ? this.hold : this.t + Math.min(0.1, (now - this.last) / 1000); // hold: freeze for tests
     this.last = now;
     const t = this.t;
+    if (this.holding) {
+      // only the snapshot: the next place is being built and compiled meanwhile
+      this.holdU.uTime.value = performance.now() / 1000;
+      renderer.setRenderTarget(null);
+      renderer.render(this.holdScene, this.qCam);
+      return true;
+    }
     if (!this.out && t >= T_END) { this.stop(); return false; }
     this.ensureRT(renderer);
     const far = 420;
@@ -120,6 +156,8 @@ export class SimReveal {
       this.u.uSky.value = ease(Math.min(1, Math.max(0, (t - (T_END - 0.9)) / 0.8)));
     }
     this.u.uTime.value = t;
+    this.u.uSnapMix.value = !this.out && this.snap ? 1 - ease(Math.min(1, t / 0.7)) : 0;
+    this.u.tSnap.value = this.snap;
     camera.updateMatrixWorld();
     this.u.uInvProj.value.copy(camera.projectionMatrixInverse);
     this.u.uCamWorld.value.copy(camera.matrixWorld);
@@ -129,6 +167,14 @@ export class SimReveal {
     this.u.tColor.value = this.rt.texture;
     this.u.tDepth.value = this.rt.depthTexture;
     renderer.render(this.qScene, this.qCam);
+    if (this.out && t >= this.outDur) {
+      // departure complete: keep this exact frame for the hold and the dissolve into the new place
+      const s = renderer.getDrawingBufferSize(new THREE.Vector2());
+      if (!this.snap || this.snap.image.width !== s.x || this.snap.image.height !== s.y) { this.snap?.dispose(); this.snap = new THREE.FramebufferTexture(s.x, s.y); }
+      renderer.copyFramebufferToTexture(this.snap);
+      this.holdU.tSnap.value = this.snap;
+      this.holding = true;
+    }
     return true;
   }
 

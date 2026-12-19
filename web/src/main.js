@@ -3221,6 +3221,17 @@ function departFx() {
   sound.simArrive(3.4 + DEPART_MS / 1000);
   Haptics.pattern([[10, 60], [120, 0], [10, 60], [2100, 0], [10, 50], [1500, 0], [60, 110]]);
 }
+/** compile the new place's shaders and upload its textures while the held frame is shown */
+async function warmScene() {
+  try {
+    const seen = new Set();
+    scene.traverse((o) => {
+      const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+      for (const m of ms) for (const k in m) { const v = m[k]; if (v && v.isTexture && !seen.has(v)) { seen.add(v); renderer.initTexture(v); } }
+    });
+    if (renderer.compileAsync) await renderer.compileAsync(scene, camera);
+  } catch (e) { /* drawn (and compiled) on first use instead */ }
+}
 function arriveFx(withSound) {
   sim.start();
   if (!withSound) return;
@@ -3233,7 +3244,7 @@ function moveSpot(id) {
   closePanel();
   const s = world.spotById(id);
   departFx();
-  setTimeout(() => {
+  sim.whenHeld().then(async () => {
     if (G.fish) { fleeFish(G.fish); G.fish = null; }
     applySpot(id);
     for (const f of ambient) { scene.remove(f.group); disposeFish(f); }
@@ -3242,9 +3253,10 @@ function moveSpot(id) {
     setState('ready');
     persist();
     updateHud(true);
+    await warmScene();
     arriveFx(false);
     toast(`${s.def.icon} ${s.def.name}${s.def.kind === 'boat' ? ' · 노 저어 도착' : ''}`, 2);
-  }, DEPART_MS);
+  });
 }
 $('btnSpot').addEventListener('click', () => openPanel('panelSpot'));
 $('locChip').addEventListener('click', () => openPanel('panelSpot'));
@@ -3260,7 +3272,8 @@ function travel(id, text, portal, arriveMsg) {
     $('fadeText').textContent = text || `${loc.icon} ${loc.name}`;
     fade.classList.add('portal', 'show');
   } else departFx();
-  setTimeout(() => {
+  const ready = portal ? new Promise((r) => setTimeout(r, 1300)) : sim.whenHeld();
+  ready.then(async () => {
     const hour = world.hour;
     world.dispose();
     save.loc = id;
@@ -3277,6 +3290,7 @@ function travel(id, text, portal, arriveMsg) {
     setState('ready');
     persist();
     updateHud(true);
+    await warmScene();
     arriveFx(!!portal);
     setTimeout(() => {
       fade.classList.remove('show', 'portal');
@@ -3284,7 +3298,7 @@ function travel(id, text, portal, arriveMsg) {
       else if (id === 'hidden') toast(`🌀 ${loc.name} · ${Math.ceil(portalLeft() / 60)}분 안에 최대한 많이! 던지자마자 물어요`, 3.2, 'good');
       else toast(`📍 ${loc.name}`, 2);
     }, portal ? 500 : 0);
-  }, portal ? 1300 : DEPART_MS);
+  });
 }
 
 // ------------------------------------------------------------------ aquarium
@@ -3818,8 +3832,11 @@ function frame(now) {
       // shadows: every frame in fast action, otherwise every 3rd frame (trees and terrain never move)
       if (!save.settings.saver && ['fight', 'casting', 'walk'].includes(G.state)) renderer.shadowMap.needsUpdate = true;
       else if (++shadowN >= 3 || panelDrawn !== covered) { shadowN = 0; renderer.shadowMap.needsUpdate = true; }
-      world.prerender(renderer, camera, (on) => avatar.setReflect(on));
-      if (!(sim.active && !covered && sim.render(renderer, scene, camera))) renderer.render(scene, camera);
+      if (sim.holding) sim.render(renderer, scene, camera);
+      else {
+        world.prerender(renderer, camera, (on) => avatar.setReflect(on));
+        if (!(sim.active && !covered && sim.render(renderer, scene, camera))) renderer.render(scene, camera);
+      }
       panelDrawn = covered;
     }
     updateBaitShot();
