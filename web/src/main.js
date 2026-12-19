@@ -152,6 +152,13 @@ const canvas = $('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 const QNAME = QUALITY[save.settings.quality] ? save.settings.quality : 'medium';
 const Q = QUALITY[QNAME];
+/** drawing resolution: the aquarium (soft, hazy water) is drawn at fewer pixels than the world */
+function applyPixelRatio() {
+  const base = Math.min(window.devicePixelRatio || 1, Q.pixelRatio);
+  const k = typeof G !== 'undefined' && G.panel === 'panelAqua' ? (save.settings.saver ? 0.7 : 0.85) : 1;
+  const r = Math.max(0.6, base * k);
+  if (Math.abs(renderer.getPixelRatio() - r) > 0.001) renderer.setPixelRatio(r);
+}
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q.pixelRatio));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.95;
@@ -1643,8 +1650,10 @@ function openPanel(id) {
 function closePanel() {
   if (!G.panel) return;
   $(G.panel).classList.remove('show');
+  const wasAqua = G.panel === 'panelAqua';
   G.panel = null;
   document.body.classList.remove('aquaOpen');
+  if (wasAqua) applyPixelRatio();
 }
 $('btnDex').addEventListener('click', () => openPanel('panelDex'));
 $('btnShop').addEventListener('click', () => openPanel('panelShop'));
@@ -2935,6 +2944,7 @@ function openAquarium() {
   G.panel = 'panelAqua';
   $('panelAqua').classList.add('show');
   document.body.classList.add('aquaOpen');
+  applyPixelRatio();
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
   aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx, save.plantsOwned);
   aquarium.resize(window.innerWidth, window.innerHeight);
@@ -3310,7 +3320,7 @@ $('setVibStr').addEventListener('input', (e) => { save.settings.vibStrength = +e
 $('setVibStr').addEventListener('change', () => { persist(); Haptics.buzz(120, 255); });
 $('setSound').addEventListener('change', (e) => { save.settings.sound = e.target.checked; applySettings(); persist(); });
 $('setSensors').addEventListener('change', (e) => { save.settings.sensors = e.target.checked; applySettings(); persist(); renderSettings(); });
-$('setSaver').addEventListener('change', (e) => { save.settings.saver = e.target.checked; applySettings(); persist(); toast(e.target.checked ? '🔋 배터리 절약: 30fps' : '⚡ 부드럽게: 최대 60fps', 1.6); });
+$('setSaver').addEventListener('change', (e) => { save.settings.saver = e.target.checked; applySettings(); applyPixelRatio(); persist(); toast(e.target.checked ? '🔋 배터리 절약: 30fps' : '⚡ 부드럽게: 최대 60fps', 1.6); });
 $('setSens').addEventListener('input', (e) => { save.settings.sens = +e.target.value; applySettings(); persist(); });
 $('setQuality').addEventListener('change', (e) => {
   save.settings.quality = e.target.value;
@@ -3394,8 +3404,10 @@ function updateBaitShot() {
   el.replaceChildren(cv);
 }
 function targetFps() {
+  // the aquarium is a slow, calm view: 30 fps is plenty (24 with the battery saver)
+  if (G.panel === 'panelAqua') return save.settings.saver ? 24 : 30;
   if (save.settings.saver) return 30;
-  return ['fight', 'charging', 'casting', 'walk', 'legendLanding', 'bite', 'retrieve'].includes(G.state) || G.panel === 'panelAqua' ? 60 : 30;
+  return ['fight', 'charging', 'casting', 'walk', 'legendLanding', 'bite', 'retrieve'].includes(G.state) ? 60 : 30;
 }
 function frame(now) {
   requestAnimationFrame(frame);
@@ -3434,7 +3446,8 @@ function frame(now) {
     aquarium.update(dt);
     if (aquaDefer > 0) aquaDefer--;
     else {
-      renderer.shadowMap.needsUpdate = true;
+      // only the fish's shadows move: refresh the shadow map every other frame
+      if (++shadowN >= 2 || !aquarium.shadowed) { shadowN = 0; renderer.shadowMap.needsUpdate = true; aquarium.shadowed = true; }
       aquarium.render(renderer);
       $('aquaLoading').classList.remove('show');
     }
