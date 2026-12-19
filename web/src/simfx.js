@@ -1,0 +1,129 @@
+// Arrival effect when moving to another fishing spot: the new place first appears as a glowing
+// wireframe "simulation" (world-space grid lines on every surface plus outlines from depth edges),
+// drawn outward from the angler, then a scan front sweeps out and the real textured scene replaces it.
+// While running, the scene is drawn into a render target with a depth texture and composited here.
+import * as THREE from 'three';
+
+const T_GRID = 1.1; // the grid races out to the horizon
+const T_REVEAL0 = 0.55; // texture sweep starts
+const T_END = 3.4;
+const ease = (x) => x * x * (3 - 2 * x);
+
+export class SimReveal {
+  constructor() {
+    this.active = false;
+    this.t = 0;
+    this.rt = null;
+    this.u = {
+      tColor: { value: null }, tDepth: { value: null },
+      uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() },
+      uGridR: { value: 0 }, uR: { value: 0 }, uSky: { value: 0 }, uTime: { value: 0 }, uTexel: { value: new THREE.Vector2() },
+      uTint: { value: new THREE.Color('#5ff2ff') },
+    };
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: this.u,
+      depthTest: false, depthWrite: false,
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `
+        uniform sampler2D tColor; uniform sampler2D tDepth; uniform mat4 uInvProj; uniform mat4 uCamWorld;
+        uniform float uGridR; uniform float uR; uniform float uSky; uniform float uTime; uniform vec2 uTexel; uniform vec3 uTint;
+        varying vec2 vUv;
+        vec3 viewPos(vec2 uv) {
+          float d = texture2D(tDepth, uv).x;
+          vec4 p = uInvProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+          return p.xyz / p.w;
+        }
+        float gridLine(vec3 w, float s) {
+          vec3 q = w / s;
+          vec3 g = abs(fract(q - 0.5) - 0.5) / max(fwidth(q), vec3(1e-4));
+          return 1.0 - min(min(g.x, g.y), min(g.z, 1.0));
+        }
+        void main() {
+          vec3 col = texture2D(tColor, vUv).rgb;
+          float d = texture2D(tDepth, vUv).x;
+          bool sky = d > 0.99999;
+          vec3 vp = viewPos(vUv);
+          vec3 wp = (uCamWorld * vec4(vp, 1.0)).xyz;
+          float dist = sky ? 1e4 : length(vp);
+          // outlines where the depth jumps (silhouettes of trees, rocks, the pier)
+          float zc = -vp.z;
+          float zl = -viewPos(vUv - vec2(uTexel.x, 0.0)).z, zr = -viewPos(vUv + vec2(uTexel.x, 0.0)).z;
+          float zu = -viewPos(vUv + vec2(0.0, uTexel.y)).z, zd = -viewPos(vUv - vec2(0.0, uTexel.y)).z;
+          float edge = sky ? 0.0 : smoothstep(0.02, 0.12, abs(zl + zr + zu + zd - 4.0 * zc) / max(zc, 0.1));
+          // world-space mesh grid: fine near, coarse far
+          float fine = sky ? 0.0 : gridLine(wp, 1.0) * (1.0 - smoothstep(25.0, 70.0, dist));
+          float coarse = sky ? 0.0 : gridLine(wp, 8.0);
+          float lum = dot(col, vec3(0.3, 0.55, 0.15));
+          vec3 holo = vec3(0.01, 0.035, 0.05) + uTint * (lum * 0.06);
+          float lines = max(fine * 0.55, coarse * 0.8);
+          // the grid is drawn outward from the angler, with a bright leading ring
+          float drawn = sky ? 0.0 : 1.0 - smoothstep(uGridR - 6.0, uGridR, dist);
+          float gring = sky ? 0.0 : exp(-pow((dist - uGridR) / 2.5, 2.0));
+          holo += uTint * (lines * 0.75 + edge * 1.1) * drawn + uTint * gring * 0.5;
+          // sky: faint horizontal scan rows
+          if (sky) holo += uTint * 0.05 * smoothstep(0.6, 1.0, sin(gl_FragCoord.y * 0.9 - uTime * 30.0));
+          holo *= 0.9 + 0.1 * sin(gl_FragCoord.y * 1.7 + uTime * 40.0); // scanline shimmer
+          // reveal: textures fill in behind the scan front
+          float k = sky ? 1.0 - uSky : smoothstep(uR - 5.0, uR, dist);
+          float band = sky ? 0.0 : exp(-pow((dist - uR) / 1.6, 2.0));
+          vec3 outc = mix(col, holo, k);
+          // just behind the front the fresh texture still glows and shows the mesh
+          float behind = sky ? 0.0 : smoothstep(uR - 14.0, uR, dist) * (1.0 - k);
+          outc += uTint * (lines * 0.35 + edge * 0.4) * behind;
+          outc += uTint * band * 1.2;
+          gl_FragColor = vec4(outc, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.quad = new THREE.Mesh(new THREE.BufferGeometry(), this.mat);
+    this.quad.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+    this.quad.geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 2, 0, 0, 2], 2));
+    this.quad.frustumCulled = false;
+    this.qScene = new THREE.Scene();
+    this.qScene.add(this.quad);
+    this.qCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  }
+
+  start() { this.active = true; this.t = 0; this.last = performance.now(); }
+
+  ensureRT(renderer) {
+    const s = renderer.getDrawingBufferSize(new THREE.Vector2());
+    if (this.rt && this.rt.width === s.x && this.rt.height === s.y) return;
+    if (this.rt) { this.rt.depthTexture.dispose(); this.rt.dispose(); }
+    this.rt = new THREE.WebGLRenderTarget(s.x, s.y, { type: THREE.HalfFloatType, depthBuffer: true });
+    this.rt.depthTexture = new THREE.DepthTexture(s.x, s.y, THREE.UnsignedIntType);
+    this.u.uTexel.value.set(1.5 / s.x, 1.5 / s.y);
+  }
+
+  /** Draws the scene through the effect. Returns false once the effect has finished. */
+  render(renderer, scene, camera) {
+    const now = performance.now();
+    this.t = this.hold != null ? this.hold : this.t + Math.min(0.1, (now - this.last) / 1000); // hold: freeze for tests
+    this.last = now;
+    const t = this.t;
+    if (t >= T_END) { this.stop(); return false; }
+    this.ensureRT(renderer);
+    const far = 420;
+    this.u.uGridR.value = 2 + far * ease(Math.min(1, t / T_GRID)) * 0.6 + (t > T_GRID ? far : 0);
+    const r = Math.max(0, (t - T_REVEAL0) / (T_END - 0.5 - T_REVEAL0));
+    this.u.uR.value = r <= 0 ? -10 : Math.pow(r, 2.2) * far;
+    this.u.uSky.value = ease(Math.min(1, Math.max(0, (t - (T_END - 0.9)) / 0.8)));
+    this.u.uTime.value = t;
+    camera.updateMatrixWorld();
+    this.u.uInvProj.value.copy(camera.projectionMatrixInverse);
+    this.u.uCamWorld.value.copy(camera.matrixWorld);
+    renderer.setRenderTarget(this.rt);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    this.u.tColor.value = this.rt.texture;
+    this.u.tDepth.value = this.rt.depthTexture;
+    renderer.render(this.qScene, this.qCam);
+    return true;
+  }
+
+  stop() {
+    this.active = false;
+    if (this.rt) { this.rt.depthTexture.dispose(); this.rt.dispose(); this.rt = null; }
+  }
+}

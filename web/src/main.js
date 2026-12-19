@@ -19,6 +19,7 @@ import { BAITS, baitById, favoriteBait } from './bait.js';
 import { BaitRig, BaitCloseup } from './baitmodel.js';
 import { STATS, STAT_MAX, MAX_LEVEL, xpToNext, catchXP, levelReq, defaultChar, addXP } from './rpg.js';
 import { Sound } from './audio.js';
+import { SimReveal } from './simfx.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
 const $ = (id) => document.getElementById(id);
@@ -151,6 +152,7 @@ function persist() {
 // ================================================================ renderer
 const canvas = $('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const sim = new SimReveal(); // arrival effect: the new place is drawn as a wireframe simulation, then textured
 const QNAME = QUALITY[save.settings.quality] ? save.settings.quality : 'medium';
 const Q = QUALITY[QNAME];
 /** drawing resolution: the aquarium (soft, hazy water) is drawn at fewer pixels than the world */
@@ -943,6 +945,7 @@ function showCard() {
 
 function finishShowcase() {
   const ups = G.catchInfo && G.catchInfo.ups;
+  setTimeout(refreshBucketFish, 50);
   if (!save.bucketHinted && world.bucket) { save.bucketHinted = true; persist(); setTimeout(() => toast('🪣 발밑의 양동이를 누르면\n지금까지 잡은 물고기 목록을 볼 수 있어요', 3.2, 'tip'), ups ? 2600 : 600); }
   $('card').classList.remove('show');
   if (ups) setTimeout(() => showLevelUp(ups), 300);
@@ -957,6 +960,7 @@ function finishShowcase() {
 const tmpV = V3();
 function update(dt) {
   G.t += dt;
+  if (bucketFish.length) updateBucketFish(dt);
   const swing = input.popSwing();
   const sens = sensorsOn();
 
@@ -1666,6 +1670,55 @@ function renderBucket() {
   }
 }
 for (const b of document.querySelectorAll('#bucketTabs button')) b.addEventListener('click', () => { bucketUI.range = b.dataset.r; renderBucket(); sound.click(0.06, 1600); });
+
+// today's last few catches, shown alive in the bucket (small fish curled up, a big one with its tail out)
+const bucketFish = [];
+const BUCKET_POSES = [
+  { y: 0.165, bend: 0.6, max: 0.25, tilt: 0 },
+  { y: 0.185, bend: -0.5, max: 0.24, tilt: 0.05 },
+  { y: 0.2, bend: 0.2, max: 0.4, tilt: -1.05 }, // head down in the water, tail over the rim
+  { y: 0.215, bend: -0.6, max: 0.22, tilt: 0.12 },
+];
+function refreshBucketFish() {
+  for (const f of bucketFish.splice(0)) { f.group.parent?.remove(f.group); disposeFish(f); }
+  const b = world.bucket;
+  if (!b) return;
+  const today = dayKey(Date.now());
+  const recent = save.catchLog.filter((e) => dayKey(e.t) === today).slice(-BUCKET_POSES.length);
+  recent.forEach((e, i) => {
+    const sp = SPECIES.find((x) => x.id === e.id);
+    if (!sp || sp.special) return;
+    const P = BUCKET_POSES[i];
+    const f = createFish(sp, e.len);
+    const L = Math.min(f.lenM, P.max);
+    f.group.scale.setScalar(L);
+    f.group.rotation.order = 'YZX';
+    f.group.rotation.set(0, i * 2.1 + e.t % 7, P.tilt);
+    f.inner.rotation.x = f.restRotX;
+    f.group.position.set(0, P.y + (P.tilt < -0.5 ? L * 0.28 : 0), 0);
+    f.uniforms.uBend.value = P.tilt < -0.5 ? P.bend : P.bend * Math.min(1, L / 0.2);
+    f.uniforms.uTintOn.value = 0;
+    f.uniforms.uAmp.value = 0.02;
+    f.uniforms.uFreq.value = 5;
+    f.flick = 1 + Math.random() * 4;
+    f.group.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+    b.add(f.group);
+    bucketFish.push(f);
+  });
+}
+// they lie mostly still, breathing, and now and then one gives a flick of the tail
+function updateBucketFish(dt) {
+  for (const f of bucketFish) {
+    f.flick -= dt;
+    if (f.flick < 0) { f.flick = 2 + Math.random() * 7; f.kick = 0.7; }
+    f.kick = Math.max(0, (f.kick || 0) - dt);
+    const u = f.uniforms;
+    u.uAmp.value = 0.015 + f.kick * 0.22;
+    u.uFreq.value = 4 + f.kick * 14;
+    u.uTime.value += dt * (0.6 + f.kick * 3);
+  }
+}
+refreshBucketFish();
 
 // drag the 3D view to look around
 function recenterLook() { look.tYaw = 0; look.tPitch = 0; }
@@ -3021,6 +3074,7 @@ function travel(id, text, portal, arriveMsg) {
     sound.setScene(id);
     applySpot(save.spot[id] || 'pier');
     window.__debug.world = world;
+    refreshBucketFish();
     for (const f of ambient) { scene.remove(f.group); disposeFish(f); }
     ambient.length = 0;
     for (let i = 0; i < 7; i++) addAmbient();
@@ -3028,12 +3082,14 @@ function travel(id, text, portal, arriveMsg) {
     setState('ready');
     persist();
     updateHud(true);
+    sim.start();
+    sound.click(0.05, 900);
     setTimeout(() => {
       fade.classList.remove('show');
       if (arriveMsg) toast(arriveMsg, 3.6, 'good');
       else if (id === 'hidden') toast(`🌀 ${loc.name} · ${Math.ceil(portalLeft() / 60)}분 안에 최대한 많이! 던지자마자 물어요`, 3.2, 'good');
       else toast(`📍 ${loc.name}`, 2);
-    }, portal ? 900 : 250);
+    }, portal ? 500 : 60);
   }, portal ? 1300 : 650);
 }
 
@@ -3507,6 +3563,7 @@ function updateBaitShot() {
 function targetFps() {
   // the aquarium is a slow, calm view: 30 fps is plenty (24 with the battery saver)
   if (G.panel === 'panelAqua') return save.settings.saver ? 24 : 30;
+  if (sim.active) return 60;
   if (save.settings.saver) return 30;
   return ['fight', 'charging', 'casting', 'walk', 'legendLanding', 'bite', 'retrieve'].includes(G.state) ? 60 : 30;
 }
@@ -3567,7 +3624,7 @@ function frame(now) {
       if (!save.settings.saver && ['fight', 'casting', 'walk'].includes(G.state)) renderer.shadowMap.needsUpdate = true;
       else if (++shadowN >= 3 || panelDrawn !== covered) { shadowN = 0; renderer.shadowMap.needsUpdate = true; }
       world.prerender(renderer, camera, (on) => avatar.setReflect(on));
-      renderer.render(scene, camera);
+      if (!(sim.active && !covered && sim.render(renderer, scene, camera))) renderer.render(scene, camera);
       panelDrawn = covered;
     }
     updateBaitShot();
@@ -3606,7 +3663,7 @@ window.__debug = {
   get spot() { return SPOT; },
   walk, startWalk, stopWalk, walkGround,
   teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
-  avatar, renderer, scene, camera, sound,
+  avatar, renderer, scene, camera, sound, sim,
   colliders: () => [...world.colGrid.values()].flat(),
   G, input, world, save,
   pacing: () => ({ waits: Array.from({ length: 4000 }, biteWait), heat: spotHeatNow(), key: spotKey() }),
