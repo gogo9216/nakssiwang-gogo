@@ -9,6 +9,7 @@ import { WATER_TINT } from './fishmodel.js';
 import { rockGeometry, rockMaterial, rockTextures } from './rocks.js';
 import { concreteMaterial, rustyPaint } from './harbor.js';
 import { woodMaterial, atlasUV, tintGeo } from './pier.js';
+import { buildBucket, buildTackleBox, buildCooler } from './props.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { broadleafGeometry, coniferGeometry, treeMaterials } from './trees.js';
 import { computeSpots, buildSpotProps, spotBob, HOME_POS } from './spots.js';
@@ -726,6 +727,8 @@ export class World {
       uDay: { value: 1 },
       uDepthTex: { value: this.depthTex },
       uDepthRect: { value: new THREE.Vector4(dcx - span / 2, dcz - span / 2, span, span) },
+      // rowboat footprints (centre x, z, sin yaw, cos yaw): water is cut out inside the hull
+      uBoats: { value: [new THREE.Vector4(1e5, 1e5, 0, 1), new THREE.Vector4(1e5, 1e5, 0, 1)] },
       tReflect: { value: this.reflRT ? this.reflRT.texture : null },
       uUseRefl: { value: this.reflRT ? 1 : 0 },
       uTexMat: { value: new THREE.Matrix4() },
@@ -747,7 +750,18 @@ export class World {
         }`,
       fragmentShader: `uniform float uTime; uniform float uCalm; uniform vec3 uSunDir; uniform vec3 uSunColor; uniform vec3 uTop; uniform vec3 uHor;
         uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFogColor; uniform float uFogNear; uniform float uFogFar; uniform float uSpec; uniform float uDay;
-        uniform sampler2D uDepthTex; uniform vec4 uDepthRect; uniform sampler2D tReflect; uniform float uUseRefl; uniform sampler2D uRip;
+        uniform sampler2D uDepthTex; uniform vec4 uDepthRect; uniform sampler2D tReflect; uniform float uUseRefl; uniform sampler2D uRip; uniform vec4 uBoats[2];
+        bool inBoat(vec2 p) {
+          for (int i = 0; i < 2; i++) {
+            vec4 b = uBoats[i];
+            vec2 d = p - b.xy;
+            // boat local axes: forward is (-sin, -cos), right is (cos, -sin)
+            float lz = -(d.x * b.z + d.y * b.w), lx = d.x * b.w - d.y * b.z;
+            float u = clamp(lz / 3.4 + 0.5, 0.0, 1.0);
+            if (abs(lz) < 1.62 && abs(lx) < 0.64 * pow(sin(3.14159 * u), 0.55)) return true;
+          }
+          return false;
+        }
         varying vec3 vWorld; varying vec4 vMirror;
         ${waveGLSL}
         float hash(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
@@ -755,6 +769,7 @@ export class World {
           return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
         void main(){
           vec2 p = vWorld.xz;
+          if (inBoat(p)) discard;
           vec2 g = waveG(p, uTime);
           // small-scale ripples: one tileable ripple normal map read three times at different
           // scales, angles and drift directions, so no tiling or grid lines line up
@@ -1068,12 +1083,13 @@ export class World {
     const darkWood = woodMaterial({ snow: snowy ? 1 : 0 });
 
     // tackle box & bucket
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.26, 0.3), new THREE.MeshStandardMaterial({ color: '#2f6e3a', roughness: 0.5 }));
-    box.position.set(-0.8, deckY + 0.16, -6.2);
+    const box = buildTackleBox();
+    box.position.set(-0.8, deckY + 0.03, -6.2);
     box.rotation.y = 0.3;
     group.add(box);
-    const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.15, 0.32, 16, 1, true), new THREE.MeshStandardMaterial({ color: '#c0c4c8', roughness: 0.35, metalness: 0.6, side: THREE.DoubleSide }));
-    bucket.position.set(0.85, deckY + 0.19, -5.6);
+    const bucket = buildBucket();
+    bucket.position.set(0.85, deckY + 0.03, -5.6);
+    bucket.rotation.y = -0.6;
     group.add(bucket);
 
     // lantern post
@@ -1230,15 +1246,15 @@ export class World {
     lad.position.set(1.76, deckY, 2);
     this.scene.add(lad);
     // cooler box
-    const box = new THREE.Mesh(new RoundedBoxGeometry(0.55, 0.36, 0.34, 2, 0.03), new THREE.MeshStandardMaterial({ color: '#2a6ab0', roughness: 0.4 }));
-    box.position.set(-0.8, deckY + 0.18, -6);
+    const box = buildCooler();
+    box.position.set(-0.8, deckY, -6);
     box.rotation.y = 0.3;
-    box.castShadow = true;
+    box.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     this.scene.add(box);
-    const lid = new THREE.Mesh(new RoundedBoxGeometry(0.57, 0.06, 0.36, 2, 0.02), new THREE.MeshStandardMaterial({ color: '#f0f0f0', roughness: 0.4 }));
-    lid.position.set(-0.8, deckY + 0.39, -6);
-    lid.rotation.y = 0.3;
-    this.scene.add(lid);
+    const bucket = buildBucket();
+    bucket.position.set(0.75, deckY, -5.9);
+    bucket.rotation.y = 1.1;
+    this.scene.add(bucket);
   }
 
   buildTetrapods() {

@@ -48,7 +48,7 @@ function rockPlatform(color) {
 
 function rowboat(woodMap) {
   const L = 3.4, N = 22, M = 12;
-  const halfW = (u) => 0.68 * Math.pow(Math.sin(Math.PI * Math.min(0.98, Math.max(0.02, u))), 0.55);
+  const halfW = (u) => 0.68 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, u))), 0.55); // closes to a stem at both ends
   const depth = (u) => 0.42 + 0.12 * Math.cos(Math.PI * (u - 0.5) * 2) * -0.5;
   const pos = [], uv = [], idx = [];
   for (let i = 0; i <= N; i++) {
@@ -149,6 +149,8 @@ export function buildSpotProps(world, spots, woodMap) {
       s.boatCenter = s.base.clone().addScaledVector(fwd, 1.05);
       b.position.copy(s.boatCenter);
       s.pos.x = s.base.x; s.pos.z = s.base.z;
+      const slot = world.waterUniforms?.uBoats.value.find((v) => v.x > 1e4);
+      if (slot) slot.set(s.boatCenter.x, s.boatCenter.z, Math.sin(s.yaw), Math.cos(s.yaw));
     } else if (k === 'ice') {
       const f = iceFloe();
       f.position.set(s.base.x, -0.09, s.base.z);
