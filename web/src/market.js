@@ -1,4 +1,5 @@
-// Bait market: every bait (but the free worm) has a price that changes once a day, like a stock.
+// Bait market: every bait (but the free worm) has a price that changes six times a day
+// (every 4 hours: 0, 4, 8, 12, 16, 20 o'clock), like a stock.
 // Prices are a deterministic mean-reverting random walk with rare shortage/glut shocks, so every
 // player sees the same chart for the same date and the history never changes.
 
@@ -6,7 +7,10 @@ import { BAITS } from './bait.js';
 
 export const SELL_RATE = 0.9; // selling back pays 90% of today's price (the shop's cut)
 const EPOCH = Date.UTC(2026, 0, 1) / 864e5;
+export const TICKS_PER_DAY = 6, TICK_H = 24 / TICKS_PER_DAY;
+// volatility per day; each 4-hour tick moves by about vol / sqrt(6) and pulls back toward the base price
 const VOL = { paste: 0.08, corn: 0.07, krill: 0.1, fly: 0.12, live: 0.14, squid: 0.11, golden: 0.13 };
+const TICK_VOL = 1.15 / Math.sqrt(TICKS_PER_DAY), REVERT = Math.pow(0.86, 1 / TICKS_PER_DAY);
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
 // small deterministic hash → [0, 1)
@@ -29,12 +33,12 @@ function series(b, upTo) {
   const seed = seedOf(b), vol = VOL[b.id] || (b.reusable ? 0.07 : 0.1);
   for (let d = s.x.length; d <= upTo; d++) {
     const prev = d ? s.x[d - 1] : 0;
-    let x = prev * 0.86 + gauss(seed, d) * vol;
+    let x = prev * REVERT + gauss(seed, d) * vol * TICK_VOL;
     let ev = 0;
     const r = rnd(seed, d, 3);
-    if (r < 0.03) { x += 0.45 + rnd(seed, d, 4) * 0.35; ev = 1; } // shortage: price jumps
-    else if (r < 0.06) { x -= 0.4 + rnd(seed, d, 4) * 0.3; ev = -1; } // glut: price drops
-    x += Math.sin((d + seed) * 2 * Math.PI / 7) * 0.015; // weekly rhythm
+    if (r < 0.006) { x += 0.45 + rnd(seed, d, 4) * 0.35; ev = 1; } // shortage: price jumps
+    else if (r < 0.012) { x -= 0.4 + rnd(seed, d, 4) * 0.3; ev = -1; } // glut: price drops
+    x += Math.sin((d / TICKS_PER_DAY + seed) * 2 * Math.PI / 7) * 0.004 + Math.sin((d % TICKS_PER_DAY) / TICKS_PER_DAY * 2 * Math.PI) * 0.01; // weekly and daily rhythm
     x = Math.max(-1.05, Math.min(1.05, x));
     s.x.push(x); s.ev.push(ev);
   }
@@ -45,13 +49,27 @@ function series(b, upTo) {
 export function dayIndex(date = new Date()) {
   return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 864e5 - EPOCH);
 }
-export function dayDate(d) { return new Date((d + EPOCH) * 864e5); }
+/** market tick of a date: six per local day */
+export function tickIndex(date = new Date()) { return dayIndex(date) * TICKS_PER_DAY + Math.floor(date.getHours() / TICK_H); }
+/** ms until the next price change */
+export function msToNextTick(date = new Date()) {
+  const n = new Date(date); n.setMinutes(0, 0, 0); n.setHours((Math.floor(date.getHours() / TICK_H) + 1) * TICK_H);
+  return n - date;
+}
+const tickDay = (t) => Math.floor(t / TICKS_PER_DAY);
+export const tickHour = (t) => (((t % TICKS_PER_DAY) + TICKS_PER_DAY) % TICKS_PER_DAY) * TICK_H;
 export function dayLabel(d, withDow = true) {
-  const t = dayDate(d);
+  const t = new Date((d + EPOCH) * 864e5);
   return `${t.getUTCMonth() + 1}/${t.getUTCDate()}${withDow ? ` (${DOW[t.getUTCDay()]})` : ''}`;
 }
+/** '12/19 (토) 16시' style label of a tick; short = time only when it's not midnight */
+export function tickLabel(t, mode = 'full') {
+  const d = tickDay(t), h = tickHour(t);
+  if (mode === 'short') return h === 0 ? dayLabel(d, false) : `${h}시`;
+  return `${dayLabel(d, mode === 'full')} ${h}시`;
+}
 
-/** market price of one lot (a pack, or one lure) on day d */
+/** market price of one lot (a pack, or one lure) at tick d */
 export function priceOn(b, d) {
   if (!b.price) return 0;
   return Math.max(1, Math.round(b.price * Math.exp(series(b, d).x[d])));
@@ -71,7 +89,7 @@ export function changePct(b, d) {
   return ((c - a) / a) * 100;
 }
 
-/** today's market rumor: a hint about one bait's price tomorrow (right 3 times out of 4) */
+/** this tick's market rumor: a hint about one bait's next price (right 3 times out of 4) */
 export function rumor(d) {
   const list = TRADE_BAITS;
   const b = list[Math.floor(rnd(9173, d, 5) * list.length)];
