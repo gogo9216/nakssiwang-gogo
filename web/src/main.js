@@ -20,6 +20,7 @@ import { BaitRig, BaitCloseup } from './baitmodel.js';
 import { STATS, STAT_MAX, MAX_LEVEL, xpToNext, catchXP, levelReq, defaultChar, addXP } from './rpg.js';
 import { Sound } from './audio.js';
 import { SimReveal } from './simfx.js';
+import { MISSIONS } from './missions.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
@@ -75,6 +76,7 @@ while (save.tankDecor.length < save.tanks.length) save.tankDecor.push([]);
 if (!Array.isArray(save.cookTools)) save.cookTools = [];
 if (!save.cookIng || typeof save.cookIng !== 'object') save.cookIng = {};
 if (!Array.isArray(save.dishes)) save.dishes = [];
+if (!save.mission || typeof save.mission !== 'object') save.mission = { i: 0, n: 0 }; // beginner missions (v6.1)
 if (!Array.isArray(save.catchLog)) save.catchLog = []; // every catch, newest last (shown in the bucket)
 if (!Array.isArray(save.tankPlantsOff)) save.tankPlantsOff = [];
 if (!Array.isArray(save.plantsOwned)) save.plantsOwned = [];
@@ -634,6 +636,7 @@ function startCharging() {
   G.power = 0;
 }
 function doCast(power) {
+  missionEv('cast');
   power = clamp(power, 0.08, 1);
   G.aim = clamp(input.steer * 0.45, -0.5, 0.5);
   let d = 7 + power * 41;
@@ -841,6 +844,7 @@ function startLanding() {
   const lvBefore = save.char.level;
   const ups = addXP(save.char, xp);
   persist();
+  missionEv('catch', sp);
   G.catchInfo = { sp, rec, value: ap.value, isNew, isRecord, xp, ups, lvBefore };
 
   const start = f.group.position.clone();
@@ -967,6 +971,7 @@ function showCard() {
   const logged = save.catchLog.findLast((e) => e.t === c.rec.t && e.id === c.rec.id);
   $('cardSell').onclick = () => {
     if (logged) { logged.fate = 'sold'; logged.value = c.value; }
+    missionEv('sell');
     save.coins += c.value;
     persist();
     sound.coin();
@@ -979,6 +984,7 @@ function showCard() {
     if (ti < 0) return;
     save.tanks[ti].push(c.rec);
     if (logged) { logged.fate = 'tank'; logged.tank = ti + 1; }
+    missionEv('tank');
     setTimeout(warmAquarium, 4000);
     persist();
     sound.plop(1);
@@ -1945,6 +1951,7 @@ canvas.addEventListener('pointermove', (e) => {
   look.tYaw = clamp(look.tYaw + (e.clientX - d.x) * radPerPx * 1.1, -2.5, 2.5);
   look.tPitch = clamp(look.tPitch + (e.clientY - d.y) * radPerPx * 1.1, -1.3, 0.85);
   d.x = e.clientX; d.y = e.clientY;
+  if (Math.abs(look.tYaw) > 0.7) missionEv('look');
 });
 const endLook = (e) => { if (look.drag && look.drag.id === e.pointerId) look.drag = null; };
 canvas.addEventListener('pointerup', (e) => {
@@ -1992,6 +1999,11 @@ $('startBtn').addEventListener('click', async () => {
   }, 300);
   // prepare the travel effect ahead of time (its shaders, the reverb) so the first trip starts at once
   setTimeout(() => { sim.warm(renderer); sound.warm(); }, 2500);
+  updateMissionChip(); checkMission();
+  if (save.mission.i === 0 && !save.mission.n && !save.missionIntro) {
+    save.missionIntro = true; persist();
+    setTimeout(() => toast('📜 처음이라면 왼쪽 위 미션을 따라 해 보세요!\n하나씩 끝낼 때마다 코인과 경험치를 드려요', 3.6, 'tip'), 1400);
+  }
 });
 
 // ----------------------------------------------------------------- panels
@@ -1999,7 +2011,7 @@ function openPanel(id) {
   closePanel();
   G.panel = id;
   $(id).classList.add('show');
-  if (id === 'panelDex') renderDex();
+  if (id === 'panelDex') { renderDex(); missionEv('dex'); }
   if (id === 'panelShop') renderShop();
   if (id === 'panelSettings') { closeResetAsk(); renderSettings(); }
   if (id === 'panelMap') renderMap();
@@ -2008,12 +2020,14 @@ function openPanel(id) {
   if (id === 'panelChar') renderChar();
   if (id === 'panelLab') renderLab();
   if (id === 'panelCook') renderCook();
+  if (id === 'panelMission') renderMissions();
   if (id === 'panelGear') renderGearBox();
-  if (id === 'panelBucket') { renderBucket(); if (!save.bucketOpened) { save.bucketOpened = true; persist(); updateBucketTagText(); } }
+  if (id === 'panelBucket') { renderBucket(); missionEv('bucket'); if (!save.bucketOpened) { save.bucketOpened = true; persist(); updateBucketTagText(); } }
   sound.click(0.08, 1800);
 }
 function closePanel() {
   if (!G.panel) return;
+  setTimeout(checkMission, 0);
   $(G.panel).classList.remove('show');
   const wasAqua = G.panel === 'panelAqua';
   G.panel = null;
@@ -2540,6 +2554,7 @@ function renderInventory() {
         save.tanks[ti].splice(k, 1);
         setTimeout(warmAquarium, 1500);
         sellDone(v, `🐠 ${sp.name} ${rec.len.toFixed(0)}cm`);
+        missionEv('sell');
       })]));
     }
   });
@@ -2712,6 +2727,7 @@ function showMatCard() {
   if (m.isRecipe) { showRecipeCard(m); return; }
   save.mats[m.id] = (save.mats[m.id] || 0) + 1;
   persist();
+  missionEv('mat');
   const el = $('matCard');
   el.innerHTML = `<div class="mcTop">✨ 재료 획득!</div><div class="mcIcon" style="--mc:${m.color}">${m.icon}</div>
     <div class="mcName" style="color:${m.color}">${m.name}</div><div class="mcDesc">${m.desc}</div><div class="mcHave">보유 ${save.mats[m.id]}개</div>`;
@@ -2928,6 +2944,7 @@ function eatDish(d, quiet) {
   save.dishes.splice(k, 1);
   const ups = addXP(save.char, d.xp);
   save.eatenN = (save.eatenN || 0) + 1;
+  missionEv('eat');
   persist(); updateInvBtn();
   sound.eat(); Haptics.pattern([[40, 120], [90, 0], [40, 120], [160, 0], [120, 200]]);
   eatFx(d);
@@ -3077,6 +3094,94 @@ function shopCookSection(list) {
     el.appendChild(btn);
     list.appendChild(el);
   }
+}
+
+// ============================================================ beginner missions
+// A guided chain of small goals; each one pays coins and XP and opens the next.
+const curMission = () => MISSIONS[save.mission.i];
+function missionEv(ev, data) {
+  const m = curMission();
+  if (!m || m.ev !== ev) return;
+  if (m.when && !m.when(data)) return;
+  save.mission.n = (save.mission.n || 0) + 1;
+  checkMission();
+}
+/** runs fn once nothing is in the way (fish card, fight, cut-scene) */
+function whenCalm(fn) {
+  if (['ready', 'waiting', 'walk'].includes(G.state) && !$('lvUp').classList.contains('show') && !$('card').classList.contains('show')) fn();
+  else setTimeout(() => whenCalm(fn), 500);
+}
+/** finishing a mission pays at once (so the next one can count right away); the celebration waits for a calm moment */
+function checkMission() {
+  for (let guard = 0; guard < MISSIONS.length; guard++) {
+    const m = curMission();
+    if (!m) return;
+    const before = save.mission.n || 0;
+    if (m.prog) save.mission.n = Math.max(before, m.prog(save));
+    if (save.mission.n < m.goal) { if (save.mission.n !== before) persist(); updateMissionChip(); return; }
+    save.coins += m.coins;
+    const ups = addXP(save.char, m.xp);
+    save.mission = { i: save.mission.i + 1, n: 0 };
+    persist(); updateHud(true); updateLvChip();
+    updateMissionChip(true);
+    if (G.panel === 'panelMission') renderMissions();
+    const next = curMission();
+    whenCalm(() => {
+      sound.fanfare(2); setTimeout(() => sound.coin(), 350); setTimeout(() => sound.xpGain && sound.xpGain(), 520);
+      Haptics.pattern([[40, 160], [50, 0], [40, 200], [50, 0], [120, 255]]);
+      missionRewardFx(m);
+      setTimeout(() => {
+        if (!next) toast('🎓 뉴비 미션을 모두 마쳤어요!\n이제 진짜 낚시왕을 향해 💪', 3.6, 'good');
+        else toast(`📜 다음 미션: ${next.icon} ${next.title}\n${next.desc}`, 3.2, 'tip');
+        if (ups) setTimeout(() => whenCalm(() => showLevelUp(ups)), 1200);
+      }, 1700);
+    });
+  }
+}
+function missionRewardFx(m) {
+  const chip = $('missionChip').getBoundingClientRect();
+  const el = document.createElement('div');
+  el.className = 'msReward';
+  el.innerHTML = `<b>✅ ${m.icon} ${m.title} 성공!</b><span>💰 +${m.coins.toLocaleString()}</span><span>✨ 경험치 +${m.xp}</span>`;
+  el.style.left = (chip.left + 10) + 'px'; el.style.top = (chip.bottom + 6) + 'px';
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 1900);
+}
+function updateMissionChip(pop) {
+  const el = $('missionChip'), m = curMission();
+  if (!m) { el.classList.add('gone'); return; }
+  el.classList.remove('gone');
+  $('msIcon').textContent = m.icon;
+  $('msStep').textContent = `미션 ${save.mission.i + 1}/${MISSIONS.length} · 💰${m.coins.toLocaleString()} ✨${m.xp}`;
+  $('msTitle').textContent = m.title + (m.goal > 1 ? ` (${save.mission.n || 0}/${m.goal})` : '');
+  $('msDesc').textContent = m.desc;
+  $('msBar').style.width = ((save.mission.n || 0) / m.goal * 100).toFixed(0) + '%';
+  if (pop) { el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
+}
+$('missionChip').addEventListener('click', () => openPanel('panelMission'));
+function renderMissions() {
+  const d = $('missionList');
+  d.innerHTML = '';
+  const doneN = Math.min(save.mission.i, MISSIONS.length);
+  const left = MISSIONS.slice(save.mission.i).reduce((a, m) => [a[0] + m.coins, a[1] + m.xp], [0, 0]);
+  const head = document.createElement('div');
+  head.className = 'msHead';
+  head.innerHTML = `<div class="msHT"><b>${doneN} / ${MISSIONS.length} 완료</b><small>${doneN >= MISSIONS.length ? '🎓 뉴비 졸업!' : `남은 보상 💰 ${left[0].toLocaleString()} · ✨ ${left[1]}`}</small></div><div class="msHBar"><i style="width:${(doneN / MISSIONS.length * 100).toFixed(0)}%"></i></div>`;
+  d.appendChild(head);
+  MISSIONS.forEach((m, i) => {
+    const st = i < save.mission.i ? 'done' : i === save.mission.i ? 'cur' : 'next';
+    const el = document.createElement('div');
+    el.className = 'msRow ' + st;
+    el.innerHTML = `<span class="msNo">${st === 'done' ? '✓' : i + 1}</span><span class="msI">${m.icon}</span>
+      <span class="bn"><b>${m.title}${st === 'cur' && m.goal > 1 ? ` <em>${save.mission.n || 0}/${m.goal}</em>` : ''}</b><small>${st === 'next' ? '이전 미션을 마치면 열려요' : m.desc}</small></span>
+      <span class="msRw">💰 ${m.coins.toLocaleString()}<br>✨ ${m.xp}</span>`;
+    d.appendChild(el);
+  });
+  const dev = document.createElement('div'); dev.className = 'labDev';
+  dev.innerHTML = '<button class="devBtn" id="msDevDone">🛠 개발용: 지금 미션 완료</button><button class="devBtn" id="msDevReset">🛠 개발용: 미션 처음부터</button>';
+  d.appendChild(dev);
+  dev.querySelector('#msDevDone').onclick = () => { const m = curMission(); if (!m) return; save.mission.n = m.goal; checkMission(); renderMissions(); };
+  dev.querySelector('#msDevReset').onclick = () => { save.mission = { i: 0, n: 0 }; persist(); updateMissionChip(); renderMissions(); };
 }
 
 function renderLab() {
@@ -3555,6 +3660,7 @@ function moveSpot(id) {
     await warmScene();
     arriveFx(false);
     toast(`${s.def.icon} ${s.def.name}${s.def.kind === 'boat' ? ' · 노 저어 도착' : ''}`, 2);
+    missionEv('spot');
   });
 }
 $('btnSpot').addEventListener('click', () => openPanel('panelSpot'));
@@ -3596,6 +3702,7 @@ function travel(id, text, portal, arriveMsg) {
       if (arriveMsg) toast(arriveMsg, 3.6, 'good');
       else if (id === 'hidden') toast(`🌀 ${loc.name} · ${Math.ceil(portalLeft() / 60)}분 안에 최대한 많이! 던지자마자 물어요`, 3.2, 'good');
       else toast(`📍 ${loc.name}`, 2);
+      if (id !== 'hidden') missionEv('travel');
     }, portal ? 500 : 0);
   });
 }
@@ -4169,6 +4276,7 @@ requestAnimationFrame(frame);
 // debugging / automated testing hooks
 let pickSpeciesOverride = null;
 window.__debug = {
+  missionEv: (e, d) => missionEv(e, d),
   renderCook: () => renderCook(),
   curBait, useBait, setBait, setState: (s) => setState(s),
   look,
