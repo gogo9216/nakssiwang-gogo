@@ -60,8 +60,9 @@ export class Sound {
    * of air, crystal sparkles twinkle and echo around while the grid draws, a soft rush rises with the
    * texture sweep, and a deep bell with a glassy chime lands as the new place's sounds return.
    */
-  simArrive(dur = 3.4) {
+  simArrive(dur = 3.4, style = this.simStyle || 'mystic') {
     if (!this.ctx || !this.enabled) return;
+    if (style !== 'mystic' && SF[style]) { this._simSF(dur, style); return; }
     const c = this.ctx, t = c.currentTime;
     if (this.ambBus) {
       const g = this.ambBus.gain;
@@ -183,6 +184,37 @@ export class Sound {
       }
     });
     setTimeout(() => { for (const n of nodes) { try { n.disconnect(); } catch (e) { /* gone */ } } }, (dur + 7) * 1000);
+  }
+
+  /** shared set-up of the sci-fi arrival styles: ambience duck, dry + reverb bus, then the style's voices */
+  _simSF(dur, style) {
+    const c = this.ctx, t = c.currentTime, R = t + dur;
+    if (this.ambBus) {
+      const g = this.ambBus.gain;
+      g.cancelScheduledValues(t); g.setValueAtTime(g.value, t);
+      g.linearRampToValueAtTime(0, t + 0.3);
+      g.setValueAtTime(0, R - 0.3);
+      g.linearRampToValueAtTime(1, R + 1.8);
+    }
+    const nodes = [];
+    const keep = (n) => { nodes.push(n); return n; };
+    const verb = keep(c.createConvolver()); verb.buffer = this._reverb();
+    const wet = keep(c.createGain()); wet.gain.value = SF[style].wet ?? 0.5; verb.connect(wet).connect(this.master);
+    const bus = keep(c.createGain()); bus.gain.value = SF[style].gain ?? 1; bus.connect(this.master); bus.connect(verb);
+    // small helpers: an oscillator with a gain envelope [[time, value], ...] (exponential after the first point)
+    const env = (g, pts) => { g.gain.setValueAtTime(pts[0][1], pts[0][0]); for (let i = 1; i < pts.length; i++) { const [tt, v] = pts[i]; if (v <= 0.0001 || pts[i - 1][1] <= 0.0001) g.gain.linearRampToValueAtTime(v, tt); else g.gain.exponentialRampToValueAtTime(v, tt); } };
+    const osc = (type, f, t0, t1, pts, out = bus) => {
+      const o = c.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, t0);
+      const g = c.createGain(); env(g, pts); o.connect(g).connect(out); o.start(t0); o.stop(t1); return o;
+    };
+    const noise = (t0, t1, pts, filt, out = bus) => {
+      const src = this._noiseSrc(); const g = c.createGain(); env(g, pts);
+      let n = src; for (const f of filt) { n.connect(f); n = f; } n.connect(g).connect(out); src.start(t0); src.stop(t1); return src;
+    };
+    const filter = (type, f, q = 1) => { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
+    const pan = (v, out = bus) => { const p = c.createStereoPanner ? c.createStereoPanner() : c.createGain(); if (p.pan) p.pan.value = v; p.connect(out); return p; };
+    SF[style].play({ c, t, R, dur, bus, verb, keep, env, osc, noise, filter, pan, self: this });
+    setTimeout(() => { for (const n of nodes) { try { n.disconnect(); } catch (e) { /* gone */ } } }, (dur + 6) * 1000);
   }
 
   _noiseSrc() {
@@ -378,3 +410,151 @@ export class Sound {
     this.tone(1318.5, 0.07, 0.25, 'square', 0.06);
   }
 }
+
+// ---------------------------------------------------------------- sci-fi arrival sounds (selectable)
+export const SIM_STYLES = [
+  { id: 'mystic', name: '신비 (현재)' },
+  { id: 'warp', name: 'A · 워프 점프' },
+  { id: 'holo', name: 'B · 홀로그램 스캐너' },
+  { id: 'teleport', name: 'C · 전송 빔' },
+  { id: 'reactor', name: 'D · 리액터 기동' },
+  { id: 'glitch', name: 'E · 디지털 재구성' },
+];
+const SF = {
+  // A) warp jump: an engine spools up with a rising FM whine, space stretches with a doppler rush,
+  //    then a deep sub drop and a bright "arrival" ping
+  warp: {
+    wet: 0.45, gain: 1.3,
+    play({ c, t, R, bus, osc, noise, filter, keep }) {
+      // engine whine: carrier swept up, modulated by a faster sine (FM)
+      const car = c.createOscillator(); car.type = 'sawtooth';
+      car.frequency.setValueAtTime(60, t); car.frequency.exponentialRampToValueAtTime(900, R - 0.15);
+      const mod = c.createOscillator(); mod.frequency.setValueAtTime(30, t); mod.frequency.exponentialRampToValueAtTime(420, R - 0.15);
+      const mg = c.createGain(); mg.gain.setValueAtTime(20, t); mg.gain.exponentialRampToValueAtTime(500, R - 0.15);
+      mod.connect(mg).connect(car.frequency);
+      const lp = keep(filter('lowpass', 600, 4)); lp.frequency.setValueAtTime(400, t); lp.frequency.exponentialRampToValueAtTime(6000, R - 0.15);
+      const g = c.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.05, t + 0.8); g.gain.linearRampToValueAtTime(0.09, R - 0.2); g.gain.linearRampToValueAtTime(0, R);
+      car.connect(lp).connect(g).connect(bus); car.start(t); mod.start(t); car.stop(R + 0.05); mod.stop(R + 0.05);
+      // stretching space: band noise rushing up, then snapping
+      const bp = filter('bandpass', 300, 2); bp.frequency.setValueAtTime(200, t + 0.5); bp.frequency.exponentialRampToValueAtTime(8000, R - 0.05);
+      noise(t + 0.5, R + 0.05, [[t + 0.5, 0], [R - 0.3, 0.18], [R, 0]], [bp]);
+      // jump: sub drop + boom tail
+      const sub = osc('sine', 110, R, R + 2.5, [[R, 0], [R + 0.01, 0.45], [R + 2.4, 0.0005]]);
+      sub.frequency.setValueAtTime(110, R); sub.frequency.exponentialRampToValueAtTime(32, R + 1.2);
+      noise(R, R + 1.6, [[R, 0], [R + 0.01, 0.25], [R + 1.5, 0.0005]], [filter('lowpass', 500, 0.7)]);
+      // arrival ping (two clean sines a fifth apart)
+      osc('sine', 1568, R + 0.35, R + 2.2, [[R + 0.35, 0], [R + 0.36, 0.07], [R + 2.1, 0.0003]]);
+      osc('sine', 2349, R + 0.45, R + 2.2, [[R + 0.45, 0], [R + 0.46, 0.045], [R + 2.1, 0.0003]]);
+    },
+  },
+  // B) hologram scanner: a laser line sweeps with a ring-modulated buzz, rows of data ticks, a
+  //    "scan complete" double chirp and a soft power hum underneath
+  holo: {
+    wet: 0.35, gain: 1.9,
+    play({ c, t, R, dur, bus, osc, noise, filter, pan }) {
+      osc('triangle', 55, t, R + 0.6, [[t, 0], [t + 0.3, 0.12], [R, 0.12], [R + 0.5, 0]]);
+      // scan beams: three passes left-right, each a ring-modulated sweep
+      for (let i = 0; i < 3; i++) {
+        const t0 = t + 0.25 + i * (dur - 0.6) / 3, t1 = t0 + (dur - 0.8) / 3;
+        const o = c.createOscillator(); o.type = 'square'; o.frequency.setValueAtTime(320 + i * 160, t0); o.frequency.exponentialRampToValueAtTime(1300 + i * 400, t1);
+        const rm = c.createGain(); rm.gain.value = 0;
+        const m = c.createOscillator(); m.frequency.value = 73 + i * 11; m.connect(rm.gain);
+        const g = c.createGain(); g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.06, t0 + 0.05); g.gain.setValueAtTime(0.06, t1 - 0.05); g.gain.linearRampToValueAtTime(0, t1);
+        const p = c.createStereoPanner ? c.createStereoPanner() : null;
+        const lp = filter('lowpass', 2500, 2);
+        if (p) { p.pan.setValueAtTime(i % 2 ? 0.8 : -0.8, t0); p.pan.linearRampToValueAtTime(i % 2 ? -0.8 : 0.8, t1); o.connect(rm).connect(lp).connect(g).connect(p).connect(bus); }
+        else o.connect(rm).connect(lp).connect(g).connect(bus);
+        o.start(t0); m.start(t0); o.stop(t1 + 0.02); m.stop(t1 + 0.02);
+      }
+      // data ticks
+      for (let tt = t + 0.1; tt < R - 0.2; tt += 0.045 + Math.random() * 0.05) {
+        const out = pan(Math.random() * 1.4 - 0.7);
+        osc('square', [2093, 2637, 3136, 4186][(Math.random() * 4) | 0], tt, tt + 0.03, [[tt, 0], [tt + 0.002, 0.012], [tt + 0.025, 0.0002]], out);
+      }
+      // scan complete
+      osc('sine', 1760, R - 0.1, R + 0.15, [[R - 0.1, 0], [R - 0.09, 0.08], [R + 0.1, 0.0003]]);
+      osc('sine', 2637, R + 0.08, R + 0.9, [[R + 0.08, 0], [R + 0.09, 0.08], [R + 0.85, 0.0003]]);
+    },
+  },
+  // C) transport beam: a dense shimmering cluster with fast tremolo materialises the traveller,
+  //    combed noise sparkles through it, and it settles on a pure chord
+  teleport: {
+    wet: 0.7, gain: 2,
+    play({ c, t, R, bus, osc, noise, filter, keep }) {
+      const trem = keep(c.createGain()); trem.gain.value = 0.5; trem.connect(bus);
+      const lfo = c.createOscillator(); lfo.frequency.setValueAtTime(9, t); lfo.frequency.linearRampToValueAtTime(26, R);
+      const lg = c.createGain(); lg.gain.value = 0.5; lfo.connect(lg).connect(trem.gain); lfo.start(t); lfo.stop(R + 1.6);
+      const freqs = [880, 1108.7, 1318.5, 1661.2, 1760, 2217.5];
+      freqs.forEach((f, i) => {
+        const o = osc('sine', f * 0.5, t, R + 1.5, [[t, 0], [t + 1.2 + i * 0.1, 0.03], [R, 0.04], [R + 1.4, 0.0003]], trem);
+        o.frequency.exponentialRampToValueAtTime(f, R - 0.4);
+        o.detune.value = (i - 2.5) * 6;
+      });
+      // combed noise: short feedback delay makes a metallic hiss that rises in pitch
+      const d = keep(c.createDelay(0.05)); d.delayTime.setValueAtTime(0.004, t); d.delayTime.exponentialRampToValueAtTime(0.0006, R);
+      const fb = keep(c.createGain()); fb.gain.value = 0.85; d.connect(fb).connect(d);
+      const hp = filter('highpass', 2000, 0.7);
+      const nOut = keep(c.createGain()); nOut.gain.value = 1; d.connect(nOut).connect(bus);
+      noise(t + 0.2, R + 0.2, [[t + 0.2, 0], [t + 1, 0.025], [R - 0.2, 0.04], [R + 0.15, 0]], [hp], d);
+      // settle
+      for (const [f, v] of [[440, 0.06], [659.3, 0.045], [1108.7, 0.03]]) osc('sine', f, R, R + 2.4, [[R, 0], [R + 0.05, v], [R + 2.3, 0.0003]]);
+    },
+  },
+  // D) reactor start-up: relays clunk on, a turbine spins up with rising harmonics, an alarm-like
+  //    two-tone pulses twice, then everything locks in with a heavy hit and a stable hum
+  reactor: {
+    wet: 0.4,
+    play({ c, t, R, dur, bus, osc, noise, filter }) {
+      for (const tt of [t + 0.05, t + 0.35, t + 0.6]) {
+        noise(tt, tt + 0.12, [[tt, 0], [tt + 0.003, 0.35], [tt + 0.1, 0.0005]], [filter('bandpass', 900, 3)]);
+        osc('sine', 70, tt, tt + 0.15, [[tt, 0], [tt + 0.005, 0.3], [tt + 0.14, 0.0005]]);
+      }
+      for (const [mul, v] of [[1, 0.07], [2, 0.04], [3, 0.03], [5, 0.015]]) {
+        const o = osc('sawtooth', 30 * mul, t + 0.6, R + 0.1, [[t + 0.6, 0], [R - 0.3, v], [R + 0.05, 0]], bus);
+        o.frequency.exponentialRampToValueAtTime(110 * mul, R - 0.1);
+      }
+      const lp = filter('lowpass', 300, 6); lp.frequency.setValueAtTime(200, t + 0.6); lp.frequency.exponentialRampToValueAtTime(4000, R);
+      noise(t + 0.6, R, [[t + 0.6, 0], [R - 0.2, 0.1], [R, 0]], [lp]);
+      const a0 = t + dur * 0.45;
+      for (let k = 0; k < 2; k++) {
+        osc('square', 660, a0 + k * 0.5, a0 + k * 0.5 + 0.22, [[a0 + k * 0.5, 0], [a0 + k * 0.5 + 0.01, 0.025], [a0 + k * 0.5 + 0.21, 0]], bus);
+        osc('square', 880, a0 + k * 0.5 + 0.22, a0 + k * 0.5 + 0.45, [[a0 + k * 0.5 + 0.22, 0], [a0 + k * 0.5 + 0.23, 0.025], [a0 + k * 0.5 + 0.44, 0]], bus);
+      }
+      osc('sine', 55, R, R + 2.2, [[R, 0], [R + 0.01, 0.5], [R + 2.1, 0.0005]]);
+      noise(R, R + 1, [[R, 0], [R + 0.005, 0.3], [R + 0.9, 0.0005]], [filter('lowpass', 1200, 0.7)]);
+      osc('triangle', 110, R, R + 1.8, [[R, 0], [R + 0.2, 0.06], [R + 1.7, 0]]);
+    },
+  },
+  // E) digital reconstruction: bit-crushed stutters and random grains assemble, a tape-stop glitch,
+  //    then a clean, crisp synth tone as the world snaps into place
+  glitch: {
+    wet: 0.3,
+    play({ c, t, R, bus, osc, noise, filter, keep, pan }) {
+      const crush = keep(c.createWaveShaper());
+      const curve = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; curve[i] = Math.round(x * 6) / 6; }
+      crush.curve = curve;
+      // quiet signals would round to silence: drive the crusher hot, then bring the level back down
+      const post = keep(c.createGain()); post.gain.value = 0.4; crush.connect(post).connect(bus);
+      const drive = keep(c.createGain()); drive.gain.value = 7; drive.connect(crush);
+      // stutters: a repeating short blip whose rate and pitch jump around
+      let tt = t + 0.05;
+      while (tt < R - 0.35) {
+        const rate = [0.03, 0.045, 0.06, 0.09][(Math.random() * 4) | 0], n = 2 + ((Math.random() * 5) | 0);
+        const f = [220, 330, 440, 660, 880, 1320][(Math.random() * 6) | 0];
+        const out = pan(Math.random() * 1.6 - 0.8, drive);
+        for (let k = 0; k < n && tt < R - 0.35; k++, tt += rate) osc(Math.random() < 0.5 ? 'square' : 'sawtooth', f, tt, tt + rate, [[tt, 0], [tt + 0.002, 0.06], [tt + rate * 0.8, 0.0005]], out);
+        tt += 0.03 + Math.random() * 0.12;
+      }
+      noise(t, R - 0.3, [[t, 0], [t + 0.2, 0.05], [R - 0.4, 0.04], [R - 0.3, 0]], [filter('bandpass', 3000, 0.8)], drive);
+      // tape stop
+      const ts = osc('sawtooth', 600, R - 0.35, R, [[R - 0.35, 0], [R - 0.34, 0.08], [R - 0.02, 0.02], [R, 0]], drive);
+      ts.frequency.exponentialRampToValueAtTime(40, R);
+      // clean snap-in
+      for (const [f, v] of [[523.25, 0.08], [783.99, 0.05], [1046.5, 0.04]]) {
+        const lp = filter('lowpass', 6000, 1); lp.connect(bus);
+        osc('sawtooth', f, R, R + 1.6, [[R, 0], [R + 0.005, v], [R + 1.5, 0.0003]], lp);
+      }
+      osc('sine', 65.4, R, R + 1.4, [[R, 0], [R + 0.01, 0.35], [R + 1.3, 0.0005]]);
+    },
+  },
+};

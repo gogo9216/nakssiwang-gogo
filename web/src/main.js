@@ -18,7 +18,7 @@ import { LegendFX } from './legendfx.js';
 import { BAITS, baitById, favoriteBait } from './bait.js';
 import { BaitRig, BaitCloseup } from './baitmodel.js';
 import { STATS, STAT_MAX, MAX_LEVEL, xpToNext, catchXP, levelReq, defaultChar, addXP } from './rpg.js';
-import { Sound } from './audio.js';
+import { Sound, SIM_STYLES } from './audio.js';
 import { SimReveal } from './simfx.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
@@ -234,7 +234,7 @@ function placeProps() {
 const HOME_XZ = { x: CAMERA_POS.x, z: CAMERA_POS.z };
 function applySpot(id) {
   const wp = save.walkPos && save.walkPos[save.loc];
-  if (id === 'free' && wp && walkGround(wp.x, wp.z) !== null) {
+  if (WALK_ENABLED && id === 'free' && wp && walkGround(wp.x, wp.z) !== null) {
     SPOT = freeSpot(wp.x, wp.z, wp.yaw);
     CAMERA_POS.set(wp.x, SPOT.ground + EYE, wp.z);
     save.spot[save.loc] = 'free';
@@ -294,8 +294,10 @@ function waterAhead(yaw) {
   }
   return false;
 }
+// walking around freely is switched off: the angler moves only between the fixed fishing points
+const WALK_ENABLED = false;
 function startWalk() {
-  if (G.state !== 'ready') return;
+  if (!WALK_ENABLED || G.state !== 'ready') return;
   if (SPOT.def.kind === 'boat' || SPOT.def.kind === 'ice') { toast('여기서는 걸을 수 없어요 · 📍로 물가로 돌아가세요', 2, 'bad'); return; }
   if (!SPOT.free) SPOT = freeSpot(CAMERA_POS.x, CAMERA_POS.z, SPOT.yaw);
   walk.speed = 0;
@@ -407,6 +409,7 @@ function applySettings() {
   Haptics.enabled = s.vib;
   Haptics.strength = s.vibStrength;
   sound.setEnabled(s.sound);
+  sound.simStyle = s.simSound || 'mystic';
   input.useSensors = s.sensors;
   input.sensitivity = s.sens;
   // the phone's motion sensors only run while motion controls are on
@@ -707,8 +710,8 @@ function trackDry(dt) {
   if (G.dryT < G.dryNext) return;
   G.dryNext = G.dryT + 90;
   const quiet = spotHeatNow().mood < 0.85;
-  toast(quiet ? '🌫️ 오늘은 이 자리 물고기가 영 예민하네요…\n📍 다른 포인트로 옮기거나 걸어서 자리를 바꿔 보세요'
-    : '🎣 입질이 뜸하네요…\n📍 포인트를 옮기거나 걸어서 자리를 바꿔 보세요', 4.5, 'tip');
+  toast(quiet ? '🌫️ 오늘은 이 자리 물고기가 영 예민하네요…\n📍 다른 포인트로 자리를 옮겨 보세요'
+    : '🎣 입질이 뜸하네요…\n📍 다른 포인트로 자리를 옮겨 보세요', 4.5, 'tip');
   const b = $('btnSpot');
   b.classList.remove('nudge'); void b.offsetWidth; b.classList.add('nudge');
   clearTimeout(G.nudgeTO); G.nudgeTO = setTimeout(() => b.classList.remove('nudge'), 8000);
@@ -3647,6 +3650,7 @@ function renderSettings() {
   $('setSound').checked = s.sound;
   $('setSensors').checked = s.sensors;
   $('setSaver').checked = !!s.saver;
+  $('setSimSound').value = s.simSound || 'mystic';
   $('setSens').value = s.sens;
   $('setQuality').value = QNAME;
   const on = sensorsOn();
@@ -3657,6 +3661,9 @@ $('setVibStr').addEventListener('input', (e) => { save.settings.vibStrength = +e
 $('setVibStr').addEventListener('change', () => { persist(); Haptics.buzz(120, 255); });
 $('setSound').addEventListener('change', (e) => { save.settings.sound = e.target.checked; applySettings(); persist(); });
 $('setSensors').addEventListener('change', (e) => { save.settings.sensors = e.target.checked; applySettings(); persist(); renderSettings(); });
+$('setSimSound').innerHTML = SIM_STYLES.map((x) => `<option value="${x.id}">${x.name}</option>`).join('');
+$('setSimSound').addEventListener('change', (e) => { save.settings.simSound = e.target.value; applySettings(); persist(); sound.init(); sound.simArrive(3.4); });
+$('simPreview').addEventListener('click', () => { sound.init(); sound.simArrive(3.4); });
 $('setSaver').addEventListener('change', (e) => { save.settings.saver = e.target.checked; applySettings(); applyPixelRatio(); persist(); toast(e.target.checked ? '🔋 배터리 절약: 30fps' : '⚡ 부드럽게: 최대 60fps', 1.6); });
 $('setSens').addEventListener('input', (e) => { save.settings.sens = +e.target.value; applySettings(); persist(); });
 $('setQuality').addEventListener('change', (e) => {
