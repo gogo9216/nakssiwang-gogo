@@ -25,7 +25,7 @@ import { Fireworks } from './fireworks.js';
 import { WEATHERS, weatherAt, wxSlot, WX_SLOT_MS } from './weather.js';
 import { TRADE_BAITS, SELL_RATE, TICKS_PER_DAY, tickIndex, tickLabel, msToNextTick, priceOn, sellValue, eventOn, history, changePct, rumor } from './market.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
-import { yachtFloor, yachtDeckY, YACHT_STATIONS, DECK as YACHT_DECK } from './yacht.js';
+import { yachtFloor, inShower, yachtDeckY, YACHT_STATIONS, DECK as YACHT_DECK } from './yacht.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
 const $ = (id) => document.getElementById(id);
@@ -331,6 +331,36 @@ function getUp() {
   setState('walk');
   Haptics.tick();
 }
+// ----------------------------------------------------------- the yacht's shower
+const FRESH_MS = 15 * 60 * 1000;
+const FRESH_BITE = 0.8;
+const fresh = () => save.fresh > Date.now();
+const shower = { on: false };
+function atShower() {
+  if (G.state !== 'walk' || !onYacht() || !world.yachtSpot) return false;
+  const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
+  return inShower(lx, lz);
+}
+function takeShower() {
+  if (!atShower() || shower.on) return;
+  shower.on = true;
+  for (const k in walk.keys) walk.keys[k] = 0;
+  walk.speed = 0;
+  world.yachtSpot.prop.userData.shower(true);
+  document.body.classList.add('showering');
+  look.tPitch = 0.6; // look up into the rain head
+  sound.shower(6);
+  Haptics.pattern([[12, 40], [12, 40], [12, 40], [12, 40], [12, 0]]);
+  setTimeout(() => { look.tPitch = -0.05; }, 2600);
+  setTimeout(() => {
+    world.yachtSpot?.prop.userData.shower(false);
+    document.body.classList.remove('showering');
+    shower.on = false;
+    save.fresh = Date.now() + FRESH_MS;
+    persist();
+    toast(`🚿 상쾌해졌어요! ${FRESH_MS / 60000}분 동안 입질이 더 빨리 와요`, 3, 'good');
+  }, 6000);
+}
 function sleepNow() {
   if (G.state !== 'bed' || bed.sleeping) return;
   bed.sleeping = true;
@@ -488,6 +518,7 @@ function bump() {
 }
 function updateWalk(dt) {
   const K = walk.keys;
+  if (shower.on) for (const k in K) K[k] = 0; // stand still under the water
   const turn = (K.tr - K.tl);
   if (turn) look.tYaw -= turn * 1.3 * dt;
   foldLook();
@@ -535,6 +566,7 @@ function updateWalk(dt) {
   SPOT.pos.copy(CAMERA_POS);
   SPOT.base.set(CAMERA_POS.x, SPOT.ground, CAMERA_POS.z);
   document.body.classList.toggle('nearBed', nearBed());
+  document.body.classList.toggle('atShower', atShower());
   walk.defT -= dt;
   if (walk.defT <= 0 && !onYacht()) {
     walk.defT = 0.3;
@@ -860,7 +892,7 @@ function biteWait() {
   let w = r < 0.22 ? rand(3, 7) : r < 0.8 ? rand(7, 17) : rand(17, 36);
   const h = spotHeatNow();
   w *= (1 + 0.3 * h.pressure) / h.mood;
-  return w * curBait().speed * ((G.wx && G.wx.bite) || 1) / (1 + 0.03 * STE('sen'));
+  return w * curBait().speed * ((G.wx && G.wx.bite) || 1) * (fresh() ? FRESH_BITE : 1) / (1 + 0.03 * STE('sen'));
 }
 /** time without a bite at this spot; past a minute or so the game suggests moving */
 function trackDry(dt) {
@@ -1226,7 +1258,9 @@ function update(dt) {
       cam.tPitch = -0.06;
       G.rodElevT = 0.55;
       updateWalk(dt);
-      if (nearBed()) prompt(`🛏️ 침대 옆이에요 · <b>🛏️ 침대에 눕기</b>를 눌러 누워 보세요<br><small>누워서 <b>😴 잠자기</b>를 하면 개운해져서 한동안 경험치가 더 올라요</small>`);
+      if (shower.on) prompt(`🚿 쏴아아… 따뜻한 물줄기가 쏟아져요`);
+      else if (atShower()) prompt(`🚿 샤워실이에요 · <b>🚿 샤워하기</b>를 눌러 보세요<br><small>씻고 나면 ${FRESH_MS / 60000}분 동안 입질이 더 빨리 와요</small>`);
+      else if (nearBed()) prompt(`🛏️ 침대 옆이에요 · <b>🛏️ 침대에 눕기</b>를 눌러 누워 보세요<br><small>누워서 <b>😴 잠자기</b>를 하면 개운해져서 한동안 경험치가 더 올라요</small>`);
       else if (onYacht()) prompt(`🛥️ <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>뒤쪽 유리문으로 선실·침실 · 옆 통로로 뱃머리 선베드 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
       else prompt(`🚶 <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>계속 누르면 뛰어요 · 물가에서 발밑을 내려다보면 물에 비친 내 모습 · 마음에 드는 곳에서 <b>여기서 낚시</b></small>`);
       break;
@@ -1819,6 +1853,7 @@ window.addEventListener('keyup', (e) => {
   if (k) walk.keys[k] = 0;
 });
 $('btnWalk').addEventListener('click', () => startWalk());
+$('btnShower').addEventListener('click', () => takeShower());
 $('btnBed').addEventListener('click', () => { if (G.state === 'bed') getUp(); else lieDown(); });
 for (const b of document.querySelectorAll('#walkPad [data-k]')) {
   const k = b.dataset.k;
@@ -4870,7 +4905,7 @@ requestAnimationFrame(frame);
 let pickSpeciesOverride = null;
 window.__debug = {
   toast,
-  yacht: () => buyYacht(true), goYacht: () => goYacht(), lieDown: () => lieDown(), getUp: () => getUp(), sleepNow: () => sleepNow(), bed,
+  yacht: () => buyYacht(true), goYacht: () => goYacht(), takeShower: () => takeShower(), shower, lieDown: () => lieDown(), getUp: () => getUp(), sleepNow: () => sleepNow(), bed,
   yachtLocal: (x, z) => yachtLocal(x, z), yachtWorld: (x, z) => yachtWorld(x, z), CAMERA_POS,
   setWeather: (id) => { save.wxForce = id || null; refreshWeather(false); }, wx: () => G.wx,
   missionEv: (e, d) => missionEv(e, d),

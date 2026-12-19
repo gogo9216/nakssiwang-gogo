@@ -246,6 +246,26 @@ export class Sound {
     this.plop(0.6);
   }
 
+  /** running shower: filtered noise hiss with a gentle swell, fading in and out */
+  shower(dur = 6) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const src = this._noiseSrc();
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 900;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 7000;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.22, t + 0.6);
+    g.gain.setValueAtTime(0.22, t + dur - 1);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(hp).connect(lp).connect(g).connect(this.master);
+    src.start(t, Math.random()); src.stop(t + dur + 0.1);
+    // drips splashing on the grate
+    for (let i = 0; i < 18; i++) setTimeout(() => this.click(0.025, 1800 + Math.random() * 2200), Math.random() * (dur - 0.8) * 1000);
+  }
+
   /** footstep: 'wood' knock on planks, soft crunch on earth/snow/stone, small slosh in shallow water */
   step(kind = 'earth') {
     if (!this.ctx) return;

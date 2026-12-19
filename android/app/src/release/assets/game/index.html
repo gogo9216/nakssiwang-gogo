@@ -701,6 +701,11 @@
   body[data-state="ready"] #btnWalk { display: none; } /* walking is switched off */
   #btnBed { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(230,200,120,.6); background: linear-gradient(135deg, rgba(60,40,90,.8), rgba(25,30,70,.8)); }
   body.nearBed[data-state="walk"] #btnBed { display: block; }
+  #btnShower { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(160,220,255,.7); background: linear-gradient(135deg, rgba(40,110,160,.8), rgba(20,50,90,.8)); }
+  body.atShower[data-state="walk"] #btnShower { display: block; }
+  body.showering #btnShower, body.showering #walkPad, body.showering #actionBtn { opacity: .25; pointer-events: none; }
+  #steamFx { position: fixed; inset: 0; z-index: 4; pointer-events: none; opacity: 0; transition: opacity 2.2s ease; background: radial-gradient(ellipse at 50% 45%, rgba(255,255,255,0) 30%, rgba(235,242,248,.42) 85%); }
+  body.showering #steamFx { opacity: 1; }
   body.nearBed[data-state="walk"] #btnBed::before { content: '🛏️ 침대에 눕기'; }
   body[data-state="bed"] #btnBed { display: block; bottom: max(22px, env(safe-area-inset-bottom)); }
   body[data-state="bed"] #btnBed::before { content: '🚶 일어나기'; }
@@ -963,6 +968,8 @@
 <button id="btnRecenter" class="glass">🎯 정면 보기</button>
 <button id="btnWalk" class="glass">🚶 걷기</button>
 <button id="btnBed" class="glass"></button>
+<button id="btnShower" class="glass">🚿 샤워하기</button>
+<div id="steamFx"></div>
 <div id="sleepFx"><div class="zzz"><span>Z</span><span>z</span><span>z</span></div><div class="sleepTxt">파도 소리를 들으며 꿈나라로…</div></div>
 <div id="walkPad">
   <button data-k="tl" class="glass">↺</button><button data-k="f" class="glass">▲</button><button data-k="tr" class="glass">↻</button>

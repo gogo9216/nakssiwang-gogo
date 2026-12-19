@@ -8,6 +8,10 @@ const ROOF = DECK + 2.15;
 const BOW = -9.4, STERN = 8.6;
 const CAB = { x: 1.6, z0: -4.2, z1: 3.6 };
 const PART_Z = -0.7; // wall between the bedroom (forward) and the salon (aft)
+// shower room in the salon's starboard forward corner, door on its inboard wall
+export const BATH = { x0: 0.6, x1: CAB.x, z0: PART_Z, z1: 1.25, door0: 0.3, door1: 1.0 };
+/** standing under the rain shower (local frame) */
+export function inShower(x, z) { return x > 0.8 && x < 1.4 && z > -0.5 && z < 0.22; }
 
 /** deck height at local z: flat aft, sweeping up toward the bow (sheer) */
 export function yachtDeckY(z) { return DECK + 0.45 * Math.max(0, (-z - 4.6) / 4.8) ** 2; }
@@ -29,7 +33,8 @@ const BLOCKS = [
   [0.92, 1.4, -4.2, -3.55],
   [-1.6, -1.05, -0.1, 3.0],    // salon sofa
   [-0.85, -0.38, 0.7, 2.2],    // coffee table
-  [1.05, 1.6, -0.6, 1.8],      // galley counter
+  [1.05, 1.6, 1.45, 3.3],      // galley counter
+  [1.25, 1.6, 0.45, 1.25],     // shower room vanity
   [-2.4, -1.62, 4.6, 7.3],     // cockpit sofa
   [-1.45, -0.75, 4.9, 6.6],    // cockpit table
 ];
@@ -48,6 +53,9 @@ export function yachtFloor(x, z) {
       if (Math.abs(z - CAB.z0) < w) return null;
       if (Math.abs(z - CAB.z1) < w && ax > 0.6 - m) return null;
       if (Math.abs(z - PART_Z) < w && ax > 0.45 - m) return null;
+      // shower room: inboard wall with its door, and its aft wall
+      if (x > 0 && Math.abs(x - BATH.x0) < w && z > BATH.z0 && z < BATH.z1 + w && !(z > BATH.door0 + m && z < BATH.door1 - m)) return null;
+      if (x > BATH.x0 - w && Math.abs(z - BATH.z1) < w) return null;
     }
   }
   for (const [x0, x1, z0, z1] of BLOCKS) if (x > x0 - m && x < x1 + m && z > z0 - m && z < z1 + m) return null;
@@ -539,13 +547,13 @@ export function buildYacht() {
       add(f);
     }
     // galley counter with a marble top, sink and two stools
-    add(box(M.walnut, 0.55, 0.88, 2.4, 1.32, DECK + 0.44, 0.6));
-    add(box(M.marble, 0.6, 0.04, 2.45, 1.31, DECK + 0.9, 0.6));
-    add(box(M.chrome, 0.32, 0.01, 0.4, 1.32, DECK + 0.925, 0.2));
+    add(box(M.walnut, 0.55, 0.88, 1.85, 1.32, DECK + 0.44, 2.375));
+    add(box(M.marble, 0.6, 0.04, 1.9, 1.31, DECK + 0.9, 2.375));
+    add(box(M.chrome, 0.32, 0.01, 0.4, 1.32, DECK + 0.925, 1.85));
     const tap = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.012, 6, 12, Math.PI), M.chrome);
-    tap.position.set(1.48, DECK + 1.0, 0.2); tap.rotation.y = Math.PI / 2;
+    tap.position.set(1.48, DECK + 1.0, 1.85); tap.rotation.y = Math.PI / 2;
     add(tap);
-    for (const [k, z] of [[0, 1.05], [1, 1.35]]) {
+    for (const [k, z] of [[0, 2.75], [1, 3.0]]) {
       const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.28, 10), new THREE.MeshStandardMaterial({ color: k ? '#2a4a24' : '#5a1220', roughness: 0.15, metalness: 0.2 }));
       bottle.position.set(1.42, DECK + 1.06, z);
       add(bottle);
@@ -553,6 +561,7 @@ export function buildYacht() {
     // a TV on the partition, facing aft
     add(box(M.black, 1.0, 0.58, 0.04, -1.0, DECK + 1.45, PART_Z + 0.07));
   }
+  buildShowerRoom(G, M, add);
   // down lights in the ceiling (cabin and cockpit)
   for (const [x, z] of [[0, -3], [0, -1.6], [-0.7, 0.4], [0.7, 0.4], [-0.7, 2.4], [0.7, 2.4], [-1.1, 4.6], [1.1, 4.6], [-1.1, 6.0], [1.1, 6.0]]) {
     const d = new THREE.Mesh(new THREE.CircleGeometry(0.07, 16), M.led);
@@ -616,8 +625,131 @@ export function buildYacht() {
     for (const st of strips) st.visible = night > 0.2;
     if (G.userData.radar) G.userData.radar.rotation.y = t * 1.6;
     if (G.userData.flag) G.userData.flag.rotation.y = Math.PI / 2 + Math.sin(t * 2.3) * 0.18;
+    G.userData.showerTick(t);
   };
   return G;
+}
+
+// ------------------------------------------------------------------ shower room
+function marbleTexture() {
+  const r = rand(23);
+  const t = canvasTex(512, 512, (g, W, H) => {
+    g.fillStyle = '#f1efea'; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(200,195,188,${r() * 0.12})`; g.fillRect(r() * W, r() * H, 6 + r() * 20, 6 + r() * 20); }
+    for (let i = 0; i < 14; i++) {
+      g.strokeStyle = `rgba(105,100,110,${0.35 + r() * 0.4})`;
+      g.lineWidth = 0.6 + r() * 1.8;
+      let x = r() * W, y = r() * H;
+      g.beginPath(); g.moveTo(x, y);
+      for (let k = 0; k < 8; k++) { x += (r() - 0.3) * 90; y += (r() - 0.5) * 90; g.lineTo(x, y); }
+      g.stroke();
+    }
+    g.fillStyle = 'rgba(140,134,128,.95)'; // grout between the large tiles
+    for (let k = 0; k <= 2; k++) { g.fillRect(k * W / 2 - 1, 0, 3, H); g.fillRect(0, k * H / 2 - 1, W, 3); }
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+function buildShowerRoom(G, M, add) {
+  const B = BATH, D = DECK, top = DECK + 2.15 - 0.02, h = top - D;
+  const tile = new THREE.MeshStandardMaterial({ map: marbleTexture(), color: '#bdb8af', roughness: 0.22, metalness: 0.05 });
+  const zc = (B.z0 + B.z1) / 2, zl = B.z1 - B.z0, xc = (B.x0 + B.x1) / 2, xl = B.x1 - B.x0;
+  // inboard wall: walnut outside, marble inside, with the doorway
+  const seg = (za, zb) => {
+    add(box(M.walnut, 0.05, h, zb - za, B.x0 - 0.025, D + h / 2, (za + zb) / 2));
+    add(box(tile, 0.02, h, zb - za, B.x0 + 0.01, D + h / 2, (za + zb) / 2));
+  };
+  seg(B.z0, B.door0); seg(B.door1, B.z1);
+  add(box(M.walnut, 0.06, h - 2.0, B.door1 - B.door0, B.x0 - 0.02, top - (h - 2.0) / 2, (B.door0 + B.door1) / 2));
+  add(box(M.chrome, 0.07, 0.02, B.door1 - B.door0, B.x0, D + 2.0, (B.door0 + B.door1) / 2));
+  // aft wall, partition lining, and frosted glass over the cabin window for privacy
+  add(box(M.walnut, xl, h, 0.05, xc, D + h / 2, B.z1 + 0.025));
+  add(box(tile, xl - 0.04, h, 0.02, xc, D + h / 2, B.z1 - 0.01));
+  add(box(tile, xl - 0.04, h, 0.02, xc, D + h / 2, B.z0 + 0.05));
+  add(box(tile, 0.02, h, zl - 0.1, B.x1 - 0.06, D + h / 2, zc));
+  const frost = new THREE.MeshPhysicalMaterial({ color: '#eef3f6', roughness: 0.55, transmission: 0, transparent: true, opacity: 0.85 });
+  add(box(frost, 0.02, 1.0, zl - 0.1, B.x1 - 0.075, D + 1.45, zc));
+  // floor: stone with a teak grate in the shower
+  add(box(tile, xl - 0.04, 0.02, zl - 0.06, xc, D + 0.012, zc));
+  for (let i = 0; i < 7; i++) add(box(M.teak, 0.06, 0.03, 0.8, 0.86 + i * 0.1, D + 0.03, -0.25));
+  // glass screen between the shower and the vanity, chrome rail on top
+  const glass = box(M.glass, xl - 0.55, 1.9, 0.015, (B.x0 + 0.55 + B.x1) / 2 - 0.02, D + 0.97, 0.27);
+  glass.renderOrder = 2;
+  add(glass);
+  add(box(M.chrome, xl - 0.55, 0.02, 0.025, (B.x0 + 0.55 + B.x1) / 2 - 0.02, D + 1.93, 0.27));
+  // rain shower head on an arm from the hull side, mixer and hand shower
+  const headY = top - 0.28, headX = 1.1, headZ = -0.22;
+  const head = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.025, 28), M.chrome);
+  head.position.set(headX, headY, headZ);
+  add(head);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, B.x1 - headX - 0.06, 8), M.chrome);
+  arm.rotation.z = Math.PI / 2;
+  arm.position.set((headX + B.x1 - 0.06) / 2, headY + 0.03, headZ);
+  add(arm);
+  add(box(M.chrome, 0.04, 0.16, 0.16, B.x1 - 0.09, D + 1.1, -0.35));
+  const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.05, 14), M.chrome);
+  knob.rotation.z = Math.PI / 2; knob.position.set(B.x1 - 0.13, D + 1.1, -0.35);
+  add(knob);
+  const hand = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.03, 0.24, 10), M.chrome);
+  hand.position.set(B.x1 - 0.1, D + 1.4, -0.08);
+  add(hand);
+  // niche shelf with bottles
+  add(box(M.walnut, 0.12, 0.02, 0.4, B.x1 - 0.12, D + 1.25, -0.5));
+  for (const [i, c] of [['0', '#e8e2d4'], ['1', '#2c3e5c'], ['2', '#c9a24a']]) {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.17, 10), new THREE.MeshStandardMaterial({ color: c, roughness: 0.3 }));
+    b.position.set(B.x1 - 0.12, D + 1.345, -0.62 + +i * 0.11);
+    add(b);
+  }
+  // vanity: walnut cabinet, marble top, vessel basin, tall tap, backlit mirror, towels
+  add(box(M.walnut, 0.33, 0.78, 0.75, 1.42, D + 0.39, 0.83));
+  add(box(M.marble, 0.36, 0.035, 0.78, 1.415, D + 0.8, 0.83));
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.09, 0.12, 24, 1, true), M.marble);
+  bowl.material = new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.1, clearcoat: 1, side: THREE.DoubleSide });
+  bowl.position.set(1.4, D + 0.88, 0.8);
+  add(bowl);
+  const spout = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.01, 6, 12, Math.PI), M.chrome);
+  spout.position.set(1.52, D + 0.95, 0.8); spout.rotation.y = Math.PI / 2;
+  add(spout);
+  const mirror = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.8), new THREE.MeshStandardMaterial({ color: '#d8e0e6', metalness: 1, roughness: 0.03 }));
+  mirror.position.set(B.x1 - 0.085, D + 1.5, 0.83); mirror.rotation.y = -Math.PI / 2;
+  add(mirror);
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.86), M.led);
+  glow.position.set(B.x1 - 0.08, D + 1.5, 0.83); glow.rotation.y = -Math.PI / 2;
+  add(glow);
+  const towel = new THREE.MeshStandardMaterial({ color: '#f6f3ec', roughness: 1 });
+  add(box(towel, 0.05, 0.5, 0.36, B.x0 + 0.05, D + 1.25, 0.15));
+  add(box(M.navy, 0.055, 0.08, 0.36, B.x0 + 0.05, D + 1.1, 0.15));
+  add(box(M.chrome, 0.03, 0.03, 0.42, B.x0 + 0.06, D + 1.5, 0.15));
+  const rolled = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.3, 12), towel);
+  rolled.rotation.z = Math.PI / 2; rolled.position.set(1.42, D + 0.88, 1.08);
+  add(rolled);
+
+  // running water: drops falling from the rain head, only while showering
+  const N = 260, pos = new Float32Array(N * 6), seed = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 0.14;
+    seed[i * 3] = headX + Math.cos(a) * r; seed[i * 3 + 1] = Math.random(); seed[i * 3 + 2] = headZ + Math.sin(a) * r;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const water = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#5f9fd6', transparent: true, opacity: 0.8, depthWrite: false }));
+  water.visible = false;
+  water.frustumCulled = false;
+  add(water);
+  const fall = headY - D - 0.05;
+  let on = false;
+  G.userData.shower = (v) => { on = v; water.visible = v; };
+  G.userData.showerTick = (t) => {
+    if (!on) return;
+    for (let i = 0; i < N; i++) {
+      const u = (seed[i * 3 + 1] + t * 1.6) % 1; // 0 at the head .. 1 at the floor
+      const spread = 1 + u * 0.35;
+      const x = headX + (seed[i * 3] - headX) * spread, z = headZ + (seed[i * 3 + 2] - headZ) * spread, y = headY - 0.02 - u * fall;
+      pos[i * 6] = x; pos[i * 6 + 1] = y; pos[i * 6 + 2] = z;
+      pos[i * 6 + 3] = x; pos[i * 6 + 4] = Math.min(headY - 0.02, y + 0.14); pos[i * 6 + 5] = z;
+    }
+    g.attributes.position.needsUpdate = true;
+  };
 }
 
 // stations the angler fishes from, in the local frame: [x, z, facing (local direction)]
