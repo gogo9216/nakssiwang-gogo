@@ -159,6 +159,13 @@ document.body.classList.add(DEV ? 'devBuild' : 'releaseBuild');
 }
 /** bait on the hook now; a bait that ran out falls back to the endless worm */
 function curBait() { return baitById(save.bait); }
+/** most pieces of one bait that can be held (v6.6) */
+const BAIT_MAX = 5000;
+// saves from before the cap keep at most the cap (and the matching share of what they paid)
+for (const b of BAITS) {
+  const n = save.baits[b.id] || 0;
+  if (n > BAIT_MAX) { if (save.baitCost && save.baitCost[b.id]) save.baitCost[b.id] *= BAIT_MAX / n; save.baits[b.id] = BAIT_MAX; }
+}
 function baitLeft(b) { return b.pack === Infinity || b.reusable ? Infinity : (save.baits[b.id] || 0); }
 function baitOwned(b) { return b.id === 'worm' || (b.reusable ? save.baits[b.id] > 0 : (save.baits[b.id] || 0) > 0); }
 let wiping = false;
@@ -3272,7 +3279,10 @@ const MK_RANGES = [[1, '1일'], [7, '7일'], [30, '30일']];
 const fmtWait = (ms) => { const m = Math.ceil(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`; };
 const mkHeld = (b) => save.baits[b.id] || 0;
 const mkLot = (b) => (b.reusable ? 1 : b.pack);
+/** how many more lots (packs) fit under the cap */
+const mkRoom = (b) => Math.max(0, Math.floor((BAIT_MAX - mkHeld(b)) / mkLot(b)));
 function mkBuyLots(b, lots) {
+  if (lots > mkRoom(b)) { toast(`${b.icon} ${b.name}은(는) 최대 ${BAIT_MAX.toLocaleString()}개까지 가질 수 있어요`, 2, 'bad'); return false; }
   const cost = priceOn(b, mkTick()) * lots;
   if (save.coins < cost) return false;
   save.coins -= cost;
@@ -3350,6 +3360,7 @@ function renderMarket() {
   const avgLot = held ? (save.baitCost[sel.id] || 0) / held * lot : 0;
   const pr = priceOn(sel, d), ch = changePct(sel, d), ev = eventOn(sel, d);
   const sv = sellValue(sel, d, held), basis = save.baitCost[sel.id] || 0;
+  const room = mkRoom(sel);
   body.innerHTML = `
     <div class="mkTop">
       <div class="mkDate">🕓 ${tickLabel(d)} 시세 <small>4시간마다 바뀌어요 (0·4·8·12·16·20시) · 다음 변동까지 <b id="mkWait">${fmtWait(msToNextTick())}</b></small></div>
@@ -3362,10 +3373,10 @@ function renderMarket() {
           <div class="mkPrice"><b>${pr.toLocaleString()}</b><em class="${ch >= 0 ? 'up' : 'dn'}">${ch >= 0 ? '▲' : '▼'} ${Math.abs(ch).toFixed(1)}%</em>${ev ? `<span class="mkEv ${ev > 0 ? 'up' : 'dn'}">${ev > 0 ? '🔥 품귀!' : '🧊 풍어 · 재고 넘침'}</span>` : ''}</div></div>
         <div class="mkRange">${MK_RANGES.map(([r, t]) => `<button data-r="${r}" class="${r === mkRange ? 'on' : ''}">${t}</button>`).join('')}<small class="mkVs">▲▼ 직전 시세 대비</small></div>
         ${chartSVG(sel, h, avgLot)}
-        <div class="mkHold">${held ? `보유 <b>${held}${sel.reusable ? '개' : '개'}</b> (${(held / lot).toFixed(held % lot ? 1 : 0)}${sel.reusable ? '개' : '팩'}) · 평균 단가 ${Math.round(avgLot).toLocaleString()} · 지금 팔면 <b>💰 ${sv.toLocaleString()}</b> <em class="${sv - basis >= 0 ? 'up' : 'dn'}">${sv - basis >= 0 ? '+' : ''}${Math.round(sv - basis).toLocaleString()}</em>` : '보유하고 있지 않아요'}</div>
+        <div class="mkHold">${held ? `보유 <b>${held.toLocaleString()}개</b> <small class="mkCap ${room < 1 ? 'full' : ''}">/ ${BAIT_MAX.toLocaleString()}</small> (${(held / lot).toFixed(held % lot ? 1 : 0)}${sel.reusable ? '개' : '팩'}) · 평균 단가 ${Math.round(avgLot).toLocaleString()} · 지금 팔면 <b>💰 ${sv.toLocaleString()}</b> <em class="${sv - basis >= 0 ? 'up' : 'dn'}">${sv - basis >= 0 ? '+' : ''}${Math.round(sv - basis).toLocaleString()}</em>` : '보유하고 있지 않아요'}</div>
         <div class="mkBtns">
-          <button class="mkBuy" data-n="1" ${save.coins < pr ? 'disabled' : ''}>사기 ${sel.reusable ? '1개' : '1팩'}<small>💰 ${pr.toLocaleString()}</small></button>
-          <button class="mkBuy" data-n="5" ${save.coins < pr * 5 ? 'disabled' : ''}>사기 ×5<small>💰 ${(pr * 5).toLocaleString()}</small></button>
+          ${room < 1 ? `<button class="mkBuy" disabled>최대 보유<small>${BAIT_MAX.toLocaleString()}개</small></button>` : `<button class="mkBuy" data-n="1" ${save.coins < pr ? 'disabled' : ''}>사기 ${sel.reusable ? '1개' : '1팩'}<small>💰 ${pr.toLocaleString()}</small></button>`}
+          ${room > 1 ? `<button class="mkBuy" data-n="${Math.min(5, room)}" ${save.coins < pr * Math.min(5, room) ? 'disabled' : ''}>사기 ×${Math.min(5, room)}<small>💰 ${(pr * Math.min(5, room)).toLocaleString()}</small></button>` : ''}
           <button class="mkSell" data-n="${lot}" ${held ? '' : 'disabled'}>팔기 ${sel.reusable ? '1개' : '1팩'}<small>+${sellValue(sel, d, Math.min(lot, held)).toLocaleString()}</small></button>
           <button class="mkSell" data-n="${held}" ${held ? '' : 'disabled'}>모두 팔기<small>+${sv.toLocaleString()}</small></button>
         </div>
@@ -3379,7 +3390,7 @@ function renderMarket() {
     <div class="labDev"><button class="devBtn" id="mkPrev">🛠 개발용: ◀ 4시간 전</button><button class="devBtn" id="mkNext">🛠 개발용: 4시간 넘기기 ▶</button><button class="devBtn" id="mkDay">🛠 하루 넘기기 ▶▶</button><button class="devBtn" id="mkToday">🛠 지금으로</button></div>`;
   body.querySelectorAll('.mkRow').forEach((el) => el.onclick = () => { mkSel = el.dataset.id; sound.click(); renderMarket(); });
   body.querySelectorAll('.mkRange button').forEach((el) => el.onclick = () => { mkRange = +el.dataset.r; renderMarket(); });
-  body.querySelectorAll('.mkBuy').forEach((el) => el.onclick = () => {
+  body.querySelectorAll('.mkBuy[data-n]').forEach((el) => el.onclick = () => {
     const n = +el.dataset.n;
     if (!mkBuyLots(sel, n)) return;
     persist(); updateHud(true); updateBaitBtn(); sound.coin(); Haptics.tick && Haptics.tick();
@@ -4180,17 +4191,17 @@ function renderShop() {
     const el = document.createElement('div');
     el.className = 'shopItem decorItem' + (eq ? ' equipped' : '');
     el.innerHTML = `<div class="decorIcon">${b.icon}</div>
-      <div class="si"><b>${b.name}</b> <small class="tag">${b.id === 'worm' ? '무제한' : b.reusable ? (baitOwned(b) ? '보유' : '영구') : `보유 ${left}개`}</small><br><small>${b.desc}</small><br><small class="good">잘 무는 어종: ${b.good}</small></div>`;
+      <div class="si"><b>${b.name}</b> <small class="tag">${b.id === 'worm' ? '무제한' : b.reusable ? (baitOwned(b) ? '보유' : '영구') : `보유 ${left.toLocaleString()} / ${BAIT_MAX.toLocaleString()}개`}</small><br><small>${b.desc}</small><br><small class="good">잘 무는 어종: ${b.good}</small></div>`;
     const box = document.createElement('div');
     box.className = 'btnCol';
     if (b.price && !(b.reusable && baitOwned(b))) {
       const buy = document.createElement('button');
-      const pr = priceOn(b, mkTick()), ch = changePct(b, mkTick());
-      buy.innerHTML = `💰 ${pr.toLocaleString()}${b.reusable ? '' : ` · ${b.pack}개`}<small class="mkCh ${ch >= 0 ? 'up' : 'dn'}">${ch >= 0 ? '▲' : '▼'}${Math.abs(ch).toFixed(1)}%</small>`;
-      buy.disabled = save.coins < pr;
+      const pr = priceOn(b, mkTick()), ch = changePct(b, mkTick()), full = mkRoom(b) < 1;
+      buy.innerHTML = full ? `최대 보유<small class="mkCh">${BAIT_MAX.toLocaleString()}개</small>` : `💰 ${pr.toLocaleString()}${b.reusable ? '' : ` · ${b.pack}개`}<small class="mkCh ${ch >= 0 ? 'up' : 'dn'}">${ch >= 0 ? '▲' : '▼'}${Math.abs(ch).toFixed(1)}%</small>`;
+      buy.disabled = full || save.coins < pr;
       buy.onclick = () => {
         if (save.coins < pr) return;
-        mkBuyLots(b, 1);
+        if (!mkBuyLots(b, 1)) return;
         if (canSwapBait()) save.bait = b.id;
         persist(); renderShop(); updateHud(true); updateBaitBtn(); sound.coin(); Haptics.catch();
         toast(`${b.icon} ${b.name}${b.reusable ? '' : ` ${b.pack}개`}를 샀어요${save.bait === b.id ? ' · 바로 끼웠어요' : ''}`, 2, 'good');
