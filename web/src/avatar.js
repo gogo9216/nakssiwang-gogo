@@ -549,13 +549,68 @@ export class Avatar {
     this.blink = { t: 2.5, ph: 0 };
     this.wrist = [0, 0];
     this.root.visible = true;
+    this.head.traverse((o) => { o.userData.isHead = true; });
+    this.eyeWorld = new THREE.Vector3();
     this.setReflect(false);
     scene.add(this.root);
   }
 
   /** draw the body for real (reflection pass) or only into the shadow map (first-person pass) */
-  setReflect(on) {
-    for (const m of this.meshes) m.material = on ? m.userData.mat : this.hiddenMat;
+  setReflect(on, noHead = false) {
+    // noHead: seen from inside its own head (lying in bed): draw the body, leave out the head
+    for (const m of this.meshes) m.material = on && !(noHead && m.userData.isHead) ? m.userData.mat : this.hiddenMat;
+  }
+
+  /**
+   * Lying on the back in bed, propped up on the pillows: o.anchor is the world point of the hips,
+   * o.yaw the heading the feet point along, o.raise how far the upper body is propped up,
+   * o.lookYaw / o.lookPitch where the eyes look. Leaves the eye's world point in this.eyeWorld.
+   */
+  lie(dt, o) {
+    const br = Math.sin(this.t * 1.2) * (o.eyesClosed ? 1.3 : 1);
+    this.root.rotation.set(Math.PI / 2, o.yaw, 0, 'YXZ');
+    this.pelvis.position.set(0, 0.93, 0);
+    this.pelvis.rotation.set(0, 0, 0);
+    // legs out straight, knees soft, feet falling slightly outward
+    for (const L of this.legs) {
+      L.thigh.rotation.set(-0.04, L.s * 0.08, -L.s * 0.07);
+      L.shin.rotation.x = -0.1;
+      L.ankle.rotation.set(-0.45, L.s * 0.25, 0);
+    }
+    const raise = o.raise || 0.5;
+    this.torso.rotation.set(-raise + br * 0.01, 0, 0);
+    // eyes follow the view; turning the head on the pillow
+    const yaw = Math.max(-1.2, Math.min(1.2, o.lookYaw || 0));
+    this.head.rotation.set(Math.max(-1.05, Math.min(0.7, (o.lookPitch || 0) - Math.PI / 2 + raise)), yaw, 0, 'YXZ');
+    for (const e of this.eyes) { e.rotation.set(0, e.position.x > 0 ? 0.08 : -0.08, 0); }
+    // one hand resting on the belly, the other beside the body
+    const [left, right] = this.arms;
+    right.shoulder.position.y = left.shoulder.position.y = 0.49 + br * 0.003;
+    right.hand.rotation.set(0.3, 0, 0.6);
+    left.upper.quaternion.setFromEuler(new THREE.Euler(0.08, 0, -0.2));
+    left.fore.quaternion.setFromEuler(new THREE.Euler(0.25, 0.2, 0));
+    left.hand.rotation.set(0, 0, 0);
+    this.curlHand(right, 0.45, dt);
+    this.curlHand(left, 0.6, dt);
+    // blinking, or shut while asleep
+    const B = this.blink;
+    B.t -= dt;
+    if (B.t <= 0 && B.ph <= 0) { B.ph = 1; B.t = 2 + Math.random() * 4; }
+    if (B.ph > 0) B.ph = Math.max(0, B.ph - dt * 7);
+    const shut = o.eyesClosed ? 1 : B.ph > 0 ? Math.sin(B.ph * Math.PI) : 0;
+    for (const l of this.lids) l.rotation.x = -shut * 0.95;
+    // put the hips on the anchor
+    this.root.position.set(0, 0, 0);
+    this.root.updateMatrixWorld(true);
+    this.pelvis.getWorldPosition(_v);
+    this.root.position.set(o.anchor.x - _v.x, o.anchor.y - _v.y, o.anchor.z - _v.z);
+    this.root.updateMatrixWorld(true);
+    // right hand laid on the belly (reached for with the arm's IK, elbow out to the side)
+    this.reach(right, this.torso.localToWorld(_f.set(-0.03, 0.16, -0.135)), new THREE.Vector3(0.9, -0.2, 0.3));
+    // the eye: between the eyes, a little in front of them
+    this.head.localToWorld(this.eyeWorld.set(0, 0.145 + EYE_Y * 1.05, -0.13));
+    this.walkAmp = 0;
+    this.bodyYaw = null;
   }
 
   /** fingers relaxed (0) to a closed fist (1.4) */
@@ -602,6 +657,7 @@ export class Avatar {
    */
   update(dt, o) {
     this.t += dt;
+    if (o.lying) { this.lie(dt, o); return; }
     // the body turns smoothly toward the heading (a person cannot snap round); turning on the spot
     // makes it shuffle its feet
     if (this.bodyYaw === null || !o.smoothTurn) this.bodyYaw = o.yaw;
@@ -668,11 +724,16 @@ export class Avatar {
     // to sea, down at the deck, back ahead; while walking mostly ahead along the way
     const G = this.gaze;
     if (o.freeHead) {
+      const camFront = o.camRel !== null && o.camRel !== undefined && Math.abs(o.camRel) < 1.1;
+      if (camFront && !G.camFront) G.next = Math.min(G.next, 0.4);
+      G.camFront = camFront;
       G.next -= dt;
       if (G.next <= 0) {
         const walkingNow = a > 0.3;
         const r1 = Math.random(), r2 = Math.random();
         if (walkingNow) { G.tYaw = (r1 - 0.5) * 0.5; G.tPitch = -0.12 + (r2 - 0.5) * 0.15; G.next = 1.5 + Math.random() * 2; }
+        // the camera is out in front: now and then look straight into it
+        else if (o.camRel !== null && o.camRel !== undefined && Math.abs(o.camRel) < 1.1 && r1 < 0.55) { G.tYaw = o.camRel; G.tPitch = -0.02; G.next = 2 + Math.random() * 2.5; }
         else if (r1 < 0.35) { G.tYaw = 0; G.tPitch = -0.05; G.next = 1.5 + Math.random() * 2.5; }
         else { G.tYaw = (r2 - 0.5) * 1.6; G.tPitch = -0.25 + Math.random() * 0.35; G.next = 1.2 + Math.random() * 3; }
       }

@@ -641,7 +641,7 @@ function startWalk() {
   if (onYacht()) {
     // on the yacht the angler may walk anywhere on board: cabin, bedroom, bow sunpads
     walk.speed = 0;
-    clearPath(); walk.face = null;
+    clearPath(); walk.face = SPOT.yaw;
     setState('walk');
     Haptics.tick();
     return;
@@ -841,7 +841,7 @@ const baseQuat = new THREE.Quaternion();
 // ------------------------------------------------- third-person view while walking around the yacht
 // The camera follows behind the angler's shoulder (like an open-world game); dragging orbits it and
 // the angler walks where the camera looks. It is pulled in when a wall or the roof is in the way.
-const tp = { blend: 0, dist: 2.6, head: new THREE.Vector3(), cols: null, colsOf: null };
+const tp = { blend: 0, dist: 2.6, zoom: 2.4, head: new THREE.Vector3(), cols: null, colsOf: null };
 const tpView = () => G.state === 'walk' && onYacht();
 const tpRay = new THREE.Raycaster();
 function tpColliders() {
@@ -873,9 +873,10 @@ function thirdPerson(dt, bob) {
   const fx = -Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = -Math.cos(yaw) * Math.cos(pitch);
   const rx = Math.cos(yaw), rz = -Math.sin(yaw);
   // pivot just above and right of the head, camera behind it along the view direction
-  _tpA.set(tp.head.x + rx * 0.3, tp.head.y + 0.08, tp.head.z + rz * 0.3);
+  const side = 0.3 * clamp((tp.zoom - 1.2) / 1.2, 0, 1);
+  _tpA.set(tp.head.x + rx * side, tp.head.y + 0.08 - 0.12 * (1 - side / 0.3), tp.head.z + rz * side);
   _tpD.set(-fx, -fy, -fz).normalize();
-  let d = 2.4;
+  let d = tp.zoom;
   tpRay.set(_tpA, _tpD);
   tpRay.far = d + 0.3;
   const hit = tpRay.intersectObjects(tpColliders(), false)[0];
@@ -896,7 +897,7 @@ function updateCamera(dt, t) {
   const sy = Math.sin(t * 0.83) * 0.01 + (Math.random() - 0.5) * cam.shake * 0.02;
   const bob = shipBob(world.spotBob(SPOT));
   // peering down at the water the angler leans forward over it, the eye moving out and down a little
-  const lean = tpView() ? 0 : clamp(-(cam.pitch + look.pitch) - 0.45, 0, 0.7);
+  const lean = tpView() || G.state === 'bed' ? 0 : clamp(-(cam.pitch + look.pitch) - 0.45, 0, 0.7);
   const lyaw = SPOT.yaw + cam.yaw + look.yaw;
   camera.position.set(CAMERA_POS.x + sx - Math.sin(lyaw) * lean * 0.6, CAMERA_POS.y + sy + bob.y - lean * 0.24, CAMERA_POS.z - Math.cos(lyaw) * lean * 0.6);
   G.lean = lean;
@@ -1541,7 +1542,7 @@ function update(dt) {
       else if (atHelm()) prompt(`🪜 플라이브리지 사다리예요 · <b>🛥️ 운전석으로</b>를 눌러 직접 요트를 몰아 보세요<br><small>먼바다 어디든 가서 정박하고 낚시할 수 있어요</small>`);
       else if (atShower()) prompt(`🚿 샤워실이에요 · <b>🚿 샤워하기</b>를 눌러 보세요<br><small>씻고 나면 ${FRESH_MS / 60000}분 동안 입질이 더 빨리 와요</small>`);
       else if (nearBed()) prompt(`🛏️ 침대 옆이에요 · <b>🛏️ 침대에 눕기</b>를 눌러 누워 보세요<br><small>누워서 <b>😴 잠자기</b>를 하면 개운해져서 한동안 경험치가 더 올라요</small>`);
-      else if (onYacht()) prompt(`👆 가고 싶은 곳을 <b>터치</b>하면 걸어가요 · 드래그로 카메라 돌리기<br><small>멀리 누르면 뛰어가요 · 선실·침실·샤워실·뱃머리 선베드 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
+      else if (onYacht()) prompt(`👆 가고 싶은 곳을 <b>터치</b>하면 걸어가요 · 드래그로 카메라 돌리기 · 두 손가락으로 확대<br><small>멀리 누르면 뛰어가요 · <b>🙂 얼굴 보기</b>로 내 얼굴 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
       else prompt(`🚶 <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>계속 누르면 뛰어요 · 물가에서 발밑을 내려다보면 물에 비친 내 모습 · 마음에 드는 곳에서 <b>여기서 낚시</b></small>`);
       break;
     }
@@ -2032,6 +2033,19 @@ function updateAvatar(dt, rodDir, rodVisible) {
   const seated = SPOT.def.kind === 'boat';
   const bob = shipBob(world.spotBob(SPOT));
   _eulA.setFromQuaternion(baseQuat);
+  if (G.state === 'bed' && world.yachtSpot) {
+    // really lying in bed: hips on the duvet, propped on the pillows; the eye is wherever the head is,
+    // so looking down the bed the angler sees their own chest, hands and legs
+    const ys = world.yachtSpot;
+    const [ax, az] = yachtWorld(0.32, -2.9);
+    avatar.update(dt, { lying: true, anchor: V3().set(ax, YACHT_DECK + 0.66 + bob.y, az), yaw: ys.yaw, raise: 0.55,
+      lookYaw: cam.yaw + look.yaw, lookPitch: camera.rotation.x, eyesClosed: bed.sleeping });
+    const e = avatar.eyeWorld;
+    CAMERA_POS.set(e.x, e.y - bob.y, e.z);
+    avatar.root.visible = true;
+    world.followShadow(ax, az);
+    return;
+  }
   if (G.state === 'drive' && world.yachtSpot) {
     const ys = world.yachtSpot;
     const eye = helmPoint(HELM.eye);
@@ -2041,6 +2055,8 @@ function updateAvatar(dt, rodDir, rodVisible) {
     world.followShadow(eye.x, eye.z);
     return;
   }
+  G.camRel = tp.blend > 0.5 ? wrapA(Math.atan2(-(camera.position.x - CAMERA_POS.x), -(camera.position.z - CAMERA_POS.z)) - (walk.face ?? _eulA.y)) : null;
+  document.body.classList.toggle('facing', G.camRel !== null && Math.abs(G.camRel) < 1.2); // hints off the face
   avatar.update(dt, {
     eye: tp.blend > 0 ? tp.head : camera.position,
     yaw: G.state === 'walk' && walk.face !== null ? walk.face : _eulA.y,
@@ -2053,11 +2069,12 @@ function updateAvatar(dt, rodDir, rodVisible) {
     walking: G.state === 'walk' ? walk.speed / 1.6 : 0,
     smoothTurn: tp.blend > 0.5, // seen from behind, the body turns like a person instead of snapping
     freeHead: tp.blend > 0.5,   // seen from outside: the angler looks about by themself
+    camRel: G.camRel,
     roll: bob.roll * 0.6, pitch: bob.pitch * 0.6,
     grip: rodVisible ? V3().copy(rodState.base).addScaledVector(rodDir, 0.1) : null,
     grip2: rodVisible && G.state !== 'walk' ? V3().copy(rodState.base).addScaledVector(rodDir, 0.42) : null,
   });
-  avatar.root.visible = G.state !== 'bed'; // lying in bed: no standing body under the eye
+  avatar.root.visible = true;
   world.followShadow(camera.position.x + Math.sin(-_eulA.y) * 12, camera.position.z - Math.cos(_eulA.y) * 12);
 }
 
@@ -2147,6 +2164,20 @@ window.addEventListener('keyup', (e) => {
 });
 $('btnWalk').addEventListener('click', () => startWalk());
 $('btnShower').addEventListener('click', () => takeShower());
+// swing the camera round to the angler's face (and back behind them)
+function faceView() {
+  if (!tpView() || walk.face === null) return;
+  const front = wrapA(walk.face + Math.PI);
+  const inFront = Math.abs(wrapA(SPOT.yaw + look.yaw - front)) < 1.2;
+  const to = inFront ? walk.face : front;
+  look.tYaw = look.yaw + wrapA(to - (SPOT.yaw + look.yaw));
+  look.tPitch = inFront ? 0 : -0.05;
+  if (!inFront) tp.zoom = Math.min(tp.zoom, 1.6);
+  else tp.zoom = 2.4;
+  Haptics.tick();
+}
+$('btnFace').addEventListener('click', faceView);
+canvas.addEventListener('wheel', (e) => { if (tpView()) { tp.zoom = clamp(tp.zoom * (e.deltaY > 0 ? 1.1 : 0.9), 0.9, 4.5); e.preventDefault(); } }, { passive: false });
 $('btnHelm').addEventListener('click', () => startDrive());
 $('btnBed').addEventListener('click', () => { if (G.state === 'bed') getUp(); else lieDown(); });
 for (const b of document.querySelectorAll('#walkPad [data-k]')) {
@@ -2450,8 +2481,24 @@ function renderGearBox() {
 
 // drag the 3D view to look around
 function recenterLook() { look.tYaw = 0; look.tPitch = 0; }
+// two fingers on the screen: pinch to bring the third-person camera in or out
+const pinch = { pts: new Map(), d0: 0, z0: 0 };
+const pinchDist = () => { const [a, b] = [...pinch.pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+canvas.addEventListener('pointerdown', (e) => {
+  pinch.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch.pts.size === 2 && tpView()) { pinch.d0 = pinchDist(); pinch.z0 = tp.zoom; look.drag = null; return; }
+}, true);
+canvas.addEventListener('pointermove', (e) => {
+  if (!pinch.pts.has(e.pointerId)) return;
+  pinch.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch.pts.size === 2 && tpView() && pinch.d0 > 0) { tp.zoom = clamp(pinch.z0 * pinch.d0 / Math.max(20, pinchDist()), 0.9, 4.5); look.drag = null; }
+}, true);
+const pinchEnd = (e) => { pinch.pts.delete(e.pointerId); if (pinch.pts.size < 2) pinch.d0 = 0; };
+canvas.addEventListener('pointerup', pinchEnd, true);
+canvas.addEventListener('pointercancel', pinchEnd, true);
 canvas.addEventListener('pointerdown', (e) => {
   if (G.state === 'legendLanding') { skipLegend(); return; }
+  if (pinch.pts.size > 1) return;
   if (G.panel !== null || !LOOK_FREE.has(G.state)) return;
   const now = performance.now();
   if (now - look.lastTap < 300 && !onYacht()) { recenterLook(); look.lastTap = 0; return; } // double tap: look back at the water
@@ -5164,7 +5211,7 @@ function frame(now) {
       if (sim.holding) sim.render(renderer, scene, camera);
       else {
         world.prerender(renderer, camera, (on) => { avatar.setReflect(on); if (fwx.n) fwx.points.visible = fwx.refl.visible = !on; });
-        avatar.setReflect(G.state === 'drive' || (tp.blend > 0 && camera.position.distanceTo(tp.head) > 0.7)); // third person: the body is seen for real
+        avatar.setReflect(G.state === 'drive' || G.state === 'bed' || (tp.blend > 0 && camera.position.distanceTo(tp.head) > 0.7), G.state === 'bed'); // third person: the body is seen for real; in bed the body but not the head
         if (!(sim.active && !covered && sim.render(renderer, scene, camera))) renderer.render(scene, camera);
       }
       panelDrawn = covered;

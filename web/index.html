@@ -703,6 +703,9 @@
   body.nearBed[data-state="walk"] #btnBed { display: block; }
   #btnShower { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(160,220,255,.7); background: linear-gradient(135deg, rgba(40,110,160,.8), rgba(20,50,90,.8)); }
   body.atShower[data-state="walk"] #btnShower { display: block; }
+  #btnFace { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(255,255,255,.35); }
+  body.onYacht[data-state="walk"] #btnFace { display: block; }
+  body.facing #prompt { opacity: 0; }
   #btnHelm { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(230,200,120,.7); background: linear-gradient(135deg, rgba(30,60,110,.85), rgba(15,30,60,.85)); }
   body.atHelm[data-state="walk"] #btnHelm { display: block; }
   body[data-state="drive"] #walkPad { display: grid; }
@@ -980,6 +983,7 @@
 <button id="btnWalk" class="glass">🚶 걷기</button>
 <button id="btnBed" class="glass"></button>
 <button id="btnShower" class="glass">🚿 샤워하기</button>
+<button id="btnFace" class="glass">🙂 얼굴 보기</button>
 <button id="btnHelm" class="glass">🛥️ 운전석으로</button>
 <div id="driveHud" class="glass"><div class="dSpd"><b id="driveSpeed">0</b><small>노트</small></div><div class="dThr"><div class="dBar"><div id="driveThr"></div></div><small>스로틀 <span id="driveThrTxt">0%</span></small></div></div>
 <div id="steamFx"></div>
