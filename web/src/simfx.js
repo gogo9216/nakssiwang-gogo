@@ -85,7 +85,9 @@ export class SimReveal {
     this.qCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   }
 
-  start() { this.active = true; this.t = 0; this.last = performance.now(); }
+  start() { this.active = true; this.out = false; this.t = 0; this.last = performance.now(); }
+  /** the reverse, before leaving: the textures recede into the grid towards the angler (then it holds) */
+  startOut(dur = 0.55) { this.active = true; this.out = true; this.outDur = dur; this.t = 0; this.last = performance.now(); }
 
   ensureRT(renderer) {
     const s = renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -102,13 +104,21 @@ export class SimReveal {
     this.t = this.hold != null ? this.hold : this.t + Math.min(0.1, (now - this.last) / 1000); // hold: freeze for tests
     this.last = now;
     const t = this.t;
-    if (t >= T_END) { this.stop(); return false; }
+    if (!this.out && t >= T_END) { this.stop(); return false; }
     this.ensureRT(renderer);
     const far = 420;
-    this.u.uGridR.value = 2 + far * ease(Math.min(1, t / T_GRID)) * 0.6 + (t > T_GRID ? far : 0);
-    const r = Math.max(0, (t - T_REVEAL0) / (T_END - 0.5 - T_REVEAL0));
-    this.u.uR.value = r <= 0 ? -10 : Math.pow(r, 2.2) * far;
-    this.u.uSky.value = ease(Math.min(1, Math.max(0, (t - (T_END - 0.9)) / 0.8)));
+    if (this.out) {
+      // sky first, then the scan front sweeps in from the horizon, leaving the grid; holds at the end
+      const k = Math.min(1, t / this.outDur);
+      this.u.uGridR.value = far * 2;
+      this.u.uR.value = Math.pow(1 - k, 2.2) * far - (k >= 1 ? 10 : 0);
+      this.u.uSky.value = 1 - ease(Math.min(1, k * 2.5));
+    } else {
+      this.u.uGridR.value = 2 + far * ease(Math.min(1, t / T_GRID)) * 0.6 + (t > T_GRID ? far : 0);
+      const r = Math.max(0, (t - T_REVEAL0) / (T_END - 0.5 - T_REVEAL0));
+      this.u.uR.value = r <= 0 ? -10 : Math.pow(r, 2.2) * far;
+      this.u.uSky.value = ease(Math.min(1, Math.max(0, (t - (T_END - 0.9)) / 0.8)));
+    }
     this.u.uTime.value = t;
     camera.updateMatrixWorld();
     this.u.uInvProj.value.copy(camera.projectionMatrixInverse);

@@ -18,7 +18,7 @@ import { LegendFX } from './legendfx.js';
 import { BAITS, baitById, favoriteBait } from './bait.js';
 import { BaitRig, BaitCloseup } from './baitmodel.js';
 import { STATS, STAT_MAX, MAX_LEVEL, xpToNext, catchXP, levelReq, defaultChar, addXP } from './rpg.js';
-import { Sound, SIM_STYLES } from './audio.js';
+import { Sound } from './audio.js';
 import { SimReveal } from './simfx.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
@@ -409,7 +409,7 @@ function applySettings() {
   Haptics.enabled = s.vib;
   Haptics.strength = s.vibStrength;
   sound.setEnabled(s.sound);
-  sound.simStyle = s.simSound || 'mystic';
+  sound.simStyle = 'teleport'; // travel sound: the transport beam
   input.useSensors = s.sensors;
   input.sensitivity = s.sens;
   // the phone's motion sensors only run while motion controls are on
@@ -3213,18 +3213,26 @@ function renderSpots() {
   }
 }
 /** the "simulation" arrival: wireframe grid, scan sweep to textures, its own sound and haptics */
-function arriveFx() {
+// leaving: the current place recedes into the grid (no black screen); the new place is then built behind
+// the held grid frame and drawn back in. The sound covers both halves.
+const DEPART_MS = 600;
+function departFx() {
+  sim.startOut(DEPART_MS / 1000 - 0.05);
+  sound.simArrive(3.4 + DEPART_MS / 1000);
+  Haptics.pattern([[10, 60], [120, 0], [10, 60], [2100, 0], [10, 50], [1500, 0], [60, 110]]);
+}
+function arriveFx(withSound) {
   sim.start();
+  if (!withSound) return;
   sound.simArrive(3.4);
   Haptics.pattern([[10, 60], [120, 0], [10, 60], [1500, 0], [10, 50], [1500, 0], [60, 110]]);
 }
 function moveSpot(id) {
   if (!['ready', 'walk', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
+  if (sim.active && sim.out) return;
   closePanel();
   const s = world.spotById(id);
-  const fade = $('fade');
-  $('fadeText').textContent = `${s.def.icon} ${s.def.name}${s.def.kind === 'boat' ? '(으)로 노 저어 가는 중…' : '(으)로 이동 중…'}`;
-  fade.classList.add('show');
+  departFx();
   setTimeout(() => {
     if (G.fish) { fleeFish(G.fish); G.fish = null; }
     applySpot(id);
@@ -3234,21 +3242,24 @@ function moveSpot(id) {
     setState('ready');
     persist();
     updateHud(true);
-    arriveFx();
-    setTimeout(() => { fade.classList.remove('show'); toast(`${s.def.icon} ${s.def.name}`, 2); }, 60);
-  }, 650);
+    arriveFx(false);
+    toast(`${s.def.icon} ${s.def.name}${s.def.kind === 'boat' ? ' · 노 저어 도착' : ''}`, 2);
+  }, DEPART_MS);
 }
 $('btnSpot').addEventListener('click', () => openPanel('panelSpot'));
 $('locChip').addEventListener('click', () => openPanel('panelSpot'));
 
 function travel(id, text, portal, arriveMsg) {
   if (!['ready', 'walk', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
+  if (sim.active && sim.out) return;
   closePanel();
   const fade = $('fade');
   const loc = locationById(id);
-  $('fadeText').textContent = text || `${loc.icon} ${loc.name}`;
-  fade.classList.toggle('portal', !!portal);
-  fade.classList.add('show');
+  // the portal keeps its own swirling fade; ordinary trips recede into the grid instead of going black
+  if (portal) {
+    $('fadeText').textContent = text || `${loc.icon} ${loc.name}`;
+    fade.classList.add('portal', 'show');
+  } else departFx();
   setTimeout(() => {
     const hour = world.hour;
     world.dispose();
@@ -3266,14 +3277,14 @@ function travel(id, text, portal, arriveMsg) {
     setState('ready');
     persist();
     updateHud(true);
-    arriveFx();
+    arriveFx(!!portal);
     setTimeout(() => {
-      fade.classList.remove('show');
+      fade.classList.remove('show', 'portal');
       if (arriveMsg) toast(arriveMsg, 3.6, 'good');
       else if (id === 'hidden') toast(`🌀 ${loc.name} · ${Math.ceil(portalLeft() / 60)}분 안에 최대한 많이! 던지자마자 물어요`, 3.2, 'good');
       else toast(`📍 ${loc.name}`, 2);
-    }, portal ? 500 : 60);
-  }, portal ? 1300 : 650);
+    }, portal ? 500 : 0);
+  }, portal ? 1300 : DEPART_MS);
 }
 
 // ------------------------------------------------------------------ aquarium
@@ -3650,7 +3661,6 @@ function renderSettings() {
   $('setSound').checked = s.sound;
   $('setSensors').checked = s.sensors;
   $('setSaver').checked = !!s.saver;
-  $('setSimSound').value = s.simSound || 'mystic';
   $('setSens').value = s.sens;
   $('setQuality').value = QNAME;
   const on = sensorsOn();
@@ -3661,9 +3671,6 @@ $('setVibStr').addEventListener('input', (e) => { save.settings.vibStrength = +e
 $('setVibStr').addEventListener('change', () => { persist(); Haptics.buzz(120, 255); });
 $('setSound').addEventListener('change', (e) => { save.settings.sound = e.target.checked; applySettings(); persist(); });
 $('setSensors').addEventListener('change', (e) => { save.settings.sensors = e.target.checked; applySettings(); persist(); renderSettings(); });
-$('setSimSound').innerHTML = SIM_STYLES.map((x) => `<option value="${x.id}">${x.name}</option>`).join('');
-$('setSimSound').addEventListener('change', (e) => { save.settings.simSound = e.target.value; applySettings(); persist(); sound.init(); sound.simArrive(3.4); });
-$('simPreview').addEventListener('click', () => { sound.init(); sound.simArrive(3.4); });
 $('setSaver').addEventListener('change', (e) => { save.settings.saver = e.target.checked; applySettings(); applyPixelRatio(); persist(); toast(e.target.checked ? '🔋 배터리 절약: 30fps' : '⚡ 부드럽게: 최대 60fps', 1.6); });
 $('setSens').addEventListener('input', (e) => { save.settings.sens = +e.target.value; applySettings(); persist(); });
 $('setQuality').addEventListener('change', (e) => {

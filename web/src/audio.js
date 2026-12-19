@@ -60,7 +60,7 @@ export class Sound {
    * of air, crystal sparkles twinkle and echo around while the grid draws, a soft rush rises with the
    * texture sweep, and a deep bell with a glassy chime lands as the new place's sounds return.
    */
-  simArrive(dur = 3.4, style = this.simStyle || 'mystic') {
+  simArrive(dur = 3.4, style = this.simStyle || 'teleport') {
     if (!this.ctx || !this.enabled) return;
     if (style !== 'mystic' && SF[style]) { this._simSF(dur, style); return; }
     const c = this.ctx, t = c.currentTime;
