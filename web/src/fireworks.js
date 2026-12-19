@@ -1,0 +1,216 @@
+// Fireworks: shells bought in the shop are launched over the water at night.
+// Everything is one additive THREE.Points cloud (rocket trails, bursts, glow flashes), simulated on the CPU.
+import * as THREE from 'three';
+
+const MAX = 7000;
+const G = 9.0; // gravity used for the sparks (a little lighter than real, so bursts hang in the sky)
+
+const PALETTES = [
+  ['#ff3b3b', '#ffd23b'], ['#3bb0ff', '#ffffff'], ['#a64bff', '#ff6be0'], ['#3bff8a', '#d8ff3b'],
+  ['#ffb03b', '#ff5a1e'], ['#ff6be0', '#6be6ff'], ['#ffffff', '#ffe08a'], ['#ff3b3b', '#3bb0ff'],
+];
+const GOLD = '#ffc45a';
+export const BURSTS = ['peony', 'peony', 'chrys', 'willow', 'ring', 'strobe', 'palm', 'double'];
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const tmpC = new THREE.Color();
+
+export class Fireworks {
+  constructor(scene) {
+    this.scene = scene;
+    this.n = 0; // live particles, packed at the front of the arrays
+    this.pos = new Float32Array(MAX * 3);
+    this.col = new Float32Array(MAX * 3);
+    this.size = new Float32Array(MAX);
+    this.alpha = new Float32Array(MAX);
+    this.seed = new Float32Array(MAX);
+    this.vel = new Float32Array(MAX * 3);
+    this.life = new Float32Array(MAX);
+    this.max = new Float32Array(MAX);
+    this.drag = new Float32Array(MAX);
+    this.grav = new Float32Array(MAX);
+    this.s0 = new Float32Array(MAX);
+    this.twk = new Float32Array(MAX); // twinkle (strobe) amount, carried in the seed's sign
+    this.shells = [];
+    this.queue = []; // [time, fn] scheduled launches of a show
+    this.time = 0;
+    this.onBurst = null; // (distance, kind) for sound/haptics
+    this.onLaunch = null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('color', new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('size', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('alpha', new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
+    geo.setAttribute('seed', new THREE.BufferAttribute(this.seed, 1).setUsage(THREE.DynamicDrawUsage));
+    geo.setDrawRange(0, 0);
+    this.u = { uScale: { value: 400 }, uTime: { value: 0 } };
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.u,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+      vertexShader: `
+        attribute vec3 color; attribute float size; attribute float alpha; attribute float seed;
+        uniform float uScale; uniform float uTime;
+        varying vec3 vCol; varying float vA;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = clamp(size * uScale / max(1.0, -mv.z), 2.0, 220.0);
+          float tw = seed < 0.0 ? step(0.45, fract(uTime * 11.0 + seed * 7.3)) : 1.0; // strobes blink
+          vCol = color; vA = alpha * tw;
+        }`,
+      fragmentShader: `
+        varying vec3 vCol; varying float vA;
+        void main() {
+          vec2 q = gl_PointCoord * 2.0 - 1.0;
+          float r = dot(q, q);
+          if (r > 1.0) discard;
+          float glow = exp(-r * 3.2);
+          float core = exp(-r * 18.0);
+          gl_FragColor = vec4((vCol * glow * 1.5 + vec3(core) * 0.9) * vA, 1.0);
+        }`,
+    });
+    this.points = new THREE.Points(geo, mat);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 8;
+    this.geo = geo;
+    scene.add(this.points);
+  }
+
+  get busy() { return this.n > 0 || this.shells.length > 0 || this.queue.length > 0; }
+
+  add(x, y, z, vx, vy, vz, color, size, life, drag, grav, twinkle = 0) {
+    if (this.n >= MAX) return;
+    const i = this.n++;
+    this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
+    this.vel[i * 3] = vx; this.vel[i * 3 + 1] = vy; this.vel[i * 3 + 2] = vz;
+    tmpC.set(color);
+    this.col[i * 3] = tmpC.r; this.col[i * 3 + 1] = tmpC.g; this.col[i * 3 + 2] = tmpC.b;
+    this.size[i] = this.s0[i] = size;
+    this.life[i] = 0; this.max[i] = life; this.drag[i] = drag; this.grav[i] = grav;
+    this.alpha[i] = 1;
+    this.seed[i] = (twinkle ? -1 : 1) * (0.05 + Math.random());
+  }
+
+  /** a single shell from just in front of the camera, out over the water */
+  launch(camera, kind) {
+    const d = new THREE.Vector3(); camera.getWorldDirection(d); d.y = 0;
+    if (d.lengthSq() < 1e-4) d.set(0, 0, -1);
+    d.normalize();
+    const side = new THREE.Vector3(-d.z, 0, d.x);
+    const dist = rnd(115, 165), lat = rnd(-45, 45);
+    const x = camera.position.x + d.x * dist + side.x * lat, z = camera.position.z + d.z * dist + side.z * lat;
+    const apex = rnd(17, 30); // low enough to burst inside the view while looking at the water
+    // rise time from v^2 = 2 g h with the rocket's own gravity
+    const g = 12, vy = Math.sqrt(2 * g * apex);
+    this.shells.push({ x, y: 0.5, z, vx: rnd(-1.5, 1.5), vy, vz: rnd(-1.5, 1.5), g, kind: kind || BURSTS[Math.floor(Math.random() * BURSTS.length)], pal: PALETTES[Math.floor(Math.random() * PALETTES.length)], cam: camera, emit: 0 });
+    if (this.onLaunch) this.onLaunch(Math.hypot(x - camera.position.x, z - camera.position.z));
+  }
+
+  /** a short show: a volley of shells and a big finale */
+  show(camera) {
+    const t = this.time;
+    const seq = ['peony', 'ring', 'chrys', 'strobe', 'willow', 'palm', 'double', 'peony', 'heart', 'ring'];
+    seq.forEach((k, i) => this.queue.push([t + i * 0.75 + rnd(0, 0.25), () => this.launch(camera, k)]));
+    const fin = t + seq.length * 0.75 + 0.8;
+    for (let i = 0; i < 9; i++) this.queue.push([fin + i * 0.12, () => this.launch(camera, i === 8 ? 'willow' : i % 3 === 0 ? 'chrys' : 'peony')]);
+  }
+
+  burst(s) {
+    const { x, y, z, pal } = s;
+    const kind = s.kind;
+    const c1 = pal[0], c2 = pal[1];
+    // the flash: one big soft glow
+    this.add(x, y, z, 0, 0, 0, '#ffffff', 60, 0.35, 0, 0);
+    this.add(x, y, z, 0, 0, 0, c1, 110, 0.7, 0, 0);
+    const sphere = (n, speed, color, size, life, drag, grav, tw = 0, jitter = 0.1) => {
+      speed *= 1.6; size *= 2.3;
+      for (let i = 0; i < n; i++) {
+        const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u);
+        const sp = speed * (1 - jitter + Math.random() * jitter * 2);
+        this.add(x, y, z, r * Math.cos(th) * sp, u * sp, r * Math.sin(th) * sp, color, size, life * rnd(0.8, 1.15), drag, grav, tw);
+      }
+    };
+    if (kind === 'peony') { sphere(150, 19, c1, 1.1, 1.9, 1.6, 0.5); sphere(40, 11, c2, 0.9, 1.6, 1.6, 0.5); }
+    else if (kind === 'double') { sphere(130, 21, c1, 1.1, 1.9, 1.6, 0.5); sphere(110, 11, c2, 1.0, 1.9, 1.6, 0.5); }
+    else if (kind === 'chrys') sphere(220, 20, GOLD, 0.8, 2.4, 1.4, 0.6, 0, 0.05);
+    else if (kind === 'willow') sphere(200, 15, GOLD, 0.9, 4.2, 1.1, 1.0, 0, 0.2);
+    else if (kind === 'strobe') { sphere(150, 17, '#ffffff', 1.0, 2.6, 1.5, 0.45, 1); sphere(30, 9, c1, 1.0, 1.8, 1.5, 0.5); }
+    else if (kind === 'palm') {
+      for (let a = 0; a < 9; a++) {
+        const th = a / 9 * Math.PI * 2, el = rnd(0.2, 0.7);
+        for (let k = 0; k < 16; k++) {
+          const sp = 31 * (0.55 + k / 16 * 0.5);
+          this.add(x, y, z, Math.cos(th) * Math.cos(el) * sp, Math.sin(el) * sp + 2, Math.sin(th) * Math.cos(el) * sp, k % 4 ? GOLD : c1, 2.4, 2.8, 1.2, 0.9);
+        }
+      }
+    } else if (kind === 'ring' || kind === 'heart') {
+      // a flat figure facing the angler, slightly tilted
+      const cam = s.cam.position;
+      const f = new THREE.Vector3(cam.x - x, 0, cam.z - z).normalize();
+      const right = new THREE.Vector3(-f.z, 0, f.x), up = new THREE.Vector3(0, 1, 0);
+      const tilt = rnd(-0.35, 0.35);
+      const n = kind === 'heart' ? 120 : 90;
+      for (let i = 0; i < n; i++) {
+        const t = i / n * Math.PI * 2;
+        let a, b;
+        if (kind === 'heart') { a = 16 * Math.sin(t) ** 3 / 16; b = (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 16; }
+        else { a = Math.cos(t); b = Math.sin(t); }
+        const ra = a * Math.cos(tilt) - b * Math.sin(tilt), rb = a * Math.sin(tilt) + b * Math.cos(tilt);
+        const sp = 27;
+        this.add(x, y, z, (right.x * ra) * sp, rb * sp, (right.z * ra) * sp, kind === 'heart' ? '#ff4f8a' : c1, 2.6, 2.2, 1.7, 0.2);
+      }
+      if (kind === 'ring') sphere(40, 7, c2, 0.9, 1.4, 1.6, 0.5);
+    }
+    if (this.onBurst) this.onBurst(Math.hypot(x - s.cam.position.x, y - s.cam.position.y, z - s.cam.position.z), kind);
+  }
+
+  update(dt, viewH, fov) {
+    this.time += dt;
+    this.u.uTime.value = this.time;
+    this.u.uScale.value = viewH / (2 * Math.tan(fov * Math.PI / 360));
+    for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i][0] <= this.time) { this.queue[i][1](); this.queue.splice(i, 1); }
+    // rising shells leave a spark trail
+    for (let i = this.shells.length - 1; i >= 0; i--) {
+      const s = this.shells[i];
+      s.vy -= s.g * dt;
+      s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+      s.emit += dt;
+      while (s.emit > 0.012) {
+        s.emit -= 0.012;
+        this.add(s.x + rnd(-0.1, 0.1), s.y, s.z + rnd(-0.1, 0.1), rnd(-0.6, 0.6), rnd(-2, 0), rnd(-0.6, 0.6), '#ffcf80', 1.3, rnd(0.35, 0.6), 2, 0.6);
+      }
+      if (s.vy <= 1.5) { this.shells.splice(i, 1); this.burst(s); }
+    }
+    // sparks: drag, gravity, fade, shrink; dead ones are swapped out with the last live one
+    const P = this.pos, V = this.vel;
+    for (let i = 0; i < this.n; i++) {
+      this.life[i] += dt;
+      const k = this.life[i] / this.max[i];
+      if (k >= 1) {
+        const j = --this.n;
+        if (i !== j) {
+          P[i * 3] = P[j * 3]; P[i * 3 + 1] = P[j * 3 + 1]; P[i * 3 + 2] = P[j * 3 + 2];
+          V[i * 3] = V[j * 3]; V[i * 3 + 1] = V[j * 3 + 1]; V[i * 3 + 2] = V[j * 3 + 2];
+          this.col[i * 3] = this.col[j * 3]; this.col[i * 3 + 1] = this.col[j * 3 + 1]; this.col[i * 3 + 2] = this.col[j * 3 + 2];
+          this.size[i] = this.size[j]; this.s0[i] = this.s0[j]; this.alpha[i] = this.alpha[j]; this.seed[i] = this.seed[j];
+          this.life[i] = this.life[j]; this.max[i] = this.max[j]; this.drag[i] = this.drag[j]; this.grav[i] = this.grav[j];
+        }
+        i--;
+        continue;
+      }
+      const dr = Math.exp(-this.drag[i] * dt);
+      V[i * 3] *= dr; V[i * 3 + 1] = V[i * 3 + 1] * dr - G * this.grav[i] * dt; V[i * 3 + 2] *= dr;
+      P[i * 3] += V[i * 3] * dt; P[i * 3 + 1] += V[i * 3 + 1] * dt; P[i * 3 + 2] += V[i * 3 + 2] * dt;
+      this.alpha[i] = k < 0.08 ? 1 : Math.pow(1 - (k - 0.08) / 0.92, 1.4);
+      this.size[i] = this.s0[i] * (1 - k * 0.45);
+    }
+    this.geo.setDrawRange(0, this.n);
+    if (this.n) for (const a of ['position', 'color', 'size', 'alpha', 'seed']) {
+      const at = this.geo.attributes[a];
+      at.clearUpdateRanges(); at.addUpdateRange(0, this.n * at.itemSize); at.needsUpdate = true;
+    }
+    this.points.visible = this.n > 0;
+  }
+
+  clear() { this.n = 0; this.shells.length = 0; this.queue.length = 0; this.geo.setDrawRange(0, 0); this.points.visible = false; }
+}

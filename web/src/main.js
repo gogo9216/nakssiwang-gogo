@@ -21,6 +21,7 @@ import { STATS, STAT_MAX, MAX_LEVEL, xpToNext, catchXP, levelReq, defaultChar, a
 import { Sound } from './audio.js';
 import { SimReveal } from './simfx.js';
 import { MISSIONS } from './missions.js';
+import { Fireworks } from './fireworks.js';
 import { WEATHERS, weatherAt, wxSlot, WX_SLOT_MS } from './weather.js';
 import { TRADE_BAITS, SELL_RATE, TICKS_PER_DAY, tickIndex, tickLabel, msToNextTick, priceOn, sellValue, eventOn, history, changePct, rumor } from './market.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
@@ -77,6 +78,7 @@ while (save.tankDecor.length < save.tanks.length) save.tankDecor.push([]);
 // cooking (v5.9): tools, ingredients, finished dishes
 if (!Array.isArray(save.cookTools)) save.cookTools = [];
 if (!save.cookIng || typeof save.cookIng !== 'object') save.cookIng = {};
+if (!save.fw || typeof save.fw !== 'object') save.fw = { one: 0, show: 0 }; // fireworks kits
 if (!Array.isArray(save.dishes)) save.dishes = [];
 // beginner missions: all open at once (v6.2); v6.1 kept one at a time in save.mission = { i, n }
 if (!save.missions || typeof save.missions !== 'object') {
@@ -428,6 +430,12 @@ const baitRig = new BaitRig(scene, () => createFish(SPECIES.find((s) => s.id ===
 const baitClose = new BaitCloseup(() => createFish(SPECIES.find((s) => s.id === 'loach'), 8));
 const fx = new Effects(scene);
 const lfx = new LegendFX(scene);
+const fwx = new Fireworks(scene);
+fwx.onLaunch = () => sound.fwLaunch();
+fwx.onBurst = (d, kind) => {
+  // light travels at once, the bang arrives later
+  setTimeout(() => { sound.fwBoom(d, kind); if (d < 140) Haptics.pattern([[30, 160], [40, 0], [18, 90]]); }, Math.min(600, d / 340 * 1000));
+};
 const input = new Input();
 const sound = new Sound();
 
@@ -3085,6 +3093,62 @@ function renderCook() {
     persist(); renderCook(); toast('🛠 요리 도구와 재료를 받았어요', 1.6);
   };
 }
+// ---------------------------------------------------------------- fireworks (v6.9)
+const FW_KITS = [
+  { id: 'one', icon: '🎆', name: '불꽃 한 발 세트', pack: 5, price: 300, desc: '한 번에 한 발씩, 5발 들어 있어요. 국화·버들·고리·점멸 등 모양이 랜덤으로 터져요.' },
+  { id: 'show', icon: '🎇', name: '불꽃놀이 쇼 키트', pack: 1, price: 1500, desc: '10발 연속 발사 뒤에 하트와 대형 피날레까지 이어지는 15초짜리 쇼예요.' },
+];
+const fwNight = () => world.night >= 0.5;
+function shopFireworksSection(list) {
+  const h = document.createElement('h3');
+  h.className = 'shopHead';
+  h.innerHTML = '🎆 불꽃놀이 <small style="font-weight:400;opacity:.7;font-size:12px">· 밤(저녁 8시~새벽 5시)에 화면 왼쪽의 🎆 버튼으로 쏘아 올려요</small>';
+  list.appendChild(h);
+  for (const k of FW_KITS) {
+    const el = document.createElement('div');
+    el.className = 'shopItem decorItem';
+    el.innerHTML = `<div class="decorIcon">${k.icon}</div><div class="si"><b>${k.name}</b> <small class="tag">보유 ${save.fw[k.id] || 0}${k.id === 'one' ? '발' : '개'}</small><br><small>${k.desc}</small></div>`;
+    const btn = document.createElement('button');
+    btn.textContent = `💰 ${k.price.toLocaleString()}${k.pack > 1 ? ` · ${k.pack}발` : ''}`;
+    btn.disabled = save.coins < k.price;
+    btn.onclick = () => {
+      if (save.coins < k.price) return;
+      save.coins -= k.price; save.fw[k.id] = (save.fw[k.id] || 0) + k.pack;
+      persist(); renderShop(); updateHud(true); sound.coin(); Haptics.catch();
+      toast(`${k.icon} ${k.name}를 샀어요 · ${fwNight() ? '지금 바로 쏠 수 있어요!' : '밤이 되면 화면 왼쪽에 🎆 버튼이 나타나요'}`, 2.4, 'good');
+    };
+    el.appendChild(btn);
+    list.appendChild(el);
+  }
+}
+let fwShown = '';
+function updateFireworksBtn() {
+  const can = fwNight() && ['ready', 'waiting', 'walk'].includes(G.state) && G.panel === null;
+  const one = save.fw.one || 0, show = save.fw.show || 0;
+  const key = can ? `${one}:${show}` : '';
+  if (key === fwShown) return;
+  fwShown = key;
+  const box = $('fwBox');
+  box.classList.toggle('on', can && one + show > 0);
+  $('fwOne').style.display = one ? '' : 'none';
+  $('fwShow').style.display = show ? '' : 'none';
+  $('fwOneN').textContent = one;
+  $('fwShowN').textContent = show;
+}
+function fireFireworks(kind) {
+  if (!fwNight()) { toast('🎆 불꽃놀이는 밤에만 쏠 수 있어요', 1.6, 'bad'); return; }
+  if (!(save.fw[kind] > 0)) return;
+  if (kind === 'show' && fwx.queue.length) { toast('🎇 쇼가 아직 진행 중이에요', 1.4); return; }
+  save.fw[kind]--;
+  if (kind === 'show') { fwx.show(camera); toast('🎇 불꽃놀이 쇼 시작!', 2, 'good'); }
+  else fwx.launch(camera);
+  persist();
+  fwShown = null;
+  missionEv('firework');
+}
+$('fwOne').addEventListener('click', () => fireFireworks('one'));
+$('fwShow').addEventListener('click', () => fireFireworks('show'));
+
 function shopCookSection(list) {
   const h = document.createElement('h3');
   h.className = 'shopHead'; h.id = 'shopCookHead';
@@ -3184,7 +3248,7 @@ function missionEv(ev, data) {
 }
 /** runs fn once nothing is in the way (fish card, fight, cut-scene) */
 function whenCalm(fn) {
-  if (['ready', 'waiting', 'walk'].includes(G.state) && !G.panel && !$('lvUp').classList.contains('show') && !$('card').classList.contains('show')) fn();
+  if (['ready', 'waiting', 'walk'].includes(G.state) && !G.panel && !fwx.busy && !$('lvUp').classList.contains('show') && !$('card').classList.contains('show')) fn();
   else setTimeout(() => whenCalm(fn), 500);
 }
 let msCheerQ = Promise.resolve();
@@ -3934,6 +3998,7 @@ function travel(id, text, portal, arriveMsg) {
   ready.then(async () => {
    try {
     const hour = world.hour;
+    fwx.clear();
     world.dispose();
     save.loc = id;
     world = new World(scene, loc, renderer, QNAME);
@@ -4224,6 +4289,7 @@ function renderShop() {
     list.appendChild(el);
   }
   shopCookSection(list);
+  shopFireworksSection(list);
   const h = document.createElement('h3');
   h.className = 'shopHead';
   h.textContent = '🐠 어항';
@@ -4471,6 +4537,8 @@ function frame(now) {
   updateThumbs(dt);
   fx.update(dt, world);
   lfx.update(dt, camera.position);
+  if (fwx.busy) fwx.update(rdt, renderer.domElement.height, camera.fov);
+  updateFireworksBtn();
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').className = ''; }
   updateHud(false);
   updatePortal();
@@ -4573,7 +4641,7 @@ window.__debug = {
   },
   travel: (id) => { if (!save.unlocked.includes(id)) save.unlocked.push(id); travel(id); },
   aqua: () => openAquarium(),
-  legend: () => openPanel('panelLegend'), checkLegend, geo, pickSpecies: () => pickSpecies(),
+  legend: () => openPanel('panelLegend'), checkLegend, geo, pickSpecies: () => pickSpecies(), fwx, fireFireworks,
   aquarium,
   forceSpecies: (id) => { const sp = SPECIES.find((s) => s.id === id); pickSpeciesOverride = sp; },
 };

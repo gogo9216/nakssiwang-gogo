@@ -30,5 +30,6 @@ export const MISSIONS = [
   { id: 'magic', icon: '✨', title: '마법 등급 물고기', desc: '이름이 파란색인 마법 등급 이상 물고기를 낚아요. 깊은 곳·새벽·저녁이 유리해요', ev: 'catch', goal: 1, coins: 500, xp: 70,
     when: (sp) => sp.rarity >= 2 },
   { id: 'profit', icon: '📈', title: '미끼 되팔아 수익', desc: '📈 미끼 시세에서 쌀 때 사 두고, 오른 뒤 되팔아 이익을 내요', ev: 'profit', goal: 1, coins: 500, xp: 60 },
+  { id: 'firework', icon: '🎆', title: '밤하늘 불꽃놀이', desc: '🛒 상점에서 불꽃놀이 키트를 사서 밤에 쏘아 올려요', ev: 'firework', goal: 1, coins: 200, xp: 30 },
   { id: 'travel', icon: '🗺️', title: '새 낚시터로', desc: '🗺️ 지도에서 안개 계곡 같은 새 낚시터를 열고 가 봐요', ev: 'travel', goal: 1, coins: 1000, xp: 100 },
 ];

@@ -484,6 +484,48 @@ export class Sound {
     for (let i = 0; i < 10; i++) this.tone(2600 + Math.random() * 2200, 0.95 + i * 0.05, 0.12, 'sine', 0.025);
   }
 
+  /** a firework rocket: a rising whistle over a hiss */
+  fwLaunch() {
+    if (!this.ctx) return;
+    const c = this.ctx, t = c.currentTime, dur = 1.5 + Math.random() * 0.4;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(900 + Math.random() * 300, t);
+    o.frequency.exponentialRampToValueAtTime(2600 + Math.random() * 900, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.035, t + 0.15);
+    g.gain.setValueAtTime(0.035, t + dur * 0.8); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(this.master); o.start(t); o.stop(t + dur + 0.05);
+    const src = this._noiseSrc(), hp = c.createBiquadFilter(), g2 = c.createGain();
+    hp.type = 'highpass'; hp.frequency.value = 2500;
+    g2.gain.setValueAtTime(0.0001, t); g2.gain.exponentialRampToValueAtTime(0.06, t + 0.05); g2.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.9);
+    src.connect(hp).connect(g2).connect(this.master); src.start(t, Math.random()); src.stop(t + dur);
+  }
+
+  /** a firework burst: a deep boom, then crackles for the glittering kinds */
+  fwBoom(dist = 80, kind = 'peony') {
+    if (!this.ctx) return;
+    const c = this.ctx, t = c.currentTime, v = Math.min(1, 70 / Math.max(30, dist));
+    const src = this._noiseSrc(), lp = c.createBiquadFilter(), g = c.createGain();
+    lp.type = 'lowpass'; lp.frequency.setValueAtTime(900, t); lp.frequency.exponentialRampToValueAtTime(70, t + 1.4);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.55 * v, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
+    src.playbackRate.value = 0.6;
+    src.connect(lp).connect(g).connect(this.master); src.start(t, Math.random()); src.stop(t + 2.3);
+    const o = c.createOscillator(), og = c.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(38, t + 0.5);
+    og.gain.setValueAtTime(0.4 * v, t); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    o.connect(og).connect(this.master); o.start(t); o.stop(t + 0.75);
+    if (kind === 'strobe' || kind === 'chrys' || kind === 'willow' || kind === 'palm') {
+      const n = kind === 'willow' ? 22 : 34;
+      for (let i = 0; i < n; i++) {
+        const s = t + 0.5 + Math.random() * (kind === 'willow' ? 2.2 : 1.3);
+        const ns = this._noiseSrc(), bp = c.createBiquadFilter(), ng = c.createGain();
+        bp.type = 'bandpass'; bp.frequency.value = 2500 + Math.random() * 4000; bp.Q.value = 3;
+        ng.gain.setValueAtTime(0.0001, s); ng.gain.exponentialRampToValueAtTime(0.07 * v, s + 0.003); ng.gain.exponentialRampToValueAtTime(0.0001, s + 0.04);
+        ns.connect(bp).connect(ng).connect(this.master); ns.start(s, Math.random()); ns.stop(s + 0.05);
+      }
+    }
+  }
+
   /** XP orbs landing on the level chip */
   xpGain() {
     if (!this.ctx) return;

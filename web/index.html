@@ -801,6 +801,12 @@
   @keyframes xpHit { 0% { transform: scale(1); box-shadow: 0 0 0 rgba(160,255,100,0); } 30% { transform: scale(1.18); box-shadow: 0 0 24px rgba(160,255,100,.9); } 100% { transform: scale(1); box-shadow: 0 0 0 rgba(160,255,100,0); } }
 
   /* beginner missions (v6.1) */
+  #fwBox { position: fixed; z-index: 5; left: max(14px, env(safe-area-inset-left)); top: 50%; transform: translateY(-20%); display: none; flex-direction: column; gap: 10px; }
+  #fwBox.on { display: flex; }
+  #fwBox button { position: relative; width: 58px; height: 58px; border-radius: 50%; font-size: 28px; color: #fff; cursor: pointer; border: 1.5px solid rgba(255,190,110,.75); box-shadow: 0 0 14px rgba(255,140,200,.45); animation: fwPulse 2.4s ease-in-out infinite alternate; padding: 0; }
+  #fwBox button b { position: absolute; right: -4px; bottom: -4px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: #ff4f8a; font-size: 12px; line-height: 22px; font-weight: 800; box-sizing: border-box; }
+  @keyframes fwPulse { from { box-shadow: 0 0 8px rgba(255,140,200,.35); } to { box-shadow: 0 0 20px rgba(255,190,110,.75); } }
+  body.cine #fwBox, body.aquaOpen #fwBox { display: none; }
   #missionChip { position: fixed; z-index: 5; left: max(12px, env(safe-area-inset-left)); top: max(64px, calc(env(safe-area-inset-top) + 64px)); display: flex; gap: 8px; align-items: center; max-width: min(300px, 36vw); padding: 7px 12px 9px 9px; border-radius: 14px; color: #fff; text-align: left; cursor: pointer; border: 1px solid rgba(255,214,120,.55); font-family: inherit; }
   #missionChip.gone { display: none; }
   body:not([data-state="ready"]):not([data-state="waiting"]):not([data-state="approach"]):not([data-state="nibble"]):not([data-state="walk"]) #missionChip, body.cine #missionChip, body.aquaOpen #missionChip, body:has(.panel.show) #missionChip, body:has(#invDrawer.show) #missionChip { display: none; }
@@ -910,6 +916,7 @@
 <button id="missionChip" class="glass gone"><span id="msIcon">📜</span><span class="msTx"><small id="msStep"></small><b id="msTitle"></b><span id="msDesc"></span><i class="msBar"><i id="msBar"></i></i></span></button>
 <div id="prompt"></div>
 <button id="legendChip" class="glass"></button>
+<div id="fwBox"><button id="fwOne" class="glass" aria-label="불꽃 한 발">🎆<b id="fwOneN"></b></button><button id="fwShow" class="glass" aria-label="불꽃놀이 쇼">🎇<b id="fwShowN"></b></button></div>
 <div id="cine"><div class="bar top"></div><div class="bar bot"></div><div id="cineVig"></div></div>
 <div id="cineFlash"></div>
 <div id="legendTitle"></div>
