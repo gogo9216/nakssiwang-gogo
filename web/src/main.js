@@ -3035,6 +3035,12 @@ function renderSpots() {
     list.appendChild(el);
   }
 }
+/** the "simulation" arrival: wireframe grid, scan sweep to textures, its own sound and haptics */
+function arriveFx() {
+  sim.start();
+  sound.simArrive(3.4);
+  Haptics.pattern([[12, 90], [40, 0], [12, 90], [60, 0], [12, 90], [900, 0], [30, 60], [300, 0], [40, 120]]);
+}
 function moveSpot(id) {
   if (!['ready', 'walk', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
   closePanel();
@@ -3051,7 +3057,8 @@ function moveSpot(id) {
     setState('ready');
     persist();
     updateHud(true);
-    setTimeout(() => { fade.classList.remove('show'); toast(`${s.def.icon} ${s.def.name}`, 2); }, 250);
+    arriveFx();
+    setTimeout(() => { fade.classList.remove('show'); toast(`${s.def.icon} ${s.def.name}`, 2); }, 60);
   }, 650);
 }
 $('btnSpot').addEventListener('click', () => openPanel('panelSpot'));
@@ -3082,9 +3089,7 @@ function travel(id, text, portal, arriveMsg) {
     setState('ready');
     persist();
     updateHud(true);
-    sim.start();
-    sound.simArrive(3.4);
-    Haptics.pattern([[12, 90], [40, 0], [12, 90], [60, 0], [12, 90], [900, 0], [30, 60], [300, 0], [40, 120]]);
+    arriveFx();
     setTimeout(() => {
       fade.classList.remove('show');
       if (arriveMsg) toast(arriveMsg, 3.6, 'good');
