@@ -97,9 +97,9 @@ export class Fireworks {
     if (d.lengthSq() < 1e-4) d.set(0, 0, -1);
     d.normalize();
     const side = new THREE.Vector3(-d.z, 0, d.x);
-    const dist = rnd(115, 165), lat = rnd(-45, 45);
+    const dist = rnd(125, 175), lat = rnd(-45, 45);
     const x = camera.position.x + d.x * dist + side.x * lat, z = camera.position.z + d.z * dist + side.z * lat;
-    const apex = rnd(17, 30); // low enough to burst inside the view while looking at the water
+    const apex = rnd(42, 62); // well above the far ridges; the view tilts up a little to follow
     // rise time from v^2 = 2 g h with the rocket's own gravity
     const g = 12, vy = Math.sqrt(2 * g * apex);
     this.shells.push({ x, y: 0.5, z, vx: rnd(-1.5, 1.5), vy, vz: rnd(-1.5, 1.5), g, kind: kind || BURSTS[Math.floor(Math.random() * BURSTS.length)], pal: PALETTES[Math.floor(Math.random() * PALETTES.length)], cam: camera, emit: 0 });

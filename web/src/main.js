@@ -1955,6 +1955,22 @@ function renderGearBox() {
       mg.appendChild(el);
     }
   }
+  if (FW_KITS.some((k) => save.fw[k.id] > 0)) {
+    sec('🎆 불꽃놀이');
+    const fg = document.createElement('div'); fg.className = 'gbGrid'; d.appendChild(fg);
+    for (const k of FW_KITS) {
+      const n = save.fw[k.id] || 0;
+      if (!n) continue;
+      const el = document.createElement('button');
+      el.className = 'gbItem';
+      el.innerHTML = `<span class="gbIcon">${k.icon}</span><b>${k.name}</b><small>× ${n}${k.id === 'one' ? '발' : '개'}</small><span class="gbMark">${fwNight() ? '쏘기' : '🌙 밤에만'}</span>`;
+      el.onclick = () => {
+        if (!fwNight()) { toast('🌙 불꽃놀이는 밤(저녁 8시~새벽 5시)에만 쏠 수 있어요', 2); return; }
+        closePanel(); fireFireworks(k.id);
+      };
+      fg.appendChild(el);
+    }
+  }
   const go = document.createElement('div'); go.className = 'gbLinks';
   go.innerHTML = '<button id="gbShop">🛒 상점</button><button id="gbMk">📈 미끼 시세</button><button id="gbInv">🎒 인벤토리 · 판매</button>';
   d.appendChild(go);
@@ -2615,6 +2631,20 @@ function renderInventory() {
     if (have > 1) col.append(sellButton(`모두<small>+${(m.price * have).toLocaleString()}</small>`, false, true, () => { save.mats[m.id] = 0; sellDone(m.price * have, `${m.icon} ${m.name} ${have}개`); }));
     d.appendChild(invLine(el, [col]));
   }
+  if (FW_KITS.some((k) => save.fw[k.id] > 0)) {
+    hd('🎆 불꽃놀이');
+    for (const k of FW_KITS) {
+      const n = save.fw[k.id] || 0;
+      if (!n) continue;
+      const el = document.createElement('div');
+      el.className = 'baitItem fwItem';
+      el.innerHTML = `<span class="bi">${k.icon}</span><span class="bn"><b>${k.name} ×${n}${k.id === 'one' ? '발' : '개'}</b><small>${fwNight() ? '지금 밤이에요 — 쏘아 올릴 수 있어요!' : '밤(저녁 8시~새벽 5시)에 쏠 수 있어요'}</small></span>`;
+      const b = sellButton(fwNight() ? '🎆 쏘기' : '🌙 밤에만', !fwNight() || !['ready', 'walk'].includes(G.state), false, () => {
+        $('invDrawer').classList.remove('show'); fireFireworks(k.id);
+      });
+      d.appendChild(invLine(el, [b]));
+    }
+  }
   if (save.dishes.length) {
     hd(`🍽️ 요리 ${save.dishes.length}`);
     for (const x of [...save.dishes].reverse()) d.appendChild(dishRow(x, { inv: true }));
@@ -3140,6 +3170,7 @@ function fireFireworks(kind) {
   if (!(save.fw[kind] > 0)) return;
   if (kind === 'show' && fwx.queue.length) { toast('🎇 쇼가 아직 진행 중이에요', 1.4); return; }
   save.fw[kind]--;
+  if (LOOK_FREE.has(G.state) && !look.drag) look.tPitch = Math.max(look.tPitch, 0.32); // look up at the sky
   if (kind === 'show') { fwx.show(camera); toast('🎇 불꽃놀이 쇼 시작!', 2, 'good'); }
   else fwx.launch(camera);
   persist();
