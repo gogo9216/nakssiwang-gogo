@@ -407,6 +407,36 @@ export class Sound {
     [392, 329.63, 261.63].forEach((f, i) => this.tone(f, i * 0.14, 0.3, 'triangle', 0.14));
   }
 
+  /** cooking: sizzle (grill), bubbling (stew) or knife taps (raw) */
+  cook(m = 'grill') {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (m === 'raw') { for (let i = 0; i < 5; i++) this.tone(2400 + Math.random() * 600, i * 0.13, 0.04, 'square', 0.05); return; }
+    if (m === 'stew') {
+      for (let i = 0; i < 9; i++) {
+        const o = this.ctx.createOscillator(), g = this.ctx.createGain(), s = t + i * 0.11 + Math.random() * 0.05;
+        o.type = 'sine'; o.frequency.setValueAtTime(280 + Math.random() * 200, s); o.frequency.exponentialRampToValueAtTime(700 + Math.random() * 300, s + 0.06);
+        g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(0.12, s + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, s + 0.07);
+        o.connect(g).connect(this.master); o.start(s); o.stop(s + 0.08);
+      }
+      return;
+    }
+    const src = this._noiseSrc();
+    const hp = this.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3000;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.05);
+    g.gain.setValueAtTime(0.16, t + 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.2);
+    src.connect(hp).connect(g).connect(this.master);
+    src.start(t); src.stop(t + 1.25);
+  }
+
+  /** eating: two soft munches and a happy chime */
+  eat() {
+    if (!this.ctx) return;
+    for (let i = 0; i < 2; i++) this.tone(180 - i * 30, i * 0.16, 0.09, 'triangle', 0.14);
+    this.tone(784, 0.36, 0.18, 'sine', 0.09); this.tone(1175, 0.46, 0.3, 'sine', 0.08);
+  }
+
   coin() {
     if (!this.ctx) return;
     this.tone(987.77, 0, 0.08, 'square', 0.06);

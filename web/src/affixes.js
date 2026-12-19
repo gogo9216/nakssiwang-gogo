@@ -1,3 +1,4 @@
+import { cookTagsHTML } from './cooking.js';
 // Diablo-style random "affixes" rolled on every catch, and the item-tooltip renderer.
 import { levelReq } from './rpg.js';
 import { RARITY, RODS } from './fishdata.js';
@@ -95,6 +96,7 @@ export function tooltipHTML(rec, sp, opts = {}) {
         <div class="nm">${rec.ancient ? '<span class="anc">고대의</span> ' : ''}${sp.name}</div>
         <div class="ty">${rec.ancient ? '고대 ' : ''}${r.name} ${kind}</div>
         <div class="ip"><b>${ap.power}</b> 물고기 파워</div>
+        ${cookTagsHTML(sp)}
       </div>
       ${pic}
     </div>

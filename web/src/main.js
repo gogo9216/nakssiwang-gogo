@@ -20,6 +20,7 @@ import { BaitRig, BaitCloseup } from './baitmodel.js';
 import { STATS, STAT_MAX, MAX_LEVEL, xpToNext, catchXP, levelReq, defaultChar, addXP } from './rpg.js';
 import { Sound } from './audio.js';
 import { SimReveal } from './simfx.js';
+import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
 const $ = (id) => document.getElementById(id);
@@ -44,7 +45,7 @@ function defaultSave() {
   return {
     coins: START_COINS, rod: 0, owned: [0], log: {}, hour: 6.2, total: 0,
     loc: 'lake', unlocked: ['lake'], tanks: [[]], tankIdx: 0, spot: {}, spotsOwned: [], walkPos: {}, decorOwned: [], tankDecor: [[]],
-    bait: 'worm', baits: {}, char: defaultChar(), skills: {}, slots: [], mats: {}, hidden: null, hiddenVisits: 0, recipes: [],
+    bait: 'worm', baits: {}, char: defaultChar(), skills: {}, slots: [], mats: {}, hidden: null, hiddenVisits: 0, recipes: [], cookTools: [], cookIng: {}, dishes: [],
     settings: { vib: true, vibStrength: 1, sound: true, sensors: true, sens: 1, quality: 'medium', saver: true },
   };
 }
@@ -70,6 +71,10 @@ if (Array.isArray(save.decorOn)) { if (!save.tankDecor || !save.tankDecor.some((
 if (!Array.isArray(save.tankDecor)) save.tankDecor = [[]];
 while (save.tankDecor.length < save.tanks.length) save.tankDecor.push([]);
 // save.decorOn: decorations of the tank on show (not stored, tankDecor is)
+// cooking (v5.9): tools, ingredients, finished dishes
+if (!Array.isArray(save.cookTools)) save.cookTools = [];
+if (!save.cookIng || typeof save.cookIng !== 'object') save.cookIng = {};
+if (!Array.isArray(save.dishes)) save.dishes = [];
 if (!Array.isArray(save.catchLog)) save.catchLog = []; // every catch, newest last (shown in the bucket)
 if (!Array.isArray(save.tankPlantsOff)) save.tankPlantsOff = [];
 if (!Array.isArray(save.plantsOwned)) save.plantsOwned = [];
@@ -957,6 +962,7 @@ function showCard() {
   $('card').innerHTML = tooltipHTML(c.rec, c.sp, { badge, img: thumbOf(c.sp) }) + `<div class="xpStrip">✨ 경험치 <b>+${c.xp}</b>${c.ups ? ` · <em>레벨 업! Lv.${save.char.level}</em>` : ` · Lv.${save.char.level} (${Math.round((save.char.xp / xpToNext(save.char.level)) * 100)}%)`}</div>` + `<div class="d4btns">
       <button id="cardSell" class="d4btn gold">판매 <b>+${c.value.toLocaleString()}</b></button>
       <button id="cardKeep" class="d4btn" ${full && !(nextPrice && save.coins >= nextPrice) ? 'disabled' : ''}>${full ? (nextPrice ? `🐠 어항 가득 · 새 어항 사서 넣기 <small>💰 ${nextPrice.toLocaleString()}</small>` : '🐠 어항이 모두 가득 찼어요') : `🐠 어항${save.tanks.length > 1 ? ' ' + (ti + 1) : ''}에 넣기 <small>${save.tanks[ti].length}/${TANK_CAP}</small>`}</button>
+          ${cookMethods(c.sp).length ? '<button id="cardCook" class="d4btn cook">🍳 요리</button>' : ''}
     </div>`;
   const logged = save.catchLog.findLast((e) => e.t === c.rec.t && e.id === c.rec.id);
   $('cardSell').onclick = () => {
@@ -978,6 +984,25 @@ function showCard() {
     sound.plop(1);
     toast(`어항${save.tanks.length > 1 ? ' ' + (ti + 1) : ''}에 넣었어요 (${save.tanks[ti].length}/${TANK_CAP})${save.tanks[ti].length >= TANK_CAP ? ' · 가득 찼어요' : ''}`, 1.8, 'good');
     finishShowcase();
+  };
+  if ($('cardCook')) $('cardCook').onclick = () => {
+    // the buttons row turns into the cooking choices (with a way back)
+    const row = $('card').querySelector('.d4btns');
+    const main = [...row.children];
+    const back = document.createElement('button');
+    back.className = 'd4btn back'; back.textContent = '↩';
+    back.onclick = () => row.replaceChildren(...main);
+    row.replaceChildren(back, cookButtons(c.sp, c.rec, (dish) => {
+      if (logged) { logged.fate = 'cooked'; logged.dish = dish.m; }
+      persist();
+      toast(`${METHODS[dish.m].icon} ${dishName(dish)} 완성!`, 1.8, 'good');
+      row.innerHTML = `<button id="cdEat" class="d4btn eat">😋 먹기 <b>+${dish.xp.toLocaleString()}</b> <small>XP</small></button>
+        <button id="cdSell" class="d4btn gold">판매 <b>+${dish.v.toLocaleString()}</b></button>
+        <button id="cdKeep" class="d4btn">🍽️ 보관</button>`;
+      $('cdEat').onclick = () => { const ups = eatDish(dish, true); if (ups) c.ups = (c.ups || 0) + ups; finishShowcase(); };
+      $('cdSell').onclick = () => { sellDish(dish); finishShowcase(); };
+      $('cdKeep').onclick = () => { toast(`🍽️ ${dishName(dish)}을(를) 보관했어요 · 🍳 버튼에서 먹거나 팔 수 있어요`, 2.2, 'good'); finishShowcase(); };
+    }));
   };
   $('card').classList.add('show');
   sound.fanfare(c.sp.rarity + (c.rec.ancient ? 2 : 0));
@@ -1700,7 +1725,8 @@ function renderBucket() {
     const loc = e.loc ? locationById(e.loc) : null;
     const time = new Date(e.t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
     const fate = e.fate === 'sold' ? `<em class="bkFate sold">💰 판매 +${(e.value || 0).toLocaleString()}</em>`
-      : e.fate === 'tank' ? `<em class="bkFate tank">🐠 어항${e.tank ? ' ' + e.tank : ''}</em>` : '<em class="bkFate">🪣 보관</em>';
+      : e.fate === 'tank' ? `<em class="bkFate tank">🐠 어항${e.tank ? ' ' + e.tank : ''}</em>`
+      : e.fate === 'cooked' ? `<em class="bkFate cooked">${METHODS[e.dish] ? METHODS[e.dish].icon + ' ' + METHODS[e.dish].name : '🍳 요리'}</em>` : '<em class="bkFate">🪣 보관</em>';
     const el = document.createElement('button');
     el.className = 'baitItem invFish bkRow' + (sp.special ? ' special' : '');
     el.style.setProperty('--rc', r.color);
@@ -1976,6 +2002,7 @@ function openPanel(id) {
   if (id === 'panelSpot') renderSpots();
   if (id === 'panelChar') renderChar();
   if (id === 'panelLab') renderLab();
+  if (id === 'panelCook') renderCook();
   if (id === 'panelGear') renderGearBox();
   if (id === 'panelBucket') { renderBucket(); if (!save.bucketOpened) { save.bucketOpened = true; persist(); updateBucketTagText(); } }
   sound.click(0.08, 1800);
@@ -1990,6 +2017,7 @@ function closePanel() {
 }
 $('btnDex').addEventListener('click', () => openPanel('panelDex'));
 $('btnShop').addEventListener('click', () => openPanel('panelShop'));
+$('btnCook').addEventListener('click', () => openPanel('panelCook'));
 
 // ================================================================ skills in the fight (learned in the skill tree, up to 3 slots)
 function useSkill(id) {
@@ -2431,6 +2459,7 @@ function updateInvBtn() {
   $('invRodSw').style.background = r.color;
   $('invRodSw').style.boxShadow = r.glow ? `0 0 8px ${r.glow}` : '';
   $('invCount').textContent = save.owned.length > 1 ? save.owned.length : '';
+  $('dishBadge').textContent = save.dishes.length || '';
 }
 function renderInventory() {
   const d = $('invList');
@@ -2521,6 +2550,17 @@ function renderInventory() {
     col.append(sellButton(`1개<small>+${m.price}</small>`, false, false, () => { save.mats[m.id]--; sellDone(m.price, `${m.icon} ${m.name}`); }));
     if (have > 1) col.append(sellButton(`모두<small>+${(m.price * have).toLocaleString()}</small>`, false, true, () => { save.mats[m.id] = 0; sellDone(m.price * have, `${m.icon} ${m.name} ${have}개`); }));
     d.appendChild(invLine(el, [col]));
+  }
+  if (save.dishes.length) {
+    hd(`🍽️ 요리 ${save.dishes.length}`);
+    for (const x of [...save.dishes].reverse()) d.appendChild(dishRow(x, { inv: true }));
+  }
+  {
+    const ck = document.createElement('button');
+    ck.className = 'baitItem labLink cookLink';
+    ck.innerHTML = `<span class="bi">🍳</span><span class="bn"><b>요리 — 물고기로 요리하기</b><small>도구 ${save.cookTools.length}/${COOK_TOOLS.length} · ${COOK_INGS.map((i) => `${i.icon}${save.cookIng[i.id] || 0}`).join(' ')} · 먹으면 경험치 대폭 상승</small></span>`;
+    ck.onclick = () => { $('invDrawer').classList.remove('show'); openPanel('panelCook'); };
+    d.appendChild(ck);
   }
   d.appendChild(recipeBox(true));
   const lab = document.createElement('button');
@@ -2787,6 +2827,194 @@ function showRecipeCard(r) {
   sound.legendTitle();
   Haptics.pattern([[60, 150], [60, 0], [60, 200], [60, 0], [200, 255]]);
 }
+
+// ============================================================ cooking
+// Fish from the tanks (or a fresh catch) become dishes: eat them for a lot of XP, or sell them.
+const DISH_MAX = 40;
+const spOf = (id) => SPECIES.find((x) => x.id === id);
+const toolOf = (m) => COOK_TOOLS.find((t) => t.id === METHODS[m].tool);
+const ingOf = (m) => COOK_INGS.find((i) => i.id === METHODS[m].ing);
+/** why a method can't be used now ('' = it can) */
+function cookBlock(m) {
+  if (!save.cookTools.includes(METHODS[m].tool)) { const t = toolOf(m); return `${t.icon} ${t.name} 필요`; }
+  if (!(save.cookIng[METHODS[m].ing] > 0)) { const i = ingOf(m); return `${i.icon} ${i.name} 없음`; }
+  if (save.dishes.length >= DISH_MAX) return '요리가 너무 많아요';
+  return '';
+}
+const dishName = (d) => METHODS[d.m].dish(spOf(d.id).name);
+function cookFish(rec, sp, m) {
+  save.cookIng[METHODS[m].ing]--;
+  const d = { id: sp.id, len: rec.len, m, t: Date.now(), anc: !!rec.ancient,
+    xp: dishXP(catchXP(sp, rec, false), m), v: dishValue(appraise(rec, sp).value, m) };
+  save.dishes.push(d);
+  save.cookedN = (save.cookedN || 0) + 1;
+  sound.cook(m);
+  Haptics.pattern(m === 'raw' ? [[15, 120], [110, 0], [15, 120], [110, 0], [15, 120]] : [[220, 60], [80, 0], [220, 80]]);
+  return d;
+}
+function eatFx(d) {
+  const el = $('eatFx');
+  el.innerHTML = `<div class="ef1">${METHODS[d.m].icon}</div><b>${dishName(d)}</b><span>😋 경험치 +${d.xp.toLocaleString()}</span>`;
+  el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+  clearTimeout(eatFx.t); eatFx.t = setTimeout(() => el.classList.remove('show'), 2100);
+}
+function eatDish(d, quiet) {
+  const k = save.dishes.indexOf(d);
+  if (k < 0) return;
+  save.dishes.splice(k, 1);
+  const ups = addXP(save.char, d.xp);
+  save.eatenN = (save.eatenN || 0) + 1;
+  persist(); updateHud(true); updateLvChip(); updateInvBtn();
+  sound.eat(); Haptics.pattern([[40, 120], [90, 0], [40, 120], [160, 0], [120, 200]]);
+  eatFx(d);
+  if (G.panel === 'panelCook') renderCook();
+  if (ups && !quiet) setTimeout(() => { closePanel(); showLevelUp(ups); }, 1500);
+  return ups;
+}
+function sellDish(d) {
+  const k = save.dishes.indexOf(d);
+  if (k < 0) return;
+  save.dishes.splice(k, 1);
+  save.coins += d.v;
+  persist(); updateHud(true); updateInvBtn();
+  sound.coin(); Haptics.tick && Haptics.tick();
+  toast(`${METHODS[d.m].icon} ${dishName(d)} 판매 · 💰 +${d.v.toLocaleString()}`, 1.8, 'good');
+  if (G.panel === 'panelCook') renderCook();
+}
+function dishRow(d, opts = {}) {
+  const sp = spOf(d.id), M = METHODS[d.m];
+  const el = document.createElement('div');
+  el.className = 'dishRow';
+  el.style.setProperty('--mc', M.color);
+  el.innerHTML = `<span class="dishPic"><img src="${thumbs[sp.id] || thumbOf(sp)}" alt=""><i>${M.icon}</i></span>
+    <span class="bn"><b>${dishName(d)}${d.anc ? ' ⚜' : ''}</b><small>${d.len.toFixed(0)}cm ${sp.name} · ${M.name}</small></span>`;
+  const col = document.createElement('div'); col.className = 'dishBtns';
+  const eat = document.createElement('button'); eat.className = 'eatBtn';
+  eat.innerHTML = `😋 먹기<small>경험치 +${d.xp.toLocaleString()}</small>`;
+  eat.onclick = () => eatDish(d);
+  col.append(eat, sellButton(`판매<small>+${d.v.toLocaleString()}</small>`, false, false, () => { sellDish(d); if (opts.inv) renderInventory(); }));
+  el.appendChild(col);
+  return el;
+}
+/** buttons to cook one fish: one per method it allows */
+function cookButtons(sp, rec, onCooked) {
+  const box = document.createElement('div'); box.className = 'cookBtns';
+  const ms = cookMethods(sp);
+  if (!ms.length) { box.innerHTML = `<em class="noFood">🚫 식용불가 · ${notFoodWhy(sp)}</em>`; return box; }
+  for (const m of ms) {
+    const M = METHODS[m], why = cookBlock(m);
+    const b = document.createElement('button');
+    b.className = 'cookBtn' + (why ? ' blocked' : '');
+    b.style.setProperty('--mc', M.color);
+    b.innerHTML = `${M.icon} ${M.name}<small>${why || `경험치 +${dishXP(catchXP(sp, rec, false), m).toLocaleString()}`}</small>`;
+    b.onclick = () => {
+      if (why) { toast(`${why}\n🛒 상점의 🍳 요리 도구·재료에서 살 수 있어요`, 2.2, 'tip'); return; }
+      onCooked(cookFish(rec, sp, m));
+    };
+    box.appendChild(b);
+  }
+  return box;
+}
+function renderCook() {
+  const d = $('cookList');
+  d.innerHTML = '';
+  // kitchen: tools and ingredients
+  const kit = document.createElement('div'); kit.className = 'cookKit';
+  kit.innerHTML = COOK_TOOLS.map((t) => `<span class="${save.cookTools.includes(t.id) ? 'on' : 'off'}">${t.icon} ${t.name}${save.cookTools.includes(t.id) ? '' : ' 🔒'}</span>`).join('') +
+    COOK_INGS.map((i) => `<span class="${save.cookIng[i.id] > 0 ? 'on' : 'off'}">${i.icon} ${i.name} ×${save.cookIng[i.id] || 0}</span>`).join('') +
+    '<button id="cookShop">🛒 도구·재료 사기</button>';
+  d.appendChild(kit);
+  kit.querySelector('#cookShop').onclick = () => { openPanel('panelShop'); setTimeout(() => $('shopCookHead')?.scrollIntoView({ block: 'start' }), 50); };
+  const sec = (t) => { const h = document.createElement('div'); h.className = 'invSec'; h.innerHTML = t; d.appendChild(h); };
+  // finished dishes
+  sec(`🍽️ 완성된 요리 ${save.dishes.length}${save.dishes.length > 1 ? ` <small>· 모두 먹으면 경험치 +${save.dishes.reduce((a, x) => a + x.xp, 0).toLocaleString()}</small>` : ''}`);
+  if (!save.dishes.length) {
+    const e = document.createElement('div'); e.className = 'invEmpty';
+    e.textContent = '아직 만든 요리가 없어요. 아래 어항 물고기로 요리하거나, 물고기를 낚았을 때 카드에서 바로 🍳 요리할 수 있어요.';
+    d.appendChild(e);
+  }
+  for (const x of [...save.dishes].reverse()) d.appendChild(dishRow(x));
+  // fish in the tanks
+  const rows = [];
+  save.tanks.forEach((tank, ti) => tank.forEach((rec) => { const sp = spOf(rec.id); if (sp) rows.push({ rec, sp, ti }); }));
+  const edible = rows.filter((r) => cookMethods(r.sp).length);
+  sec(`🐟 어항 물고기로 요리 ${edible.length}마리${rows.length > edible.length ? ` <small>· 식용불가 ${rows.length - edible.length}마리 제외</small>` : ''}`);
+  if (!edible.length) {
+    const e = document.createElement('div'); e.className = 'invEmpty';
+    e.textContent = rows.length ? '어항에 먹을 수 있는 물고기가 없어요.' : '어항이 비어 있어요. 잡은 물고기를 어항에 넣어 두면 여기서 요리할 수 있어요.';
+    d.appendChild(e);
+  }
+  for (const { rec, sp, ti } of edible.sort((a, b) => b.sp.rarity - a.sp.rarity || b.rec.len - a.rec.len)) {
+    const el = document.createElement('div'); el.className = 'cookFish';
+    el.innerHTML = `<span class="fishPic"><img src="${thumbs[sp.id] || thumbOf(sp)}" alt=""></span><span class="bn"><b style="color:${RARITY[sp.rarity].color}">${sp.name}${rec.ancient ? ' ⚜' : ''}</b><small>${rec.len.toFixed(1)}cm · 어항 ${ti + 1}</small></span>`;
+    el.appendChild(cookButtons(sp, rec, (dish) => {
+      const k = save.tanks[ti].indexOf(rec);
+      if (k >= 0) save.tanks[ti].splice(k, 1);
+      setTimeout(warmAquarium, 1500);
+      persist(); renderCook(); updateInvBtn();
+      toast(`${METHODS[dish.m].icon} ${dishName(dish)} 완성! · 먹거나 팔 수 있어요`, 2, 'good');
+    }));
+    d.appendChild(el);
+  }
+  const tip = document.createElement('div'); tip.className = 'labTip';
+  tip.innerHTML = `💡 요리를 먹으면 물고기를 낚을 때보다 <b>경험치를 4~6배</b> 얻어요 (🔥구이 ×4 · 🍲탕 ×5 · 🔪회 ×6). 팔면 생선보다 비싸게 팔려요. 물고기 카드에 어떤 요리가 되는지 표시돼요.`;
+  d.appendChild(tip);
+  const dev = document.createElement('div'); dev.className = 'labDev';
+  dev.innerHTML = '<button class="devBtn" id="cookDev">🛠 개발용: 요리 도구·재료 받기</button>';
+  d.appendChild(dev);
+  dev.querySelector('#cookDev').onclick = () => {
+    save.cookTools = COOK_TOOLS.map((t) => t.id);
+    for (const i of COOK_INGS) save.cookIng[i.id] = Math.max(save.cookIng[i.id] || 0, 20);
+    persist(); renderCook(); toast('🛠 요리 도구와 재료를 받았어요', 1.6);
+  };
+}
+function shopCookSection(list) {
+  const h = document.createElement('h3');
+  h.className = 'shopHead'; h.id = 'shopCookHead';
+  h.innerHTML = '🍳 요리 도구 <small style="font-weight:400;opacity:.7;font-size:12px">· 잡은 물고기로 요리해서 먹으면 경험치가 크게 올라요</small>';
+  list.appendChild(h);
+  for (const t of COOK_TOOLS) {
+    const owned = save.cookTools.includes(t.id);
+    const el = document.createElement('div');
+    el.className = 'shopItem decorItem' + (owned ? ' equipped' : '');
+    el.innerHTML = `<div class="decorIcon">${t.icon}</div><div class="si"><b>${t.name}</b>${owned ? ' <small class="tag">보유</small>' : ''}<br><small>${t.desc}</small></div>`;
+    const btn = document.createElement('button');
+    if (owned) { btn.textContent = '🍳 요리하기'; btn.onclick = () => openPanel('panelCook'); }
+    else {
+      btn.textContent = `💰 ${t.price.toLocaleString()}`;
+      btn.disabled = save.coins < t.price;
+      btn.onclick = () => {
+        if (save.coins < t.price) return;
+        save.coins -= t.price; save.cookTools.push(t.id);
+        persist(); renderShop(); updateHud(true); sound.coin(); Haptics.catch();
+        toast(`${t.icon} ${t.name}을(를) 샀어요 · 🍳 버튼에서 요리할 수 있어요`, 2.2, 'good');
+      };
+    }
+    el.appendChild(btn);
+    list.appendChild(el);
+  }
+  const h2 = document.createElement('h3');
+  h2.className = 'shopHead';
+  h2.textContent = '🧂 요리 재료';
+  list.appendChild(h2);
+  for (const i of COOK_INGS) {
+    const el = document.createElement('div');
+    el.className = 'shopItem decorItem';
+    el.innerHTML = `<div class="decorIcon">${i.icon}</div><div class="si"><b>${i.name}</b> <small class="tag">보유 ${save.cookIng[i.id] || 0}개</small><br><small>${i.desc}</small></div>`;
+    const btn = document.createElement('button');
+    btn.textContent = `💰 ${i.price.toLocaleString()} · ${i.pack}개`;
+    btn.disabled = save.coins < i.price;
+    btn.onclick = () => {
+      if (save.coins < i.price) return;
+      save.coins -= i.price; save.cookIng[i.id] = (save.cookIng[i.id] || 0) + i.pack;
+      persist(); renderShop(); updateHud(true); sound.coin(); Haptics.catch();
+      toast(`${i.icon} ${i.name} ${i.pack}개를 샀어요`, 1.6, 'good');
+    };
+    el.appendChild(btn);
+    list.appendChild(el);
+  }
+}
+
 function renderLab() {
   const list = $('labList');
   list.innerHTML = '';
@@ -3567,6 +3795,7 @@ function renderShop() {
     el.appendChild(box);
     list.appendChild(el);
   }
+  shopCookSection(list);
   const h = document.createElement('h3');
   h.className = 'shopHead';
   h.textContent = '🐠 어항';
@@ -3876,6 +4105,7 @@ requestAnimationFrame(frame);
 // debugging / automated testing hooks
 let pickSpeciesOverride = null;
 window.__debug = {
+  renderCook: () => renderCook(),
   curBait, useBait, setBait, setState: (s) => setState(s),
   look,
   moveSpot: (id) => moveSpot(id),
