@@ -134,11 +134,16 @@ export class Fireworks {
   }
 
   /** a single shell from just in front of the camera, out over the water */
-  launch(camera, kind) {
+  /**
+   * Where a shell fired at elevation `angle` (degrees, as seen from the angler) goes: the hand it leaves from,
+   * the burst point above open water and the flight. jitter: small random spread (off for the aiming preview).
+   */
+  aim(camera, angle = 35, jitter = true) {
     const d = new THREE.Vector3(); camera.getWorldDirection(d); d.y = 0;
     if (d.lengthSq() < 1e-4) d.set(0, 0, -1);
     d.normalize();
     const side = new THREE.Vector3(-d.z, 0, d.x);
+    const th = THREE.MathUtils.degToRad(angle + (jitter ? rnd(-3, 3) : 0));
     // the burst point: above open water, with no hill between it and the angler (a shell hidden behind a hill
     // would show its reflection on the near water before itself)
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
@@ -149,37 +154,62 @@ export class Fireworks {
       }
       return true;
     };
+    // a steeper shot bursts nearer and higher: the flight length stays about the same
+    const reach = 185 * Math.cos(th);
     let x = 0, z = 0, dist = 0, ok = false;
     for (let i = 0; i < 40 && !ok; i++) {
-      dist = rnd(150, 200) * (i < 10 ? 1 : i < 20 ? 0.62 : i < 30 ? 0.4 : 0.24);
-      const lat = rnd(-0.3, 0.3) * dist;
+      const f = i < 10 ? 1 : i < 20 ? 0.62 : i < 30 ? 0.4 : 0.24;
+      dist = Math.max(12, (jitter ? rnd(0.88, 1.08) : 1) * reach * f);
+      const lat = (jitter ? rnd(-0.12, 0.12) : 0) * dist;
       x = cx + d.x * dist + side.x * lat; z = cz + d.z * dist + side.z * lat;
       ok = clear(x, z);
     }
-    if (!ok) { dist = 30; x = cx + d.x * dist; z = cz + d.z * dist; }
-    // the same look from any distance: height and burst size follow the distance
-    const sc = Math.min(1, Math.max(0.2, dist / 175));
-    const apex = dist * rnd(0.36, 0.48);
-    // rise time from v^2 = 2 g h with the rocket's own gravity
-    // fired by the angler: the rocket leaves from just in front of their hands and arcs out over the water,
-    // bursting above the chosen spot after T seconds
+    if (!ok) { dist = Math.max(12, 30 * Math.cos(th)); x = cx + d.x * dist; z = cz + d.z * dist; }
+    const apex = Math.min(150, dist * Math.tan(th));
+    // the same look from any distance: burst size follows the distance to the burst
+    const sc = Math.min(1, Math.max(0.2, Math.hypot(dist, apex) / 185));
+    // fired by the angler: the rocket leaves from just in front of their hands and climbs to the burst point
     const x0 = cx + d.x * 1.2 + side.x * 0.35, z0 = cz + d.z * 1.2 + side.z * 0.35, y0 = cy - 0.55;
     const g = 3, T = 2.2 + sc * 1.0; // light gravity: an almost straight climb, so the rocket stays in view
-    const vx = (x - x0) / T, vz = (z - z0) / T, vy = (apex - y0 + 0.5 * g * T * T) / T;
+    return { x0, y0, z0, x, z, apex, sc, g, T, vx: (x - x0) / T, vz: (z - z0) / T, vy: (apex - y0 + 0.5 * g * T * T) / T };
+  }
+
+  launch(camera, kind, angle = 35) {
+    const a = this.aim(camera, angle);
+    const { x0, y0, z0, vx, vy, vz } = a;
     // the launch: a burst of sparks and a puff of light at the hands
     for (let i = 0; i < 26; i++) this.add(x0, y0, z0, rnd(-2.5, 2.5) + vx * 0.05, rnd(0, 3), rnd(-2.5, 2.5) + vz * 0.05, i % 3 ? '#ffd890' : '#ffffff', 0.05, rnd(0.2, 0.5), 3, 0.8);
     this.add(x0, y0, z0, 0, 0, 0, '#ffb060', 0.9, 0.25, 0, 0);
-    this.shells.push({ x: x0, y: y0, z: z0, vx, vy, vz, T, t: 0, g, sc, kind: kind || BURSTS[Math.floor(Math.random() * BURSTS.length)], pal: PALETTES[Math.floor(Math.random() * PALETTES.length)], cam: camera, emit: 0 });
-    if (this.onLaunch) this.onLaunch(Math.hypot(x - camera.position.x, z - camera.position.z));
+    this.shells.push({ x: x0, y: y0, z: z0, vx, vy, vz, T: a.T, t: 0, g: a.g, sc: a.sc, kind: kind || BURSTS[Math.floor(Math.random() * BURSTS.length)], pal: PALETTES[Math.floor(Math.random() * PALETTES.length)], cam: camera, emit: 0 });
+    if (this.onLaunch) this.onLaunch(Math.hypot(a.x - camera.position.x, a.z - camera.position.z));
+  }
+
+  /** the aiming guide: a dotted line along the flight and a ring where it will burst, fading after a moment */
+  preview(camera, angle) {
+    const a = this.aim(camera, angle, false);
+    const cam = camera.position;
+    for (let i = 1; i <= 26; i++) {
+      const t = a.T * i / 26;
+      const px = a.x0 + a.vx * t, py = a.y0 + a.vy * t - 0.5 * a.g * t * t, pz = a.z0 + a.vz * t;
+      const near = Math.min(1, Math.max(0.05, Math.hypot(px - cam.x, py - cam.y, pz - cam.z) / 45));
+      this.add(px, py, pz, 0, 0, 0, '#7fe8ff', 1.1 * near, 2.4, 0, 0);
+    }
+    const bx = a.x0 + a.vx * a.T, by = a.y0 + a.vy * a.T - 0.5 * a.g * a.T * a.T, bz = a.z0 + a.vz * a.T;
+    const r = 14 * a.sc;
+    const f = new THREE.Vector3(cam.x - bx, 0, cam.z - bz).normalize();
+    for (let i = 0; i < 24; i++) {
+      const u = i / 24 * Math.PI * 2;
+      this.add(bx - f.z * Math.cos(u) * r, by + Math.sin(u) * r, bz + f.x * Math.cos(u) * r, 0, 0, 0, '#ffe27a', 1.8 * a.sc, 2.4, 0, 0);
+    }
   }
 
   /** a short show: a volley of shells and a big finale */
-  show(camera) {
+  show(camera, angle = 35) {
     const t = this.time;
     const seq = ['peony', 'ring', 'chrys', 'strobe', 'willow', 'palm', 'double', 'peony', 'heart', 'ring'];
-    seq.forEach((k, i) => this.queue.push([t + i * 0.75 + rnd(0, 0.25), () => this.launch(camera, k)]));
+    seq.forEach((k, i) => this.queue.push([t + i * 0.75 + rnd(0, 0.25), () => this.launch(camera, k, angle + rnd(-4, 4))]));
     const fin = t + seq.length * 0.75 + 0.8;
-    for (let i = 0; i < 9; i++) this.queue.push([fin + i * 0.12, () => this.launch(camera, i === 8 ? 'willow' : i % 3 === 0 ? 'chrys' : 'peony')]);
+    for (let i = 0; i < 9; i++) this.queue.push([fin + i * 0.12, () => this.launch(camera, i === 8 ? 'willow' : i % 3 === 0 ? 'chrys' : 'peony', angle + rnd(-6, 6))]);
   }
 
   burst(s) {

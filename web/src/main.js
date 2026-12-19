@@ -79,6 +79,7 @@ while (save.tankDecor.length < save.tanks.length) save.tankDecor.push([]);
 if (!Array.isArray(save.cookTools)) save.cookTools = [];
 if (!save.cookIng || typeof save.cookIng !== 'object') save.cookIng = {};
 if (!save.fw || typeof save.fw !== 'object') save.fw = { one: 0, show: 0 }; // fireworks kits
+if (typeof save.fwAngle !== 'number') save.fwAngle = 35; // launch elevation the angler chose (degrees)
 if (!Array.isArray(save.dishes)) save.dishes = [];
 // beginner missions: all open at once (v6.2); v6.1 kept one at a time in save.mission = { i, n }
 if (!save.missions || typeof save.missions !== 'object') {
@@ -3170,12 +3171,36 @@ function fireFireworks(kind) {
   if (!(save.fw[kind] > 0)) return;
   if (kind === 'show' && fwx.queue.length) { toast('🎇 쇼가 아직 진행 중이에요', 1.4); return; }
   save.fw[kind]--;
-  if (LOOK_FREE.has(G.state) && !look.drag) look.tPitch = Math.max(look.tPitch, clamp(0.11 - cam.pitch, 0, 0.85)); // horizon near the middle: bursts above, reflections below // look up at the sky
-  if (kind === 'show') { fwx.show(camera); toast('🎇 불꽃놀이 쇼 시작!', 2, 'good'); }
-  else fwx.launch(camera);
+  fwLookUp();
+  if (kind === 'show') { fwx.show(camera, save.fwAngle); toast('🎇 불꽃놀이 쇼 시작!', 2, 'good'); }
+  else fwx.launch(camera, undefined, save.fwAngle);
   persist();
   fwShown = null;
   missionEv('firework');
+}
+/** tilt the view so the bursts at the chosen angle are in sight (low angles keep the reflections in view too) */
+function fwLookUp() {
+  if (!LOOK_FREE.has(G.state) || look.drag) return;
+  const want = Math.max(0.11, THREE.MathUtils.degToRad(save.fwAngle) - 0.3);
+  look.tPitch = clamp(want - cam.pitch, 0, 0.95);
+}
+const FW_ANG = [20, 75];
+function setFwAngle(a) {
+  save.fwAngle = clamp(Math.round(a / 5) * 5, FW_ANG[0], FW_ANG[1]);
+  $('fwAng').textContent = `${save.fwAngle}°`;
+  $('fwUp').disabled = save.fwAngle >= FW_ANG[1];
+  $('fwDn').disabled = save.fwAngle <= FW_ANG[0];
+  persist();
+}
+setFwAngle(save.fwAngle);
+for (const [id, dv] of [['fwUp', 5], ['fwDn', -5]]) {
+  $(id).addEventListener('click', () => {
+    setFwAngle(save.fwAngle + dv);
+    fwLookUp();
+    // show the new aim once the view has turned
+    setTimeout(() => fwx.preview(camera, save.fwAngle), 350);
+    sound.click(0.08, dv > 0 ? 2600 : 2000);
+  });
 }
 $('fwOne').addEventListener('click', () => fireFireworks('one'));
 $('fwShow').addEventListener('click', () => fireFireworks('show'));
