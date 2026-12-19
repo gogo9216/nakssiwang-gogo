@@ -1087,6 +1087,7 @@ export class World {
     box.position.set(-0.8, deckY + 0.03, -6.2);
     box.rotation.y = 0.3;
     group.add(box);
+    this.gearBox = box;
     const bucket = buildBucket();
     bucket.position.set(0.85, deckY + 0.03, -5.6);
     bucket.rotation.y = -0.6;
@@ -1252,6 +1253,7 @@ export class World {
     box.rotation.y = 0.3;
     box.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     this.scene.add(box);
+    this.gearBox = box;
     const bucket = buildBucket();
     bucket.position.set(0.75, deckY, -5.9);
     bucket.rotation.y = 1.1;

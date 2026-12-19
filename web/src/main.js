@@ -196,6 +196,42 @@ let SPOT = null;
 const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 /** world-space direction of an angle measured from the angler's forward (+ = right) */
 function spotDir(rel) { const a = rel - SPOT.yaw; return [Math.sin(a), -Math.cos(a)]; }
+// the bucket and the gear box go with the angler: on the pier they stand in their places, in a boat
+// or on an ice floe they ride along on its floor, elsewhere they are set down on either side of the angler
+function placeProps() {
+  const items = [[world.bucket, 0.78, 0.2, -0.6], [world.gearBox, -0.85, 0.3, 0.35]]; // [prop, right, back, turn]
+  const at = SPOT && SPOT.base ? SPOT.base : null;
+  const home = !SPOT || (SPOT.def.kind === 'pier' && !SPOT.free) || (SPOT.free && Math.hypot(CAMERA_POS.x - HOME_XZ.x, CAMERA_POS.z - HOME_XZ.z) < 2.2);
+  for (const [o, right, back, turn] of items) {
+    if (!o) continue;
+    const H = o.userData.home || (o.userData.home = { parent: o.parent, pos: o.position.clone(), rot: o.rotation.y });
+    if (home || !at) { H.parent.add(o); o.position.copy(H.pos); o.rotation.set(0, H.rot, 0); continue; }
+    const kind = SPOT.def.kind;
+    if (kind === 'boat' && SPOT.prop) {
+      // boat frame: the angler sits at the stern (local +z); props go on the floor between the thwarts
+      SPOT.prop.add(o);
+      if (o === world.bucket) o.position.set(0.26, -0.36, 0.22);
+      else o.position.set(-0.05, -0.37, -0.78);
+      o.rotation.set(0, o === world.bucket ? 0.4 : Math.PI / 2, 0);
+      continue;
+    }
+    if (kind === 'ice' && SPOT.prop) {
+      SPOT.prop.add(o);
+      o.position.set(right, 0.25, back);
+      o.rotation.set(0, turn, 0);
+      continue;
+    }
+    // ground beside the angler, in the angler's own frame (facing yaw)
+    const y = SPOT.yaw, fx = -Math.sin(y), fz = -Math.cos(y), rx = Math.cos(y), rz = -Math.sin(y);
+    const x = at.x + rx * right - fx * back, z = at.z + rz * right - fz * back;
+    let g = SPOT.free ? walkGround(x, z) : null;
+    if (g == null) g = kind === 'rock' ? SPOT.ground : Math.max(terrainHeight(x, z), SPOT.ground - 0.4);
+    world.scene.add(o);
+    o.position.set(x, g, z);
+    o.rotation.set(0, y + turn, 0);
+  }
+}
+const HOME_XZ = { x: CAMERA_POS.x, z: CAMERA_POS.z };
 function applySpot(id) {
   const wp = save.walkPos && save.walkPos[save.loc];
   if (id === 'free' && wp && walkGround(wp.x, wp.z) !== null) {
@@ -209,6 +245,7 @@ function applySpot(id) {
   }
   look.tYaw = look.yaw = 0; look.tPitch = look.pitch = 0;
   cam.yaw = cam.tYaw = 0;
+  placeProps();
 }
 // ----------------------------------------------------------- walking (first person)
 // The angler can leave the fixed points and walk along the banks and the pier. Wherever they stop
@@ -273,6 +310,8 @@ function stopWalk() {
   SPOT.def = d;
   save.walkPos[save.loc] = { x: CAMERA_POS.x, z: CAMERA_POS.z, yaw: SPOT.yaw };
   save.spot[save.loc] = 'free';
+  SPOT.base = new THREE.Vector3(CAMERA_POS.x, SPOT.ground, CAMERA_POS.z);
+  placeProps();
   persist();
   for (const k in walk.keys) walk.keys[k] = 0;
   setState('ready');
@@ -1588,26 +1627,27 @@ const BUCKET_MAX = 300;
 const bucketRay = new THREE.Raycaster();
 const bucketUI = { range: 'today' };
 function tapBucket(e) {
-  const b = world.bucket;
-  if (!b || G.panel !== null) return false;
+  if (G.panel !== null) return false;
+  if (tapProp(e, world.bucket, 0.18)) { Haptics.tick(); sound.plop(0.6); openPanel('panelBucket'); return true; }
+  if (tapProp(e, world.gearBox, 0.15)) { openGearBox(); return true; }
+  return false;
+}
+function tapProp(e, b, lift) {
+  if (!b) return false;
   const r = canvas.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   bucketRay.setFromCamera(ndc, camera);
   let hit = bucketRay.intersectObject(b, true).length > 0;
   if (!hit) {
     // small target on a phone: also accept a tap close to it on screen
-    const c = V3().setFromMatrixPosition(b.matrixWorld); c.y += 0.18;
+    const c = V3().setFromMatrixPosition(b.matrixWorld); c.y += lift;
     const toB = V3().copy(c).sub(camera.position);
     if (toB.dot(new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion)) > 0 && toB.length() < 6) {
       c.project(camera);
       hit = Math.hypot((c.x - ndc.x) * r.width / 2, (c.y - ndc.y) * r.height / 2) < 46;
     }
   }
-  if (!hit) return false;
-  Haptics.tick();
-  sound.plop(0.6);
-  openPanel('panelBucket');
-  return true;
+  return hit;
 }
 const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
 function dayLabel(t) {
@@ -1710,52 +1750,62 @@ function refreshBucketFish() {
   });
 }
 // ---- making the bucket look tappable: a glowing ring on the deck and a floating tag above it
-let bucketRing = null;
-function addBucketRing() {
-  const b = world.bucket;
-  if (!b) return;
-  if (b.userData.ring) { bucketRing = b.userData.ring; return; }
+let bucketRing = null, gearRing = null;
+function glowRing(obj, size) {
+  if (!obj) return null;
+  if (obj.userData.ring) return obj.userData.ring;
   const c = document.createElement('canvas'); c.width = 128; c.height = 128;
   const g = c.getContext('2d');
   const grd = g.createRadialGradient(64, 64, 34, 64, 64, 62);
   grd.addColorStop(0, 'rgba(255,215,122,0)'); grd.addColorStop(0.35, 'rgba(255,215,122,1)'); grd.addColorStop(0.55, 'rgba(255,200,90,.45)'); grd.addColorStop(1, 'rgba(255,200,90,0)');
   g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const ring = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  const ring = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012; ring.renderOrder = 2;
-  b.add(ring);
-  b.userData.ring = ring;
-  bucketRing = ring;
+  obj.add(ring);
+  obj.userData.ring = ring;
+  return ring;
+}
+function addBucketRing() {
+  bucketRing = glowRing(world.bucket, 0.62);
+  gearRing = glowRing(world.gearBox, 0.95);
 }
 const bucketTag = $('bucketTag');
 bucketTag.addEventListener('click', () => { if (G.panel === null) { Haptics.tick(); sound.plop(0.6); openPanel('panelBucket'); } });
+const gearTag = $('gearTag');
+gearTag.addEventListener('click', () => openGearBox());
 const tagV = new THREE.Vector3();
-function placeBucketTag() {
-  const b = world.bucket;
-  let show = !!b && G.panel === null && LOOK_FREE.has(G.state) && !sim.active && G.state !== 'title';
+function placeTag(el, obj, lift) {
+  let show = !!obj && G.panel === null && LOOK_FREE.has(G.state) && !sim.active && G.state !== 'title';
   if (show) {
-    b.getWorldPosition(tagV); tagV.y += 0.52;
+    obj.getWorldPosition(tagV); tagV.y += lift;
     const dist = tagV.distanceTo(camera.position);
     tagV.project(camera);
-    // only when the bucket is clearly on screen, away from the HUD along the edges
+    // only when the prop is clearly on screen, away from the HUD along the edges
     show = dist < 12 && tagV.z < 1 && Math.abs(tagV.x) < 0.62 && tagV.y < 0.7 && tagV.y > -0.45;
     if (show) {
       const x = (tagV.x + 1) / 2 * window.innerWidth, y = (1 - tagV.y) / 2 * window.innerHeight;
       const k = Math.max(0.75, Math.min(1.1, 3 / dist));
-      bucketTag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%) scale(${k.toFixed(2)})`;
+      el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%) scale(${k.toFixed(2)})`;
     }
   }
-  bucketTag.classList.toggle('on', show);
+  el.classList.toggle('on', show);
+}
+function placeBucketTag() {
+  placeTag(bucketTag, world.bucket, 0.52);
+  placeTag(gearTag, world.gearBox, 0.5);
 }
 function updateBucketTagText() {
   const today = dayKey(Date.now());
   const n = save.catchLog.filter((e) => dayKey(e.t) === today).length;
   $('bucketTagN').textContent = n ? String(n) : '';
   $('bucketTagHint').textContent = save.bucketOpened ? '' : '탭!';
+  $('gearTagHint').textContent = save.gearOpened ? '' : '탭!';
 }
 // they lie mostly still, breathing, and now and then one gives a flick of the tail
 function updateBucketFish(dt) {
   if (bucketRing) bucketRing.material.opacity = 0.45 + 0.35 * Math.sin(G.t * 2.6);
+  if (gearRing) gearRing.material.opacity = 0.45 + 0.35 * Math.sin(G.t * 2.6 + 1.6);
   for (const f of bucketFish) {
     f.flick -= dt;
     if (f.flick < 0) { f.flick = 2 + Math.random() * 7; f.kick = 0.7; }
@@ -1767,6 +1817,81 @@ function updateBucketFish(dt) {
   }
 }
 refreshBucketFish();
+
+// ------------------------------------------------------------------ gear box: rods, baits and materials at a glance
+function openGearBox() {
+  if (G.panel !== null) return;
+  Haptics.tick();
+  sound.click(0.1, 900); sound.click(0.06, 1400);
+  openPanel('panelGear');
+  if (!save.gearOpened) { save.gearOpened = true; persist(); updateBucketTagText(); }
+}
+function renderGearBox() {
+  const d = $('gearList');
+  d.innerHTML = '';
+  const swapOK = canSwapBait();
+  const r = RODS[save.rod], b = curBait();
+  const head = document.createElement('div');
+  head.className = 'gbNow';
+  head.innerHTML = `<div class="gbCur"><span class="invSw" style="background:${r.color};${r.glow ? `box-shadow:0 0 8px ${r.glow}` : ''}"></span><span><small>장착한 낚싯대</small><b>${r.name} <em class="tierTag t${r.tier}">${TIER_NAME[r.tier]}</em></b></span></div>
+    <div class="gbCur"><span class="bi">${b.icon}</span><span><small>끼운 미끼</small><b>${b.name}${baitLeft(b) === Infinity ? '' : ` · ${baitLeft(b)}개`}</b></span></div>
+    ${swapOK ? '' : '<div class="gbWarn">찌를 거둔 뒤에 장비를 바꿀 수 있어요</div>'}`;
+  d.appendChild(head);
+  const sec = (t) => { const h = document.createElement('div'); h.className = 'invSec'; h.textContent = t; d.appendChild(h); };
+  // rods: owned ones to equip, the rest dimmed as a collection to aim for
+  const owned = RODS.filter((x) => save.owned.includes(x.id));
+  sec(`🎣 낚싯대 ${owned.length} / ${RODS.length}`);
+  const grid = document.createElement('div'); grid.className = 'gbGrid'; d.appendChild(grid);
+  for (const x of RODS) {
+    const have = save.owned.includes(x.id), on = save.rod === x.id;
+    const el = document.createElement('button');
+    el.className = 'gbItem' + (on ? ' on' : '') + (have ? '' : ' locked');
+    el.innerHTML = `<span class="gbRod" style="background:${x.color};${x.glow && have ? `box-shadow:0 0 10px ${x.glow}` : ''}"></span>
+      <b>${have ? x.name : '???'}</b><em class="tierTag t${x.tier}">${TIER_NAME[x.tier]}</em>
+      <small>${have ? `힘 ${x.power.toFixed(1)} · 릴 ${x.reel.toFixed(1)}` : `🛒 ${x.price ? x.price.toLocaleString() : ''}`}</small>
+      ${have && x.bonus ? `<small class="sk">✨ ${rodBonusText(x)}</small>` : ''}
+      <span class="gbMark">${on ? '장착 중' : have ? '장착' : '🔒'}</span>`;
+    el.onclick = () => {
+      if (!have) { toast('🛒 상점에서 살 수 있어요', 1.4); return; }
+      if (on) return;
+      equipRod(x.id); renderGearBox();
+    };
+    grid.appendChild(el);
+  }
+  sec('🪱 미끼');
+  const bg = document.createElement('div'); bg.className = 'gbGrid'; d.appendChild(bg);
+  for (const x of BAITS) {
+    const have = baitOwned(x), on = save.bait === x.id, left = baitLeft(x);
+    const el = document.createElement('button');
+    el.className = 'gbItem bait' + (on ? ' on' : '') + (have ? '' : ' locked');
+    el.innerHTML = `<span class="gbIcon">${x.icon}</span><b>${x.name}</b>
+      <small>${have ? (left === Infinity ? (x.reusable ? '영구' : '무제한') : `${left}개`) : '없음'} · ${x.good}</small>
+      <span class="gbMark">${on ? '사용 중' : have ? '끼우기' : '🔒'}</span>`;
+    el.onclick = () => {
+      if (!have) { toast('🛒 상점에서 살 수 있어요', 1.4); return; }
+      setBait(x.id); renderGearBox();
+    };
+    bg.appendChild(el);
+  }
+  const mats = MATERIALS.filter((m) => (save.mats[m.id] || 0) > 0);
+  if (mats.length) {
+    sec('💎 재료');
+    const mg = document.createElement('div'); mg.className = 'gbGrid'; d.appendChild(mg);
+    for (const m of mats) {
+      const el = document.createElement('button');
+      el.className = 'gbItem mat';
+      el.style.setProperty('--mc', m.color);
+      el.innerHTML = `<span class="gbIcon">${m.icon}</span><b>${m.name}</b><small>× ${save.mats[m.id]}</small>`;
+      el.onclick = () => toast(`${m.icon} ${m.name}\n${m.desc}`, 3, 'tip');
+      mg.appendChild(el);
+    }
+  }
+  const go = document.createElement('div'); go.className = 'gbLinks';
+  go.innerHTML = '<button id="gbShop">🛒 상점</button><button id="gbInv">🎒 인벤토리 · 판매</button>';
+  d.appendChild(go);
+  $('gbShop').onclick = () => openPanel('panelShop');
+  $('gbInv').onclick = () => { closePanel(); toggleInventory(); };
+}
 
 // drag the 3D view to look around
 function recenterLook() { look.tYaw = 0; look.tPitch = 0; }
@@ -1846,6 +1971,7 @@ function openPanel(id) {
   if (id === 'panelSpot') renderSpots();
   if (id === 'panelChar') renderChar();
   if (id === 'panelLab') renderLab();
+  if (id === 'panelGear') renderGearBox();
   if (id === 'panelBucket') { renderBucket(); if (!save.bucketOpened) { save.bucketOpened = true; persist(); updateBucketTagText(); } }
   sound.click(0.08, 1800);
 }
@@ -3087,7 +3213,7 @@ function renderSpots() {
 function arriveFx() {
   sim.start();
   sound.simArrive(3.4);
-  Haptics.pattern([[12, 90], [40, 0], [12, 90], [60, 0], [12, 90], [900, 0], [30, 60], [300, 0], [40, 120]]);
+  Haptics.pattern([[10, 60], [120, 0], [10, 60], [1500, 0], [10, 50], [1500, 0], [60, 110]]);
 }
 function moveSpot(id) {
   if (!['ready', 'walk', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }

@@ -41,127 +41,148 @@ export class Sound {
     if (on) this.ctx.resume(); else this.ctx.suspend();
   }
 
+  /** a long, soft reverb tail (generated once) */
+  _reverb() {
+    const c = this.ctx;
+    if (this._ir && this._ir.ctx === c) return this._ir.buf;
+    const len = Math.floor(c.sampleRate * 3.2), buf = c.createBuffer(2, len, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) { const k = i / len; d[i] = (Math.random() * 2 - 1) * Math.pow(1 - k, 2.6) * (k < 0.01 ? k / 0.01 : 1); }
+    }
+    this._ir = { ctx: c, buf };
+    return buf;
+  }
+
   /**
-   * Arrival "simulation" sound for the wireframe-to-texture travel effect (about `dur` seconds):
-   * the place's soundscape drops out, a low power-up hum and a flurry of data blips draw the grid,
-   * a rising filtered scan sweeps the textures in, and a soft glassy chime resolves it as the
-   * ambience fades back in.
+   * Arrival sound for the travel effect (about `dur` seconds), meant to feel mysterious rather than
+   * mechanical: the place's soundscape fades out, a slow shimmering chord swells up out of a breath
+   * of air, crystal sparkles twinkle and echo around while the grid draws, a soft rush rises with the
+   * texture sweep, and a deep bell with a glassy chime lands as the new place's sounds return.
    */
   simArrive(dur = 3.4) {
     if (!this.ctx || !this.enabled) return;
     const c = this.ctx, t = c.currentTime;
-    // duck the soundscape for the whole effect
     if (this.ambBus) {
       const g = this.ambBus.gain;
       g.cancelScheduledValues(t);
       g.setValueAtTime(g.value, t);
-      g.linearRampToValueAtTime(0, t + 0.25);
-      g.setValueAtTime(0, t + dur - 0.5);
-      g.linearRampToValueAtTime(1, t + dur + 1.2);
+      g.linearRampToValueAtTime(0, t + 0.4);
+      g.setValueAtTime(0, t + dur - 0.4);
+      g.linearRampToValueAtTime(1, t + dur + 2.2);
     }
-    const bus = c.createGain();
-    bus.gain.value = 0.9;
-    // a short feedback echo gives it a cavernous, synthetic space
-    const dl = c.createDelay(1); dl.delayTime.value = 0.23;
-    const fb = c.createGain(); fb.gain.value = 0.32;
-    const wet = c.createGain(); wet.gain.value = 0.35;
-    const lpE = c.createBiquadFilter(); lpE.type = 'lowpass'; lpE.frequency.value = 3500;
-    bus.connect(this.master);
-    bus.connect(dl); dl.connect(lpE).connect(fb).connect(dl); lpE.connect(wet).connect(this.master);
-    const stops = [];
-    const end = t + dur + 3;
+    const nodes = [];
+    const keep = (n) => { nodes.push(n); return n; };
+    const dry = keep(c.createGain()); dry.gain.value = 0.75; dry.connect(this.master);
+    const verb = keep(c.createConvolver()); verb.buffer = this._reverb();
+    const wet = keep(c.createGain()); wet.gain.value = 0.9; verb.connect(wet).connect(this.master);
+    const bus = keep(c.createGain()); bus.gain.value = 1.7; bus.connect(dry); bus.connect(verb);
+    // twinkle echoes (sparkles only)
+    const dl = keep(c.createDelay(1)); dl.delayTime.value = 0.31;
+    const fb = keep(c.createGain()); fb.gain.value = 0.48;
+    const sparkBus = keep(c.createGain()); sparkBus.gain.value = 1;
+    sparkBus.connect(bus); sparkBus.connect(dl); dl.connect(fb).connect(dl); fb.connect(verb);
+    const pan = (v) => { if (!c.createStereoPanner) return null; const p = c.createStereoPanner(); p.pan.value = v; return p; };
+    const R = t + dur; // the moment everything resolves
 
-    // 1) power-up: sub hum sweeping up, with a slow beat between two detuned oscillators
-    for (const det of [0, 3]) {
-      const o = c.createOscillator(); o.type = 'sine';
-      o.frequency.setValueAtTime(38 + det, t);
-      o.frequency.exponentialRampToValueAtTime(96 + det, t + 1.2);
-      o.frequency.exponentialRampToValueAtTime(72 + det, t + dur);
-      const g = c.createGain();
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(0.16, t + 0.5);
-      g.gain.setValueAtTime(0.16, t + dur - 0.8);
-      g.gain.linearRampToValueAtTime(0, t + dur + 0.4);
-      o.connect(g).connect(bus); o.start(t); o.stop(t + dur + 0.5); stops.push(o);
-    }
-
-    // 2) the grid being drawn: a burst of quantised data blips, thinning out
-    const scale = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];
-    let bt = t + 0.05;
-    while (bt < t + 1.25) {
-      const k = (bt - t) / 1.25;
-      const f = 880 * Math.pow(2, scale[(Math.random() * scale.length) | 0] / 12) * (Math.random() < 0.3 ? 2 : 1);
-      const o = c.createOscillator(); o.type = Math.random() < 0.5 ? 'square' : 'sine';
-      o.frequency.setValueAtTime(f, bt);
-      const g = c.createGain();
-      const v = (o.type === 'square' ? 0.018 : 0.04) * (1 - k * 0.6);
-      g.gain.setValueAtTime(0, bt);
-      g.gain.linearRampToValueAtTime(v, bt + 0.004);
-      g.gain.exponentialRampToValueAtTime(0.0005, bt + 0.05);
-      o.connect(g).connect(bus); o.start(bt); o.stop(bt + 0.06);
-      bt += 0.022 + Math.random() * 0.04 + k * 0.05;
-    }
-    // digital crackle under the blips
-    {
-      const src = this._noiseSrc();
-      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 5000;
-      const g = c.createGain();
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(0.05, t + 0.1);
-      g.gain.linearRampToValueAtTime(0, t + 1.3);
-      src.connect(hp).connect(g).connect(bus); src.start(t); src.stop(t + 1.4);
-    }
-
-    // 3) the scan front: band-passed noise and a resonant saw sweeping upward
-    const s0 = t + 0.55, s1 = t + dur - 0.45;
-    {
-      const src = this._noiseSrc();
-      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 6;
-      bp.frequency.setValueAtTime(260, s0);
-      bp.frequency.exponentialRampToValueAtTime(7000, s1);
-      const g = c.createGain();
-      g.gain.setValueAtTime(0, s0);
-      g.gain.linearRampToValueAtTime(0.22, s0 + 0.5);
-      g.gain.setValueAtTime(0.22, s1 - 0.3);
-      g.gain.linearRampToValueAtTime(0, s1 + 0.15);
-      src.connect(bp).connect(g).connect(bus); src.start(s0); src.stop(s1 + 0.2);
-    }
-    {
-      const o = c.createOscillator(); o.type = 'sawtooth';
-      o.frequency.setValueAtTime(110, s0);
-      o.frequency.exponentialRampToValueAtTime(440, s1);
-      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 9;
-      lp.frequency.setValueAtTime(300, s0);
-      lp.frequency.exponentialRampToValueAtTime(4200, s1);
-      // pulsing like a scanner pass
-      const trem = c.createGain(); trem.gain.value = 0.5;
-      const lfo = c.createOscillator(); lfo.frequency.setValueAtTime(7, s0); lfo.frequency.linearRampToValueAtTime(18, s1);
-      const lfoG = c.createGain(); lfoG.gain.value = 0.5;
-      lfo.connect(lfoG).connect(trem.gain);
-      const g = c.createGain();
-      g.gain.setValueAtTime(0, s0);
-      g.gain.linearRampToValueAtTime(0.06, s0 + 0.6);
-      g.gain.setValueAtTime(0.06, s1 - 0.2);
-      g.gain.linearRampToValueAtTime(0, s1 + 0.1);
-      o.connect(lp).connect(trem).connect(g).connect(bus);
-      o.start(s0); lfo.start(s0); o.stop(s1 + 0.2); lfo.stop(s1 + 0.2);
-    }
-
-    // 4) resolve: a soft glassy chord, arpeggiated
-    const r0 = t + dur - 0.5;
-    [1318.5, 1975.5, 2637, 3322.4].forEach((f, i) => {
-      const at = r0 + i * 0.07;
-      for (const [mul, v] of [[1, 0.07], [2.01, 0.018]]) {
-        const o = c.createOscillator(); o.type = 'sine';
-        o.frequency.value = f * mul;
-        const g = c.createGain();
-        g.gain.setValueAtTime(0, at);
-        g.gain.linearRampToValueAtTime(v, at + 0.01);
-        g.gain.exponentialRampToValueAtTime(0.0004, at + 1.8);
-        o.connect(g).connect(bus); o.start(at); o.stop(at + 1.9);
+    // 1) the chord: D major 9 #11, slow swell, gentle vibrato, filter opening as the place appears
+    const lp = keep(c.createBiquadFilter()); lp.type = 'lowpass'; lp.Q.value = 0.7;
+    lp.frequency.setValueAtTime(400, t);
+    lp.frequency.exponentialRampToValueAtTime(3200, R - 0.3);
+    lp.frequency.exponentialRampToValueAtTime(1400, R + 2.5);
+    const padG = keep(c.createGain());
+    padG.gain.setValueAtTime(0, t);
+    padG.gain.linearRampToValueAtTime(0.11, t + 1.4);
+    padG.gain.setValueAtTime(0.11, R - 0.2);
+    padG.gain.linearRampToValueAtTime(0, R + 2.6);
+    lp.connect(padG).connect(bus);
+    const vib = c.createOscillator(); vib.frequency.value = 4.6;
+    const vibG = keep(c.createGain()); vibG.gain.value = 2.2;
+    vib.connect(vibG); vib.start(t); vib.stop(R + 2.8);
+    [146.83, 220, 329.63, 415.3, 554.37].forEach((f, i) => {
+      for (const det of [-4, 5]) {
+        const o = c.createOscillator(); o.type = i < 2 ? 'sine' : 'triangle';
+        o.frequency.value = f; o.detune.value = det;
+        vibG.connect(o.detune);
+        const g = c.createGain(); g.gain.value = i < 2 ? 0.5 : 0.28;
+        const p = pan((i % 2 ? 1 : -1) * 0.35 * (det > 0 ? 1 : -1));
+        if (p) o.connect(g).connect(p).connect(lp); else o.connect(g).connect(lp);
+        o.start(t + i * 0.12); o.stop(R + 2.8);
       }
     });
-    setTimeout(() => { try { bus.disconnect(); dl.disconnect(); lpE.disconnect(); fb.disconnect(); wet.disconnect(); } catch (e) { /* gone */ } }, (end - t) * 1000 + 500);
+
+    // 2) breath of air: noise through a slowly rising band, swelling with the sweep
+    {
+      const src = this._noiseSrc();
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.4;
+      bp.frequency.setValueAtTime(350, t);
+      bp.frequency.exponentialRampToValueAtTime(2600, R - 0.2);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.05, t + 1);
+      g.gain.linearRampToValueAtTime(0.11, R - 0.35);
+      g.gain.linearRampToValueAtTime(0, R + 0.25);
+      src.connect(bp).connect(g).connect(bus); src.start(t); src.stop(R + 0.3);
+    }
+
+    // 3) crystal sparkles twinkling around, thickest while the grid is drawn, drifting upward in pitch
+    const notes = [74, 76, 78, 81, 83, 86, 88, 90, 93, 95]; // D major pentatonic-ish, high register (MIDI)
+    let st = t + 0.15;
+    while (st < R - 0.15) {
+      const k = (st - t) / dur;
+      const m = notes[Math.min(notes.length - 1, Math.floor(Math.random() * 6 + k * 4))];
+      const f = 440 * Math.pow(2, (m - 69) / 12);
+      const v = 0.035 * (0.6 + Math.random() * 0.6);
+      const p = pan(Math.random() * 1.6 - 0.8);
+      for (const [mul, vv, decay] of [[1, v, 0.9], [2.76, v * 0.35, 0.4], [5.4, v * 0.12, 0.2]]) {
+        const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = f * mul;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0, st);
+        g.gain.linearRampToValueAtTime(vv, st + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0003, st + decay);
+        if (p) o.connect(g).connect(p); else o.connect(g).connect(sparkBus);
+        o.start(st); o.stop(st + decay + 0.05);
+      }
+      if (p) p.connect(sparkBus);
+      st += (k < 0.35 ? 0.07 : 0.16) + Math.random() * 0.12;
+    }
+
+    // 4) a soft rising rush into the resolve
+    {
+      const src = this._noiseSrc();
+      const hp = c.createBiquadFilter(); hp.type = 'highpass';
+      hp.frequency.setValueAtTime(1500, R - 1.1);
+      hp.frequency.exponentialRampToValueAtTime(5500, R);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0, R - 1.1);
+      g.gain.exponentialRampToValueAtTime(0.06, R - 0.02);
+      g.gain.linearRampToValueAtTime(0, R + 0.08);
+      src.connect(hp).connect(g).connect(bus); src.start(R - 1.1); src.stop(R + 0.1);
+    }
+
+    // 5) resolve: a deep bell under a glassy chime
+    {
+      const o = c.createOscillator(); o.type = 'sine';
+      o.frequency.setValueAtTime(73.4, R); o.frequency.exponentialRampToValueAtTime(71.5, R + 3);
+      const o2 = c.createOscillator(); o2.type = 'sine'; o2.frequency.value = 73.4 * 2.41;
+      const g = c.createGain(), g2 = c.createGain();
+      g.gain.setValueAtTime(0, R); g.gain.linearRampToValueAtTime(0.2, R + 0.02); g.gain.exponentialRampToValueAtTime(0.0005, R + 3.2);
+      g2.gain.setValueAtTime(0, R); g2.gain.linearRampToValueAtTime(0.05, R + 0.01); g2.gain.exponentialRampToValueAtTime(0.0003, R + 1.6);
+      o.connect(g).connect(bus); o2.connect(g2).connect(bus);
+      o.start(R); o2.start(R); o.stop(R + 3.3); o2.stop(R + 1.7);
+    }
+    [1174.66, 1760, 2349.32, 2959.96].forEach((f, i) => {
+      const at = R + i * 0.09;
+      for (const [mul, v, decay] of [[1, 0.05, 2.6], [2.76, 0.012, 0.9]]) {
+        const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = f * mul;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(v, at + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0003, at + decay);
+        o.connect(g).connect(sparkBus); o.start(at); o.stop(at + decay + 0.05);
+      }
+    });
+    setTimeout(() => { for (const n of nodes) { try { n.disconnect(); } catch (e) { /* gone */ } } }, (dur + 7) * 1000);
   }
 
   _noiseSrc() {
