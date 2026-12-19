@@ -3883,7 +3883,8 @@ async function warmScene() {
       const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
       for (const m of ms) for (const k in m) { const v = m[k]; if (v && v.isTexture && !seen.has(v)) { seen.add(v); renderer.initTexture(v); } }
     });
-    if (renderer.compileAsync) await renderer.compileAsync(scene, camera);
+    // never wait for ever: three's readiness poll dies (and never resolves) if a material changes meanwhile
+    if (renderer.compileAsync) await Promise.race([renderer.compileAsync(scene, camera).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   } catch (e) { /* drawn (and compiled) on first use instead */ }
 }
 function arriveFx(withSound) {
@@ -3899,6 +3900,7 @@ function moveSpot(id) {
   const s = world.spotById(id);
   departFx();
   sim.whenHeld().then(async () => {
+   try {
     if (G.fish) { fleeFish(G.fish); G.fish = null; }
     applySpot(id);
     for (const f of ambient) { scene.remove(f.group); disposeFish(f); }
@@ -3908,7 +3910,8 @@ function moveSpot(id) {
     persist();
     updateHud(true);
     await warmScene();
-    arriveFx(false);
+   } catch (e) { console.error(e); }
+    arriveFx(false); // always: otherwise the held mesh frame would stay on screen
     toast(`${s.def.icon} ${s.def.name}${s.def.kind === 'boat' ? ' · 노 저어 도착' : ''}`, 2);
     missionEv('spot');
   });
@@ -3929,6 +3932,7 @@ function travel(id, text, portal, arriveMsg) {
   } else departFx();
   const ready = portal ? new Promise((r) => setTimeout(r, 1300)) : sim.whenHeld();
   ready.then(async () => {
+   try {
     const hour = world.hour;
     world.dispose();
     save.loc = id;
@@ -3947,7 +3951,8 @@ function travel(id, text, portal, arriveMsg) {
     persist();
     updateHud(true);
     await warmScene();
-    arriveFx(!!portal);
+   } catch (e) { console.error(e); }
+    arriveFx(!!portal); // always: otherwise the held mesh frame would stay on screen
     setTimeout(() => {
       fade.classList.remove('show', 'portal');
       if (arriveMsg) toast(arriveMsg, 3.6, 'good');

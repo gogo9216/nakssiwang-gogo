@@ -140,6 +140,8 @@ export class SimReveal {
     this.last = now;
     const t = this.t;
     if (this.holding) {
+      // safety net: never stay on the held mesh frame — after a few seconds draw the place in anyway
+      if (now - this.holdSince > 4000) { this.start(); this.last = now; return this.render(renderer, scene, camera); }
       // only the snapshot: the next place is being built and compiled meanwhile
       this.holdU.uTime.value = performance.now() / 1000;
       renderer.setRenderTarget(null);
@@ -182,6 +184,7 @@ export class SimReveal {
       renderer.copyFramebufferToTexture(this.snap);
       this.holdU.tSnap.value = this.snap;
       this.holding = true;
+      this.holdSince = now;
     }
     return true;
   }
