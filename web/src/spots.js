@@ -2,6 +2,7 @@
 // their feet (pier, bank, rock, ice floe, rowboat) and how that point changes the catch.
 import * as THREE from 'three';
 import { LAKE, terrainHeight, waveHeight } from './world.js';
+import { buildYacht, DECK as YACHT_DECK } from './yacht.js';
 
 export const HOME_POS = new THREE.Vector3(0, 2.25, -6.6);
 
@@ -13,9 +14,9 @@ export function computeSpots(loc) {
     const at = (e) => new THREE.Vector3(LAKE.cx + Math.cos(th) * LAKE.rx * e, 0, LAKE.cz + Math.sin(th) * LAKE.rz * e);
     let p;
     let ground = 0;
-    if (def.kind === 'boat' || def.kind === 'ice') {
+    if (def.kind === 'boat' || def.kind === 'ice' || def.kind === 'yacht') {
       p = at(def.e);
-      ground = def.kind === 'ice' ? 0.16 : 0.25;
+      ground = def.kind === 'ice' ? 0.16 : def.kind === 'yacht' ? YACHT_DECK : 0.25;
     } else {
       // walk outward from the water until the bank begins, then step up onto it
       let e = 0.55;
@@ -151,6 +152,19 @@ export function buildSpotProps(world, spots, woodMap) {
       s.pos.x = s.base.x; s.pos.z = s.base.z;
       const slot = world.waterUniforms?.uBoats.value.find((v) => v.x > 1e4);
       if (slot) slot.set(s.boatCenter.x, s.boatCenter.z, Math.sin(s.yaw), Math.cos(s.yaw));
+    } else if (k === 'yacht') {
+      // the stern station is the fishing point; the yacht lies ahead of it with its bow toward the shore,
+      // so the angler fishes over the stern facing the open sea
+      const y = buildYacht();
+      const fwd = new THREE.Vector3(-Math.sin(s.yaw), 0, -Math.cos(s.yaw));
+      s.yachtCenter = s.base.clone().addScaledVector(fwd, -7.6);
+      y.position.copy(s.yachtCenter);
+      y.rotation.order = 'YXZ';
+      y.rotation.y = s.yaw + Math.PI;
+      y.visible = false; // shown once the player owns it
+      world.scene.add(y);
+      world.yachtSpot = s;
+      s.prop = y;
     } else if (k === 'ice') {
       const f = iceFloe();
       f.position.set(s.base.x, -0.09, s.base.z);
@@ -163,10 +177,13 @@ export function buildSpotProps(world, spots, woodMap) {
   world.animated.push((dt, t) => {
     for (const s of spots) {
       if (!s.prop) continue;
-      const b = s.def.kind === 'boat' ? s.boatCenter : s.base;
+      const yacht = s.def.kind === 'yacht';
+      if (yacht && !s.prop.visible) continue;
+      const b = s.def.kind === 'boat' ? s.boatCenter : yacht ? s.yachtCenter : s.base;
       const bob = spotBob(world, s, t);
-      s.prop.position.y = (s.def.kind === 'boat' ? 0.02 : -0.09) + bob.y;
-      if (s.def.kind === 'boat') {
+      s.prop.position.y = (s.def.kind === 'boat' ? 0.02 : yacht ? 0 : -0.09) + bob.y;
+      if (yacht) s.prop.userData.update(world.night, t);
+      if (s.def.kind === 'boat' || yacht) {
         s.prop.rotation.x = bob.pitch;
         s.prop.rotation.z = bob.roll;
       }
@@ -177,11 +194,13 @@ export function buildSpotProps(world, spots, woodMap) {
 
 /** How much the floor of a point moves with the waves right now (y, roll, pitch). */
 export function spotBob(world, s, t) {
-  if (s.def.kind !== 'boat' && s.def.kind !== 'ice') return { y: 0, roll: 0, pitch: 0 };
-  const c = s.def.kind === 'boat' ? s.boatCenter : s.base;
+  const kind = s.def.kind;
+  if (kind !== 'boat' && kind !== 'ice' && kind !== 'yacht') return { y: 0, roll: 0, pitch: 0 };
+  const c = kind === 'boat' ? s.boatCenter : kind === 'yacht' ? s.yachtCenter : s.base;
+  if (!c) return { y: 0, roll: 0, pitch: 0 };
   const calm = world.calm;
   const h = waveHeight(c.x, c.z, t, calm);
-  const k = s.def.kind === 'boat' ? 1 : 0.25;
+  const k = kind === 'boat' ? 1 : kind === 'yacht' ? 0.3 : 0.25;
   return {
     y: h * k,
     roll: (waveHeight(c.x + 0.6, c.z, t, calm) - waveHeight(c.x - 0.6, c.z, t, calm)) * 0.9 * k + Math.sin(t * 0.9) * 0.012 * k,

@@ -699,6 +699,14 @@
   body.aquaOpen #btnRecenter { display: none !important; }
   #btnWalk { position: fixed; left: max(70px, calc(env(safe-area-inset-left) + 70px)); bottom: max(98px, calc(env(safe-area-inset-bottom) + 98px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(255,255,255,.3); }
   body[data-state="ready"] #btnWalk { display: none; } /* walking is switched off */
+  body.onYacht[data-state="ready"] #btnWalk { display: block; background: linear-gradient(135deg, rgba(30,60,110,.75), rgba(20,35,70,.75)); border-color: rgba(230,200,120,.6); }
+  .yachtItem { background: linear-gradient(135deg, #10233f, #1f3f6a 55%, #3a2f18) !important; border: 1px solid rgba(220,190,110,.7) !important; box-shadow: 0 0 18px rgba(220,190,110,.25); align-items: center; }
+  .yachtItem .yachtArt { font-size: 44px; width: 64px; text-align: center; filter: drop-shadow(0 0 8px rgba(255,220,150,.6)); }
+  .yachtItem .tag.lux { background: linear-gradient(90deg,#c9a24a,#f3dc96); color: #1a1a1a; font-weight: 800; }
+  .yachtItem .yachtFeat { margin-top: 4px; font-size: 11.5px; color: #f3dc96; }
+  .yachtBtns { display: flex; flex-direction: column; gap: 6px; }
+  .yachtBtns .devBtn { font-size: 11px; padding: 4px 8px; background: #6a4aa0; }
+  .yachtGo { background: linear-gradient(135deg, #10233f, #1f3f6a 60%, #3a2f18) !important; border: 1px solid rgba(220,190,110,.6); }
   body:not(.touchMode)[data-state="ready"] #btnWalk { bottom: max(22px, env(safe-area-inset-bottom)); }
   #walkPad { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom)); z-index: 6; display: none; grid-template-columns: repeat(3, 62px); grid-auto-rows: 62px; gap: 8px; touch-action: none; }
   body[data-state="walk"] #walkPad { display: grid; }

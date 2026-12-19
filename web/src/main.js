@@ -25,6 +25,7 @@ import { Fireworks } from './fireworks.js';
 import { WEATHERS, weatherAt, wxSlot, WX_SLOT_MS } from './weather.js';
 import { TRADE_BAITS, SELL_RATE, TICKS_PER_DAY, tickIndex, tickLabel, msToNextTick, priceOn, sellValue, eventOn, history, changePct, rumor } from './market.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
+import { yachtFloor, yachtDeckY, YACHT_STATIONS, DECK as YACHT_DECK } from './yacht.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
 const $ = (id) => document.getElementById(id);
@@ -237,6 +238,13 @@ function placeProps() {
     const H = o.userData.home || (o.userData.home = { parent: o.parent, pos: o.position.clone(), rot: o.rotation.y });
     if (home || !at) { H.parent.add(o); o.position.copy(H.pos); o.rotation.set(0, H.rot, 0); continue; }
     const kind = SPOT.def.kind;
+    if (kind === 'yacht' && world.yachtSpot) {
+      world.yachtSpot.prop.add(o);
+      if (o === world.bucket) o.position.set(1.5, YACHT_DECK, 7.1);
+      else o.position.set(1.62, YACHT_DECK, 5.6);
+      o.rotation.set(0, o === world.bucket ? 0.5 : Math.PI / 2, 0);
+      continue;
+    }
     if (kind === 'boat' && SPOT.prop) {
       // boat frame: the angler sits at the stern (local +z); props go on the floor between the thwarts
       SPOT.prop.add(o);
@@ -262,12 +270,44 @@ function placeProps() {
   }
 }
 const HOME_XZ = { x: CAMERA_POS.x, z: CAMERA_POS.z };
+// ----------------------------------------------------------- the yacht (bought in the shop)
+const YACHT_PRICE = 1000000;
+const ownsYacht = () => !!save.yacht;
+const onYacht = () => !!SPOT && SPOT.def.kind === 'yacht';
+/** world (x, z) -> the yacht's own frame [x, z] (bow at -z, stern at +z) */
+function yachtLocal(x, z) {
+  const s = world.yachtSpot, c = s.yachtCenter, y = s.yaw;
+  const dx = x - c.x, dz = z - c.z;
+  return [-(dx * Math.cos(y) - dz * Math.sin(y)), -(dx * Math.sin(y) + dz * Math.cos(y))];
+}
+function yachtWorld(lx, lz) {
+  const s = world.yachtSpot, c = s.yachtCenter, y = s.yaw;
+  const fx = -Math.sin(y), fz = -Math.cos(y), rx = Math.cos(y), rz = -Math.sin(y);
+  return [c.x + fx * lz - rx * lx, c.z + fz * lz - rz * lx];
+}
+/** a fishing point on the yacht: stern, bow or either side deck */
+function yachtStation(st) {
+  const s = world.yachtSpot;
+  const [x, z] = yachtWorld(st.x, st.z);
+  const g = yachtDeckY(st.z);
+  return { def: s.def, pos: new THREE.Vector3(x, g + EYE, z), yaw: wrapA(s.yaw + st.face), ground: g, base: new THREE.Vector3(x, g, z), yachtCenter: s.yachtCenter, station: st.id };
+}
+function syncYacht() {
+  if (world.yachtSpot) world.yachtSpot.prop.visible = ownsYacht();
+  document.body.classList.toggle('onYacht', onYacht());
+  $('btnWalk').textContent = onYacht() ? '🚶 요트 둘러보기' : '🚶 걷기';
+}
 function applySpot(id) {
+  if (id === 'yacht' && !(ownsYacht() && world.yachtSpot)) id = 'pier';
   const wp = save.walkPos && save.walkPos[save.loc];
   if (WALK_ENABLED && id === 'free' && wp && walkGround(wp.x, wp.z) !== null) {
     SPOT = freeSpot(wp.x, wp.z, wp.yaw);
     CAMERA_POS.set(wp.x, SPOT.ground + EYE, wp.z);
     save.spot[save.loc] = 'free';
+  } else if (id === 'yacht') {
+    SPOT = yachtStation(YACHT_STATIONS.find((t) => t.id === save.yachtStation) || YACHT_STATIONS[0]);
+    CAMERA_POS.copy(SPOT.pos);
+    save.spot[save.loc] = 'yacht';
   } else {
     SPOT = world.spotById(id === 'free' ? 'pier' : id);
     CAMERA_POS.copy(SPOT.pos);
@@ -276,6 +316,7 @@ function applySpot(id) {
   look.tYaw = look.yaw = 0; look.tPitch = look.pitch = 0;
   cam.yaw = cam.tYaw = 0;
   placeProps();
+  syncYacht();
 }
 // ----------------------------------------------------------- walking (first person)
 // The angler can leave the fixed points and walk along the banks and the pier. Wherever they stop
@@ -284,6 +325,7 @@ const EYE = 1.65;
 const FREE_DEF = { id: 'free', kind: 'walk', name: '자유 포인트', icon: '🚶', bonus: {} };
 /** ground height the angler can stand on at (x, z), or null for water / off limits */
 function walkGround(x, z) {
+  if (onYacht()) { const [lx, lz] = yachtLocal(x, z); return yachtFloor(lx, lz); }
   const kind = locationById(save.loc).pier;
   if (kind === 'concrete') { if (Math.abs(x) < 1.2 && z > -10 && z < 14) return 0.62; }
   else if (Math.abs(x) < 1.2 && z > -8.1 && z < 6.1) return 0.62;
@@ -296,6 +338,7 @@ function walkGround(x, z) {
   return h;
 }
 function surfaceAt(x, z) {
+  if (onYacht()) return 'wood';
   const L = locationById(save.loc);
   if (walkGround(x, z) === 0.62 && Math.abs(x) < 1.3) return L.pier === 'concrete' ? 'stone' : 'wood';
   if (terrainHeight(x, z) < 0.02) return 'water';
@@ -327,7 +370,15 @@ function waterAhead(yaw) {
 // walking around freely is switched off: the angler moves only between the fixed fishing points
 const WALK_ENABLED = false;
 function startWalk() {
-  if (!WALK_ENABLED || G.state !== 'ready') return;
+  if (G.state !== 'ready') return;
+  if (onYacht()) {
+    // on the yacht the angler may walk anywhere on board: cabin, bedroom, bow sunpads
+    walk.speed = 0;
+    setState('walk');
+    Haptics.tick();
+    return;
+  }
+  if (!WALK_ENABLED) return;
   if (SPOT.def.kind === 'boat' || SPOT.def.kind === 'ice') { toast('여기서는 걸을 수 없어요 · 📍로 물가로 돌아가세요', 2, 'bad'); return; }
   if (!SPOT.free) SPOT = freeSpot(CAMERA_POS.x, CAMERA_POS.z, SPOT.yaw);
   walk.speed = 0;
@@ -337,6 +388,23 @@ function startWalk() {
 function stopWalk() {
   if (G.state !== 'walk') return;
   foldLook();
+  if (onYacht()) {
+    // fish from the nearest station: stern, bow or a side deck
+    const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
+    let best = YACHT_STATIONS[0], bd = 1e9;
+    for (const st of YACHT_STATIONS) { const d = (st.x - lx) ** 2 + (st.z - lz) ** 2; if (d < bd) { bd = d; best = st; } }
+    SPOT = yachtStation(best);
+    CAMERA_POS.copy(SPOT.pos);
+    look.tYaw = look.yaw = 0; look.tPitch = look.pitch = 0;
+    save.yachtStation = best.id;
+    placeProps();
+    persist();
+    for (const k in walk.keys) walk.keys[k] = 0;
+    setState('ready');
+    updateHud(true);
+    toast(`🛥️ 요트 ${best.name}에서 낚시 시작`, 1.6);
+    return;
+  }
   if (!waterAhead(SPOT.yaw)) { toast('앞쪽에 물이 없어요 · 물을 바라보고 다시 눌러 주세요', 2, 'bad'); return; }
   const d = namedSpotAt(CAMERA_POS.x, CAMERA_POS.z);
   SPOT.def = d;
@@ -380,7 +448,7 @@ function updateWalk(dt) {
     const yaw = SPOT.yaw;
     // forward is -z rotated by yaw (three.js camera convention), right is +x rotated
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    const wade = terrainHeight(CAMERA_POS.x, CAMERA_POS.z) < -0.05 ? 0.6 : 1; // water drags at the legs
+    const wade = !onYacht() && terrainHeight(CAMERA_POS.x, CAMERA_POS.z) < -0.05 ? 0.6 : 1; // water drags at the legs
     const step = walk.speed * dt * wade;
     const dx = (fx * f + rx * sd) * step, dz = (fz * f + rz * sd) * step;
     const g0 = walkGround(CAMERA_POS.x, CAMERA_POS.z) ?? SPOT.ground;
@@ -412,7 +480,7 @@ function updateWalk(dt) {
   SPOT.pos.copy(CAMERA_POS);
   SPOT.base.set(CAMERA_POS.x, SPOT.ground, CAMERA_POS.z);
   walk.defT -= dt;
-  if (walk.defT <= 0) {
+  if (walk.defT <= 0 && !onYacht()) {
     walk.defT = 0.3;
     const d = namedSpotAt(CAMERA_POS.x, CAMERA_POS.z);
     if (d !== SPOT.def) { SPOT.def = d; updateHud(true); }
@@ -1095,7 +1163,8 @@ function update(dt) {
       cam.tPitch = -0.06;
       G.rodElevT = 0.55;
       updateWalk(dt);
-      prompt(`🚶 <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>계속 누르면 뛰어요 · 물가에서 발밑을 내려다보면 물에 비친 내 모습 · 마음에 드는 곳에서 <b>여기서 낚시</b></small>`);
+      if (onYacht()) prompt(`🛥️ <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>뒤쪽 유리문으로 선실·침실 · 옆 통로로 뱃머리 선베드 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
+      else prompt(`🚶 <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>계속 누르면 뛰어요 · 물가에서 발밑을 내려다보면 물에 비친 내 모습 · 마음에 드는 곳에서 <b>여기서 낚시</b></small>`);
       break;
     }
 
@@ -1570,10 +1639,12 @@ function updateRodAndLine(dt) {
     ['ready', 'walk', 'charging', 'casting', 'retrieve'].includes(st) && bobber.group.visible && !(st === 'casting' && G.bobberPos.y < 0.05));
 
   const bendTarget = end;
-  const rodVisible = st !== 'showcase';
+  const stowed = st === 'walk' && onYacht(); // the rod stays in the holder while touring the yacht
+  if (stowed) { bobber.group.visible = false; baitRig.update(G.bobberPos, 0, false); }
+  const rodVisible = st !== 'showcase' && !stowed;
   rod.blank.visible = rod.handle.visible = rod.reel.visible = rodVisible;
   rod.update(base, dir, new THREE.Vector3(0, 1, 0), bendTarget, bend);
-  rod.updateLine(st === 'fight' || st === 'landing' || st === 'legendLanding' ? end : G.bobberPos, tension, st !== 'title' && st !== 'showcase');
+  rod.updateLine(st === 'fight' || st === 'landing' || st === 'legendLanding' ? end : G.bobberPos, tension, st !== 'title' && st !== 'showcase' && !stowed);
   updateAvatar(dt, dir, rodVisible);
 }
 
@@ -3946,7 +4017,7 @@ const BONUS_TEXT = (b = {}) => [
   b.rare ? `✨ 희귀 어종 ×${b.rare}` : '',
   b.size ? `📏 대물 확률 ↑` : '',
 ].filter(Boolean).join(' · ') || '기본 포인트';
-function spotOwned(def) { return !def.price || save.spotsOwned.includes(save.loc + ':' + def.id); }
+function spotOwned(def) { return def.kind === 'yacht' ? ownsYacht() : !def.price || save.spotsOwned.includes(save.loc + ':' + def.id); }
 function renderSpots() {
   const L = locationById(save.loc);
   $('spotTitle').textContent = `${L.icon} ${L.name}`;
@@ -3965,7 +4036,8 @@ function renderSpots() {
       <div class="mf">${BONUS_TEXT(d.bonus)}</div></div>`;
     const btn = document.createElement('button');
     if (here) { btn.textContent = '현재'; btn.disabled = true; }
-    else if (owned) { btn.textContent = '이동'; btn.onclick = () => moveSpot(d.id); }
+    else if (owned) { btn.textContent = d.kind === 'yacht' ? '⚓ 승선' : '이동'; btn.onclick = () => { if (d.kind === 'yacht') save.yachtStation = 'stern'; moveSpot(d.id); }; }
+    else if (d.kind === 'yacht') { btn.textContent = '🛒 상점'; btn.onclick = () => openShopAt('shopYachtHead'); }
     else {
       btn.textContent = `${d.kind === 'boat' ? '🚣 대여' : '🔓'} ${d.price.toLocaleString()}`;
       btn.disabled = save.coins < d.price;
@@ -3980,6 +4052,73 @@ function renderSpots() {
     el.appendChild(btn);
     list.appendChild(el);
   }
+  // with a yacht the open sea is one tap away from anywhere
+  if (ownsYacht() && save.loc !== 'sea' && save.loc !== 'hidden') {
+    const el = document.createElement('div');
+    el.className = 'mapItem spotItem yachtGo';
+    el.innerHTML = `<div class="mi">🛥️</div><div class="mt"><b>로열 오션 요트 타고 출항</b><br><small>내 요트를 타고 푸른 바다 먼바다 한가운데로 나가요.</small><div class="mf">${BONUS_TEXT(locationById('sea').spots.find((x) => x.kind === 'yacht').bonus)}</div></div>`;
+    const btn = document.createElement('button');
+    btn.textContent = '⚓ 출항';
+    btn.onclick = () => goYacht();
+    el.appendChild(btn);
+    list.appendChild(el);
+  }
+}
+function openShopAt(head) {
+  openPanel('panelShop');
+  setTimeout(() => $(head)?.scrollIntoView({ block: 'start' }), 50);
+}
+/** take the yacht out: from another place travel to the sea and board it at the stern */
+function goYacht() {
+  if (!ownsYacht()) return;
+  save.yachtStation = 'stern';
+  if (save.loc === 'sea') { if (onYacht()) { closePanel(); return; } moveSpot('yacht'); return; }
+  save.spot.sea = 'yacht';
+  travel('sea', null, false, '🛥️ 로열 오션 요트 출항! 먼바다 한가운데예요 · 🚶 요트 둘러보기로 선실·침실·선베드 구경');
+}
+function shopYachtSection(list) {
+  const h = document.createElement('h3');
+  h.className = 'shopHead'; h.id = 'shopYachtHead';
+  h.textContent = '🛥️ 요트';
+  list.appendChild(h);
+  const el = document.createElement('div');
+  el.className = 'shopItem yachtItem';
+  const own = ownsYacht();
+  el.innerHTML = `<div class="yachtArt">🛥️</div><div class="si"><b>로열 오션 18 요트</b> ${own ? '<small class="tag">보유 중</small>' : '<small class="tag lux">LUXURY</small>'}<br>
+    <small>18m 럭셔리 모터 요트. 티크 갑판 · 마스터 침실(더블 침대) · 가죽 소파 살롱 · 대리석 갤리 · 뱃머리 선베드 · 샴페인이 준비된 선미 콕핏.</small>
+    <div class="yachtFeat">🌊 먼바다 낚시 (깊은 물 · 희귀 ×1.45 · 대물 ↑) · 🚶 1인칭으로 요트 구석구석 둘러보기 · 🗺️ 어디서든 📍에서 바로 출항</div></div>`;
+  const col = document.createElement('div');
+  col.className = 'yachtBtns';
+  const btn = document.createElement('button');
+  if (own) {
+    btn.textContent = '⚓ 요트로 가기';
+    btn.disabled = !['ready', 'walk', 'title', 'waiting'].includes(G.state) || save.loc === 'hidden';
+    btn.onclick = () => goYacht();
+  } else {
+    btn.textContent = `💰 ${YACHT_PRICE.toLocaleString()}`;
+    btn.disabled = save.coins < YACHT_PRICE;
+    btn.onclick = () => buyYacht(false);
+  }
+  col.appendChild(btn);
+  if (DEV && !own) {
+    const d = document.createElement('button');
+    d.className = 'devBtn';
+    d.textContent = '🧪 개발용 지급';
+    d.onclick = () => buyYacht(true);
+    col.appendChild(d);
+  }
+  el.appendChild(col);
+  list.appendChild(el);
+}
+function buyYacht(free) {
+  if (ownsYacht() || (!free && save.coins < YACHT_PRICE)) return;
+  if (!free) save.coins -= YACHT_PRICE;
+  save.yacht = true;
+  persist();
+  syncYacht();
+  renderShop(); updateHud(true);
+  sound.coin(); Haptics.catch();
+  toast('🛥️ 로열 오션 18 요트를 샀어요! ⚓ 요트로 가기로 출항하세요', 3, 'good');
 }
 /** the "simulation" arrival: wireframe grid, scan sweep to textures, its own sound and haptics */
 // leaving: the current place recedes into the grid (no black screen); the new place is then built behind
@@ -4032,7 +4171,7 @@ function moveSpot(id) {
     await warmScene();
    } catch (e) { console.error(e); }
     arriveFx(false); // always: otherwise the held mesh frame would stay on screen
-    toast(`${s.def.icon} ${s.def.name}${s.def.kind === 'boat' ? ' · 노 저어 도착' : ''}`, 2);
+    toast(s.def.kind === 'yacht' ? '🛥️ 요트에 올랐어요 · 🚶 요트 둘러보기로 선실·침실·선베드를 구경해 보세요' : `${s.def.icon} ${s.def.name}${s.def.kind === 'boat' ? ' · 노 저어 도착' : ''}`, s.def.kind === 'yacht' ? 3 : 2);
     missionEv('spot');
   });
 }
@@ -4276,6 +4415,7 @@ function renderShop() {
   const list = $('shopList');
   list.innerHTML = '';
   $('shopCoins').textContent = save.coins.toLocaleString();
+  shopYachtSection(list);
   const rh = document.createElement('h3');
   rh.className = 'shopHead'; rh.id = 'shopRodHead';
   rh.textContent = `🎣 낚싯대 (${RODS.length}종)`;
@@ -4662,6 +4802,8 @@ requestAnimationFrame(frame);
 let pickSpeciesOverride = null;
 window.__debug = {
   toast,
+  yacht: () => buyYacht(true), goYacht: () => goYacht(),
+  yachtLocal: (x, z) => yachtLocal(x, z), yachtWorld: (x, z) => yachtWorld(x, z), CAMERA_POS,
   setWeather: (id) => { save.wxForce = id || null; refreshWeather(false); }, wx: () => G.wx,
   missionEv: (e, d) => missionEv(e, d),
   renderCook: () => renderCook(),

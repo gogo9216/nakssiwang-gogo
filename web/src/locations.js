@@ -46,6 +46,7 @@ export const LOCATIONS = [
       { id: 'pier', kind: 'pier', name: '방파제 끝', icon: '🧱', desc: '테트라포드가 쌓인 방파제 끝.' },
       { id: 'rock', kind: 'rock', name: '갯바위', icon: '🪨', ang: Math.PI / 2 + 0.14, desc: '파도가 부서지는 갯바위. 우럭·감성돔 같은 바위 어종이 잘 낚인다.', bonus: { rare: 1.2 } },
       { id: 'boat', kind: 'boat', name: '먼바다 낚싯배', icon: '🚤', ang: Math.PI / 2, e: 0.88, price: 1200, desc: '배를 타고 먼바다로. 참돔·다랑어 같은 대물을 노린다.', bonus: { zoneShift: 1, size: 1.4, rare: 1.35 } },
+      { id: 'yacht', kind: 'yacht', name: '로열 오션 요트', icon: '🛥️', ang: Math.PI / 2 - 0.09, e: 0.72, yacht: true, desc: '나만의 18m 럭셔리 요트. 먼바다 한가운데서 선미·뱃머리·양현 어디서든 낚시하고, 선실과 침실, 선베드를 1인칭으로 둘러볼 수 있다.', bonus: { zoneShift: 1, size: 1.5, rare: 1.45 } },
     ],
     extras: ['tetrapods', 'lighthouse', 'birds'],
   },
