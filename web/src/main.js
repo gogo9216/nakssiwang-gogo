@@ -3170,7 +3170,7 @@ function fireFireworks(kind) {
   if (!(save.fw[kind] > 0)) return;
   if (kind === 'show' && fwx.queue.length) { toast('🎇 쇼가 아직 진행 중이에요', 1.4); return; }
   save.fw[kind]--;
-  if (LOOK_FREE.has(G.state) && !look.drag) look.tPitch = Math.max(look.tPitch, clamp(0.08 - cam.pitch, 0, 0.85)); // horizon near the middle: bursts above, reflections below // look up at the sky
+  if (LOOK_FREE.has(G.state) && !look.drag) look.tPitch = Math.max(look.tPitch, clamp(0.11 - cam.pitch, 0, 0.85)); // horizon near the middle: bursts above, reflections below // look up at the sky
   if (kind === 'show') { fwx.show(camera); toast('🎇 불꽃놀이 쇼 시작!', 2, 'good'); }
   else fwx.launch(camera);
   persist();

@@ -1,6 +1,7 @@
 // Fireworks: shells bought in the shop are launched over the water at night.
 // Everything is one additive THREE.Points cloud (rocket trails, bursts, glow flashes), simulated on the CPU.
 import * as THREE from 'three';
+import { terrainHeight } from './world.js';
 
 const MAX = 7000;
 const G = 9.0; // gravity used for the sparks (a little lighter than real, so bursts hang in the sky)
@@ -119,6 +120,8 @@ export class Fireworks {
 
   add(x, y, z, vx, vy, vz, color, size, life, drag, grav, twinkle = 0) {
     if (this.n >= MAX) return;
+    const k = this.sc || 1; // burst scale of the shell being burst (nearer shells burst smaller)
+    vx *= k; vy *= k; vz *= k; size *= k; grav *= k;
     const i = this.n++;
     this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
     this.vel[i * 3] = vx; this.vel[i * 3 + 1] = vy; this.vel[i * 3 + 2] = vz;
@@ -136,12 +139,37 @@ export class Fireworks {
     if (d.lengthSq() < 1e-4) d.set(0, 0, -1);
     d.normalize();
     const side = new THREE.Vector3(-d.z, 0, d.x);
-    const dist = rnd(150, 200), lat = rnd(-55, 55);
-    const x = camera.position.x + d.x * dist + side.x * lat, z = camera.position.z + d.z * dist + side.z * lat;
-    const apex = rnd(68, 95); // high above the far ridges; the view tilts up to follow
+    // the burst point: above open water, with no hill between it and the angler (a shell hidden behind a hill
+    // would show its reflection on the near water before itself)
+    const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+    const clear = (x, z) => {
+      if (terrainHeight(x, z) > -0.4) return false;
+      for (let s = 0.06; s < 1; s += 0.03) { // and no hill in between, so the arc stays in sight
+        if (terrainHeight(cx + (x - cx) * s, cz + (z - cz) * s) > cy + (0.5 - cy) * s - 0.25) return false;
+      }
+      return true;
+    };
+    let x = 0, z = 0, dist = 0, ok = false;
+    for (let i = 0; i < 40 && !ok; i++) {
+      dist = rnd(150, 200) * (i < 10 ? 1 : i < 20 ? 0.62 : i < 30 ? 0.4 : 0.24);
+      const lat = rnd(-0.3, 0.3) * dist;
+      x = cx + d.x * dist + side.x * lat; z = cz + d.z * dist + side.z * lat;
+      ok = clear(x, z);
+    }
+    if (!ok) { dist = 30; x = cx + d.x * dist; z = cz + d.z * dist; }
+    // the same look from any distance: height and burst size follow the distance
+    const sc = Math.min(1, Math.max(0.2, dist / 175));
+    const apex = dist * rnd(0.36, 0.48);
     // rise time from v^2 = 2 g h with the rocket's own gravity
-    const g = 12, vy = Math.sqrt(2 * g * apex);
-    this.shells.push({ x, y: 0.5, z, vx: rnd(-1.5, 1.5), vy, vz: rnd(-1.5, 1.5), g, kind: kind || BURSTS[Math.floor(Math.random() * BURSTS.length)], pal: PALETTES[Math.floor(Math.random() * PALETTES.length)], cam: camera, emit: 0 });
+    // fired by the angler: the rocket leaves from just in front of their hands and arcs out over the water,
+    // bursting above the chosen spot after T seconds
+    const x0 = cx + d.x * 1.2 + side.x * 0.35, z0 = cz + d.z * 1.2 + side.z * 0.35, y0 = cy - 0.55;
+    const g = 3, T = 2.2 + sc * 1.0; // light gravity: an almost straight climb, so the rocket stays in view
+    const vx = (x - x0) / T, vz = (z - z0) / T, vy = (apex - y0 + 0.5 * g * T * T) / T;
+    // the launch: a burst of sparks and a puff of light at the hands
+    for (let i = 0; i < 26; i++) this.add(x0, y0, z0, rnd(-2.5, 2.5) + vx * 0.05, rnd(0, 3), rnd(-2.5, 2.5) + vz * 0.05, i % 3 ? '#ffd890' : '#ffffff', 0.05, rnd(0.2, 0.5), 3, 0.8);
+    this.add(x0, y0, z0, 0, 0, 0, '#ffb060', 0.9, 0.25, 0, 0);
+    this.shells.push({ x: x0, y: y0, z: z0, vx, vy, vz, T, t: 0, g, sc, kind: kind || BURSTS[Math.floor(Math.random() * BURSTS.length)], pal: PALETTES[Math.floor(Math.random() * PALETTES.length)], cam: camera, emit: 0 });
     if (this.onLaunch) this.onLaunch(Math.hypot(x - camera.position.x, z - camera.position.z));
   }
 
@@ -157,10 +185,11 @@ export class Fireworks {
   burst(s) {
     const { x, y, z, pal } = s;
     const kind = s.kind;
+    this.sc = s.sc || 1;
     const c1 = pal[0], c2 = pal[1];
     // the flash: one big soft glow
-    this.add(x, y, z, 0, 0, 0, '#ffffff', 60, 0.35, 0, 0);
-    this.add(x, y, z, 0, 0, 0, c1, 110, 0.7, 0, 0);
+    this.add(x, y, z, 0, 0, 0, '#ffffff', 28, 0.3, 0, 0);
+    this.add(x, y, z, 0, 0, 0, c1, 50, 0.55, 0, 0);
     const sphere = (n, speed, color, size, life, drag, grav, tw = 0, jitter = 0.1) => {
       speed *= 1.6; size *= 2.3;
       for (let i = 0; i < n; i++) {
@@ -200,6 +229,7 @@ export class Fireworks {
       }
       if (kind === 'ring') sphere(40, 7, c2, 0.9, 1.4, 1.6, 0.5);
     }
+    this.sc = 1;
     if (this.onBurst) this.onBurst(Math.hypot(x - s.cam.position.x, y - s.cam.position.y, z - s.cam.position.z), kind);
   }
 
@@ -212,14 +242,18 @@ export class Fireworks {
     // rising shells leave a spark trail
     for (let i = this.shells.length - 1; i >= 0; i--) {
       const s = this.shells[i];
+      s.t += dt;
       s.vy -= s.g * dt;
       s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
       s.emit += dt;
+      // the trail's sparks are sized for their distance, so they are not huge right in front of the eyes
+      const cam = s.cam.position;
+      const near = Math.min(1, Math.max(0.04, Math.hypot(s.x - cam.x, s.y - cam.y, s.z - cam.z) / 45));
       while (s.emit > 0.012) {
         s.emit -= 0.012;
-        this.add(s.x + rnd(-0.1, 0.1), s.y, s.z + rnd(-0.1, 0.1), rnd(-0.6, 0.6), rnd(-2, 0), rnd(-0.6, 0.6), '#ffcf80', 1.3, rnd(0.35, 0.6), 2, 0.6);
+        this.add(s.x + rnd(-0.1, 0.1) * near, s.y, s.z + rnd(-0.1, 0.1) * near, rnd(-0.6, 0.6) * near, rnd(-2, 0) * near, rnd(-0.6, 0.6) * near, '#ffcf80', 1.3 * near, rnd(0.35, 0.6), 2, 0.6 * near);
       }
-      if (s.vy <= 1.5) { this.shells.splice(i, 1); this.burst(s); }
+      if (s.t >= s.T) { this.shells.splice(i, 1); this.burst(s); }
     }
     // sparks: drag, gravity, fade, shrink; dead ones are swapped out with the last live one
     const P = this.pos, V = this.vel;
