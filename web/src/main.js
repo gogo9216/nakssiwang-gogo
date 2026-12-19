@@ -25,6 +25,7 @@ import { Fireworks } from './fireworks.js';
 import { WEATHERS, weatherAt, wxSlot, WX_SLOT_MS } from './weather.js';
 import { TRADE_BAITS, SELL_RATE, TICKS_PER_DAY, tickIndex, tickLabel, msToNextTick, priceOn, sellValue, eventOn, history, changePct, rumor } from './market.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
+import { findPath, nearestWalkable } from './yachtpath.js';
 import { yachtFloor, inShower, atLadder, HELM, buildWake, yachtDeckY, YACHT_STATIONS, DECK as YACHT_DECK } from './yacht.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
@@ -557,7 +558,60 @@ function freeSpot(x, z, yaw) {
   const ground = walkGround(x, z) ?? 0;
   return { def: namedSpotAt(x, z), pos: new THREE.Vector3(x, ground + EYE, z), yaw, ground, base: new THREE.Vector3(x, ground, z), free: true };
 }
-const walk = { keys: { f: 0, b: 0, l: 0, r: 0, tl: 0, tr: 0, run: 0 }, speed: 0, phase: 0, holdT: 0, defT: 0 };
+const walk = { keys: { f: 0, b: 0, l: 0, r: 0, tl: 0, tr: 0, run: 0 }, speed: 0, phase: 0, holdT: 0, defT: 0,
+  path: null, pathI: 0, face: null, stuckT: 0, mark: null, markA: 0 };
+// ------------------------------------------------- tap to walk (on the yacht)
+// Touch a spot on the deck and the angler walks there by themself, round walls and furniture.
+const tapRay = new THREE.Raycaster();
+const tapMark = new THREE.Group();
+{
+  const mm = new THREE.MeshBasicMaterial({ color: 0xffe7a0, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.17, 0.22, 40).rotateX(-Math.PI / 2), mm);
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.05, 20).rotateX(-Math.PI / 2), mm);
+  tapMark.add(ring, dot);
+  tapMark.userData.mat = mm;
+  tapMark.renderOrder = 4;
+  tapMark.visible = false;
+}
+const seen = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+function clearPath() { walk.path = null; walk.stuckT = 0; }
+function tapMove(e) {
+  if (!onYacht() || !world.yachtSpot || shower.on) return false;
+  if (G.state !== 'walk' && G.state !== 'ready') return false;
+  const r = canvas.getBoundingClientRect();
+  tapRay.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  tapRay.far = 80;
+  const hit = tapRay.intersectObject(world.yachtSpot.prop, true).find((h) => h.object.isMesh && !h.object.isPoints && seen(h.object) && h.object.material && h.object.material.opacity !== 0);
+  if (!hit) return false;
+  let [lx, lz] = yachtLocal(hit.point.x, hit.point.z);
+  // touching the flybridge up top: go to the foot of its ladder
+  if (hit.point.y > yachtDeckY(lz) + 2.05) [lx, lz] = HELM.ladder;
+  const goal = nearestWalkable(lx, lz, 1.6);
+  if (!goal) { toast('거기는 갈 수 없어요', 1.2, 'bad'); return true; }
+  if (G.state === 'ready') startWalk();
+  if (G.state !== 'walk') return false;
+  const [sx, sz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
+  const path = findPath(sx, sz, goal[0], goal[1]);
+  if (!path) { toast('거기는 갈 수 없어요', 1.2, 'bad'); return true; }
+  walk.path = path; walk.pathI = 0; walk.stuckT = 0;
+  if (walk.face === null) walk.face = SPOT.yaw;
+  walk.mark = { lx: goal[0], lz: goal[1], y: yachtFloor(goal[0], goal[1]) ?? YACHT_DECK, t: 0 };
+  walk.markA = 1;
+  if (!tapMark.parent) scene.add(tapMark);
+  Haptics.tick();
+  return true;
+}
+function updateTapMark(dt) {
+  const m = walk.mark, show = m && G.state === 'walk' && onYacht();
+  walk.markA = show ? (walk.path ? Math.min(1, walk.markA + dt * 6) : Math.max(0, walk.markA - dt * 2.5)) : 0;
+  tapMark.visible = walk.markA > 0.01;
+  if (!tapMark.visible) return;
+  m.t += dt;
+  const [x, z] = yachtWorld(m.lx, m.lz);
+  tapMark.position.set(x, m.y + 0.035 + world.spotBob(SPOT).y, z);
+  tapMark.scale.setScalar(1 + 0.18 * Math.sin(m.t * 6) * (walk.path ? 1 : 0) + (1 - walk.markA) * 0.6);
+  tapMark.userData.mat.opacity = 0.85 * walk.markA;
+}
 function waterAhead(yaw) {
   for (let d = 7; d < 48; d += 0.8) {
     const x = CAMERA_POS.x + Math.sin(-yaw) * d, z = CAMERA_POS.z - Math.cos(yaw) * d;
@@ -572,6 +626,7 @@ function startWalk() {
   if (onYacht()) {
     // on the yacht the angler may walk anywhere on board: cabin, bedroom, bow sunpads
     walk.speed = 0;
+    clearPath(); walk.face = null;
     setState('walk');
     Haptics.tick();
     return;
@@ -585,6 +640,7 @@ function startWalk() {
 }
 function stopWalk() {
   if (G.state !== 'walk') return;
+  clearPath(); walk.face = null;
   foldLook();
   if (onYacht()) {
     // fish from the nearest station: stern, bow or a side deck
@@ -631,25 +687,57 @@ function bump() {
 }
 function updateWalk(dt) {
   const K = walk.keys;
-  if (shower.on) for (const k in K) K[k] = 0; // stand still under the water
+  if (shower.on) { for (const k in K) K[k] = 0; clearPath(); } // stand still under the water
   const turn = (K.tr - K.tl);
   if (turn) look.tYaw -= turn * 1.3 * dt;
   foldLook();
   const fwd = K.f - K.b, side = K.r - K.l;
-  const moving = fwd || side;
-  walk.holdT = moving ? walk.holdT + dt : 0;
-  const run = K.run || walk.holdT > 2.2; // keep holding to break into a jog
-  const target = moving ? (run ? 3.4 : 1.6) : 0;
+  const keyMove = fwd || side;
+  if (keyMove) { clearPath(); walk.face = null; } // the keys take over (keyboard)
+  // following a tapped path: head for the next corner, easing to a stop at the end
+  let pathOn = false, remain = 0, turnK = 1;
+  if (walk.path && onYacht()) {
+    const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
+    const P = walk.path;
+    while (walk.pathI < P.length && Math.hypot(P[walk.pathI][0] - lx, P[walk.pathI][1] - lz) < (walk.pathI < P.length - 1 ? 0.3 : 0.07)) walk.pathI++;
+    if (walk.pathI >= P.length) clearPath();
+    else {
+      const wp = P[walk.pathI];
+      remain = Math.hypot(wp[0] - lx, wp[1] - lz);
+      for (let i = walk.pathI + 1; i < P.length; i++) remain += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+      const [wx, wz] = yachtWorld(wp[0], wp[1]);
+      const want = Math.atan2(-(wx - CAMERA_POS.x), -(wz - CAMERA_POS.z));
+      const d = wrapA(want - walk.face);
+      // a person turns their body toward where they are going, slowing for sharp turns
+      walk.face = wrapA(walk.face + d * Math.min(1, dt * 7));
+      turnK = clamp(1.15 - Math.abs(d) * 0.9, 0.2, 1);
+      pathOn = true;
+      // the camera swings round behind them as they go (unless the player is dragging it)
+      if (!look.drag) { SPOT.yaw = wrapA(SPOT.yaw + wrapA(walk.face - SPOT.yaw) * Math.min(1, dt * 1.1) * Math.min(1, walk.speed / 1.4)); }
+    }
+  }
+  const moving = keyMove || pathOn;
+  walk.holdT = keyMove ? walk.holdT + dt : 0;
+  const run = K.run || walk.holdT > 2.2 || (pathOn && walk.runPath); // keep holding to break into a jog
+  let target = moving ? (run ? 3.4 : 1.6) : 0;
+  if (pathOn) {
+    if (remain > 6) walk.runPath = true; else if (remain < 2.2) walk.runPath = false;
+    target = Math.min(walk.runPath ? 3.0 : 1.5, 0.25 + Math.sqrt(remain) * 1.6) * turnK;
+  } else walk.runPath = false;
   walk.speed += (target - walk.speed) * Math.min(1, dt * (moving ? 4 : 8));
-  if (walk.speed > 0.02 && (moving || walk.lastDir)) {
-    if (moving) { const n = Math.hypot(fwd, side); walk.lastDir = [fwd / n, side / n]; }
-    const [f, sd] = walk.lastDir;
+  if (walk.speed > 0.02 && (moving || walk.lastW)) {
     const yaw = SPOT.yaw;
-    // forward is -z rotated by yaw (three.js camera convention), right is +x rotated
-    const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    if (pathOn) walk.lastW = [-Math.sin(walk.face), -Math.cos(walk.face)];
+    else if (keyMove) {
+      // forward is -z rotated by yaw (three.js camera convention), right is +x rotated
+      const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+      const n = Math.hypot(fwd, side);
+      walk.lastW = [(fx * fwd + rx * side) / n, (fz * fwd + rz * side) / n];
+    }
     const wade = !onYacht() && terrainHeight(CAMERA_POS.x, CAMERA_POS.z) < -0.05 ? 0.6 : 1; // water drags at the legs
-    const step = walk.speed * dt * wade;
-    const dx = (fx * f + rx * sd) * step, dz = (fz * f + rz * sd) * step;
+    let step = walk.speed * dt * wade;
+    if (pathOn) step = Math.min(step, remain + 0.01); // never overshoot the spot
+    const dx = walk.lastW[0] * step, dz = walk.lastW[1] * step;
     const g0 = walkGround(CAMERA_POS.x, CAMERA_POS.z) ?? SPOT.ground;
     const ok = (x, z) => {
       const g = walkGround(x, z);
@@ -667,11 +755,15 @@ function updateWalk(dt) {
       return true;
     };
     // slide along shores and pier edges instead of sticking to them
-    if (!tryMove(CAMERA_POS.x + dx, CAMERA_POS.z + dz) && !tryMove(CAMERA_POS.x + dx, CAMERA_POS.z) && !tryMove(CAMERA_POS.x, CAMERA_POS.z + dz)) walk.speed *= 0.5;
+    const moved = tryMove(CAMERA_POS.x + dx, CAMERA_POS.z + dz) || tryMove(CAMERA_POS.x + dx, CAMERA_POS.z) || tryMove(CAMERA_POS.x, CAMERA_POS.z + dz);
+    if (!moved) walk.speed *= 0.5;
+    // stuck against something on the way: give up rather than tread on the spot
+    if (pathOn) { walk.stuckT = moved ? Math.max(0, walk.stuckT - dt) : walk.stuckT + dt; if (walk.stuckT > 0.8) clearPath(); }
     const before = walk.phase;
     walk.phase += step * 4.4;
     if (Math.floor(before / Math.PI) !== Math.floor(walk.phase / Math.PI) && walk.speed > 0.6) sound.step(surfaceAt(CAMERA_POS.x, CAMERA_POS.z));
-  } else if (!moving) walk.lastDir = null;
+  } else if (!moving) walk.lastW = null;
+  updateTapMark(dt);
   const ground = walkGround(CAMERA_POS.x, CAMERA_POS.z) ?? SPOT.ground;
   SPOT.ground += (ground - SPOT.ground) * Math.min(1, dt * 10);
   const bobAmp = Math.min(1, walk.speed / 1.6) * (walk.speed > 2 ? 0.05 : 0.032);
@@ -1434,7 +1526,7 @@ function update(dt) {
       else if (atHelm()) prompt(`🪜 플라이브리지 사다리예요 · <b>🛥️ 운전석으로</b>를 눌러 직접 요트를 몰아 보세요<br><small>먼바다 어디든 가서 정박하고 낚시할 수 있어요</small>`);
       else if (atShower()) prompt(`🚿 샤워실이에요 · <b>🚿 샤워하기</b>를 눌러 보세요<br><small>씻고 나면 ${FRESH_MS / 60000}분 동안 입질이 더 빨리 와요</small>`);
       else if (nearBed()) prompt(`🛏️ 침대 옆이에요 · <b>🛏️ 침대에 눕기</b>를 눌러 누워 보세요<br><small>누워서 <b>😴 잠자기</b>를 하면 개운해져서 한동안 경험치가 더 올라요</small>`);
-      else if (onYacht()) prompt(`🛥️ <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 카메라 돌리기<br><small>뒤쪽 유리문으로 선실·침실 · 옆 통로로 뱃머리 선베드 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
+      else if (onYacht()) prompt(`👆 가고 싶은 곳을 <b>터치</b>하면 걸어가요 · 드래그로 카메라 돌리기<br><small>멀리 누르면 뛰어가요 · 선실·침실·샤워실·뱃머리 선베드 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
       else prompt(`🚶 <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>계속 누르면 뛰어요 · 물가에서 발밑을 내려다보면 물에 비친 내 모습 · 마음에 드는 곳에서 <b>여기서 낚시</b></small>`);
       break;
     }
@@ -1936,8 +2028,8 @@ function updateAvatar(dt, rodDir, rodVisible) {
   }
   avatar.update(dt, {
     eye: tp.blend > 0 ? tp.head : camera.position,
-    yaw: _eulA.y,
-    headYaw: camera.rotation.y - _eulA.y,
+    yaw: G.state === 'walk' && walk.face !== null ? walk.face : _eulA.y,
+    headYaw: G.state === 'walk' && walk.face !== null ? 0 : camera.rotation.y - _eulA.y,
     headPitch: tp.blend > 0.5 ? 0 : camera.rotation.x + (G.lean || 0) * 1.0,
     lean: G.lean || 0,
     eyeH: seated ? 1.05 : EYE,
@@ -2346,7 +2438,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (G.state === 'legendLanding') { skipLegend(); return; }
   if (G.panel !== null || !LOOK_FREE.has(G.state)) return;
   const now = performance.now();
-  if (now - look.lastTap < 300) { recenterLook(); look.lastTap = 0; return; } // double tap: look back at the water
+  if (now - look.lastTap < 300 && !onYacht()) { recenterLook(); look.lastTap = 0; return; } // double tap: look back at the water
   look.lastTap = now;
   look.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: now };
   canvas.setPointerCapture(e.pointerId);
@@ -2364,7 +2456,7 @@ const endLook = (e) => { if (look.drag && look.drag.id === e.pointerId) look.dra
 canvas.addEventListener('pointerup', (e) => {
   const d = look.drag;
   // a short tap without dragging: did it land on the bucket?
-  if (d && d.id === e.pointerId && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 10 && performance.now() - d.t0 < 450 && tapBucket(e)) { look.lastTap = 0; }
+  if (d && d.id === e.pointerId && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 10 && performance.now() - d.t0 < 450 && (tapBucket(e) || tapMove(e))) { look.lastTap = 0; }
   endLook(e);
 });
 canvas.addEventListener('pointercancel', endLook);
