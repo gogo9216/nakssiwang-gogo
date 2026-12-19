@@ -999,7 +999,12 @@ function showCard() {
       row.innerHTML = `<button id="cdEat" class="d4btn eat">😋 먹기 <b>+${dish.xp.toLocaleString()}</b> <small>XP</small></button>
         <button id="cdSell" class="d4btn gold">판매 <b>+${dish.v.toLocaleString()}</b></button>
         <button id="cdKeep" class="d4btn">🍽️ 보관</button>`;
-      $('cdEat').onclick = () => { const ups = eatDish(dish, true); if (ups) c.ups = (c.ups || 0) + ups; finishShowcase(); };
+      $('cdEat').onclick = () => {
+          // one level-up popup after the eating show (catch + dish levels together)
+          const ups = eatDish(dish, true) + (c.ups || 0);
+          c.ups = 0; finishShowcase();
+          if (ups) setTimeout(() => showLevelUp(ups), EAT_MS - 200);
+        };
       $('cdSell').onclick = () => { sellDish(dish); finishShowcase(); };
       $('cdKeep').onclick = () => { toast(`🍽️ ${dishName(dish)}을(를) 보관했어요 · 🍳 버튼에서 먹거나 팔 수 있어요`, 2.2, 'good'); finishShowcase(); };
     }));
@@ -2852,11 +2857,70 @@ function cookFish(rec, sp, m) {
   Haptics.pattern(m === 'raw' ? [[15, 120], [110, 0], [15, 120], [110, 0], [15, 120]] : [[220, 60], [80, 0], [220, 80]]);
   return d;
 }
+// eating a dish: the plate pops in with rays, steam and sparkles, the XP counts up and flies to the level chip
+const EAT_MS = 3000;
+function dishArt(d) {
+  const sp = spOf(d.id), img = thumbs[sp.id] || thumbOf(sp);
+  if (d.m === 'raw') {
+    const slices = Array.from({ length: 9 }, (_, i) => `<i class="sl" style="--a:${-64 + i * 16}deg;--d:${i * 0.04}s"></i>`).join('');
+    return `<div class="efPlate raw">${slices}<i class="wasabi"></i><i class="leaf"></i></div>`;
+  }
+  if (d.m === 'stew') {
+    const bub = Array.from({ length: 7 }, (_, i) => `<i class="bb" style="--x:${12 + Math.random() * 76}%;--y:${22 + Math.random() * 56}%;--d:${(Math.random() * 1.2).toFixed(2)}s"></i>`).join('');
+    return `<div class="efPlate stew"><div class="broth"><img src="${img}" alt="">${bub}<i class="scal a"></i><i class="scal b"></i><i class="chili"></i></div></div>`;
+  }
+  return `<div class="efPlate grill"><img src="${img}" alt=""><i class="marks" style="--fish:url('${img}')"></i><i class="lemon"></i></div>`;
+}
 function eatFx(d) {
-  const el = $('eatFx');
-  el.innerHTML = `<div class="ef1">${METHODS[d.m].icon}</div><b>${dishName(d)}</b><span>😋 경험치 +${d.xp.toLocaleString()}</span>`;
-  el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
-  clearTimeout(eatFx.t); eatFx.t = setTimeout(() => el.classList.remove('show'), 2100);
+  const el = $('eatFx'), M = METHODS[d.m];
+  clearTimeout(eatFx.t); cancelAnimationFrame(eatFx.raf);
+  const sparks = Array.from({ length: 26 }, () => {
+    const a = Math.random() * Math.PI * 2, r = 110 + Math.random() * 190;
+    const ch = ['✨', '⭐', '💫', '✦', '•', '•'][Math.floor(Math.random() * 6)];
+    return `<i class="sp" style="--x:${(Math.cos(a) * r).toFixed(0)}px;--y:${(Math.sin(a) * r * 0.75).toFixed(0)}px;--s:${(0.6 + Math.random() * 0.9).toFixed(2)};--d:${(0.25 + Math.random() * 0.35).toFixed(2)}s">${ch}</i>`;
+  }).join('');
+  const steam = Array.from({ length: 4 }, (_, i) => `<i class="st" style="--x:${-48 + i * 32}px;--d:${(i * 0.22).toFixed(2)}s"></i>`).join('');
+  const word = '냠냠!'.split('').map((c, i) => `<span style="--d:${(0.55 + i * 0.09).toFixed(2)}s">${c}</span>`).join('');
+  el.style.setProperty('--mc', M.color);
+  el.className = '';
+  el.innerHTML = `<div class="efGlow"></div><div class="efRays"></div>
+    <div class="efStage">${steam}${dishArt(d)}${sparks}</div>
+    <div class="efWord">${word}</div>
+    <div class="efName">${M.icon} ${dishName(d)}${d.anc ? ' ⚜' : ''}</div>
+    <div class="efXp">✨ 경험치 +<b id="efXpN">0</b></div>`;
+  void el.offsetWidth;
+  el.classList.add('show');
+  // the XP number counts up
+  const t0 = performance.now() + 700, dur = 900;
+  const tick = (now) => {
+    const k = clamp((now - t0) / dur, 0, 1);
+    const n = $('efXpN'); if (n) n.textContent = Math.round(d.xp * (1 - Math.pow(1 - k, 3))).toLocaleString();
+    if (k < 1) eatFx.raf = requestAnimationFrame(tick);
+  };
+  eatFx.raf = requestAnimationFrame(tick);
+  // XP orbs fly to the level chip
+  setTimeout(() => {
+    const chip = $('lvChip').getBoundingClientRect();
+    const tx = chip.left + chip.width / 2, ty = chip.top + chip.height / 2;
+    const n = clamp(Math.round(6 + d.xp / 40), 6, 16);
+    for (let i = 0; i < n; i++) {
+      const o = document.createElement('i');
+      o.className = 'xpOrb';
+      const sx = innerWidth / 2 + (Math.random() - 0.5) * 160, sy = innerHeight * 0.62 + (Math.random() - 0.5) * 40;
+      o.style.left = sx + 'px'; o.style.top = sy + 'px';
+      o.style.setProperty('--dx', (tx - sx) + 'px'); o.style.setProperty('--dy', (ty - sy) + 'px');
+      o.style.setProperty('--cx', ((Math.random() - 0.5) * 220) + 'px');
+      o.style.animationDelay = (i * 0.045) + 's';
+      document.body.appendChild(o);
+      setTimeout(() => o.remove(), 1400 + i * 45);
+    }
+    setTimeout(() => {
+      updateHud(true); updateLvChip();
+      const c = $('lvChip'); c.classList.remove('xpHit'); void c.offsetWidth; c.classList.add('xpHit');
+      sound.xpGain && sound.xpGain();
+    }, 750 + n * 45);
+  }, 1650);
+  eatFx.t = setTimeout(() => { el.className = ''; el.innerHTML = ''; }, EAT_MS);
 }
 function eatDish(d, quiet) {
   const k = save.dishes.indexOf(d);
@@ -2864,11 +2928,11 @@ function eatDish(d, quiet) {
   save.dishes.splice(k, 1);
   const ups = addXP(save.char, d.xp);
   save.eatenN = (save.eatenN || 0) + 1;
-  persist(); updateHud(true); updateLvChip(); updateInvBtn();
+  persist(); updateInvBtn();
   sound.eat(); Haptics.pattern([[40, 120], [90, 0], [40, 120], [160, 0], [120, 200]]);
   eatFx(d);
   if (G.panel === 'panelCook') renderCook();
-  if (ups && !quiet) setTimeout(() => { closePanel(); showLevelUp(ups); }, 1500);
+  if (ups && !quiet) setTimeout(() => { closePanel(); showLevelUp(ups); }, EAT_MS - 200);
   return ups;
 }
 function sellDish(d) {

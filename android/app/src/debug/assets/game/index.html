@@ -18,7 +18,16 @@
   #hud { position: fixed; top: max(10px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); display: flex; gap: 8px; align-items: center; pointer-events: none; z-index: 5; transition: opacity .4s; }
   #hud .chip { padding: 6px 12px; font-size: 14px; font-weight: 600; white-space: nowrap; }
   #hud .spacer { flex: 1; }
-  #hud button { pointer-events: auto; width: 42px; height: 42px; font-size: 20px; color: #fff; cursor: pointer; display: grid; place-items: center; padding: 0; }
+  #hud button { pointer-events: auto; width: 42px; height: 42px; font-size: 20px; color: #fff; cursor: pointer; display: grid; place-items: center; padding: 0; position: relative; }
+  /* the icon buttons on the right: big enough to hit with a thumb, and the gaps between them count too */
+  #hud .spacer ~ button { flex: none; width: 52px; height: 52px; font-size: 26px; border-radius: 16px; }
+  #hud > .chip, #hud > .lvChip { flex-shrink: 0; }
+  #hud > .locChip { flex-shrink: 1; min-width: 44px; overflow: hidden; text-overflow: ellipsis; }
+  #hud .spacer { min-width: 0; }
+  #hud .spacer ~ button::after { content: ''; position: absolute; inset: -6px -4px; }
+  #hud .spacer ~ button:active { transform: scale(.9); }
+  @media (max-width: 960px) { #rodChip { display: none; } }
+  @media (max-width: 900px) { #hud { gap: 6px; } #hud .chip, #hud button.lvChip, #hud button.locChip { padding-left: 9px; padding-right: 9px; font-size: 13px; } #hud button.locChip { max-width: 20vw; } #hud .spacer ~ button { width: 48px; height: 48px; font-size: 24px; } }
   #sensorDot { width: 10px; height: 10px; border-radius: 50%; background: #888; display: inline-block; margin-right: 6px; vertical-align: middle; }
   #sensorDot.on { background: #4cd964; box-shadow: 0 0 8px #4cd964; }
   body[data-state="title"] #hud { opacity: 0; }
@@ -748,12 +757,48 @@
   .bkFate.cooked { background: rgba(255,150,80,.18); color: #ffc08a; }
   #dishBadge:not(:empty) { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #e0613a; color: #fff; font-size: 10px; font-weight: 800; line-height: 16px; }
   #btnCook { position: relative; }
-  #eatFx { position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%) scale(.6); z-index: 80; pointer-events: none; opacity: 0; text-align: center; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.7); display: flex; flex-direction: column; align-items: center; gap: 4px; }
-  #eatFx .ef1 { font-size: 64px; }
-  #eatFx b { font-size: 20px; }
-  #eatFx span { font-size: 18px; font-weight: 800; color: #b8ff9a; }
-  #eatFx.show { animation: eatPop 2.1s ease-out forwards; }
-  @keyframes eatPop { 0% { opacity: 0; transform: translate(-50%, -40%) scale(.6); } 12% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); } 22% { transform: translate(-50%, -50%) scale(1); } 75% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -75%) scale(1); } }
+  #eatFx { position: fixed; inset: 0; z-index: 80; pointer-events: none; display: none; color: #fff; text-align: center; overflow: hidden; }
+  #eatFx.show { display: block; animation: efOut 3s linear forwards; }
+  @keyframes efOut { 0%, 86% { opacity: 1; } 100% { opacity: 0; } }
+  #eatFx .efGlow { position: absolute; inset: 0; background: radial-gradient(circle at 50% 46%, color-mix(in srgb, var(--mc) 50%, rgba(0,0,0,.45)), rgba(0,0,0,.82) 62%); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); animation: efGlow 3s ease-out forwards; }
+  @keyframes efGlow { 0% { opacity: 0; } 10% { opacity: 1; } 70% { opacity: .85; } 100% { opacity: 0; } }
+  #eatFx .efRays { position: absolute; left: 50%; top: 46%; width: 160vmax; height: 160vmax; margin: -80vmax 0 0 -80vmax; background: repeating-conic-gradient(color-mix(in srgb, var(--mc) 28%, transparent) 0 7deg, transparent 7deg 20deg); mask: radial-gradient(circle, #000 8%, transparent 42%); -webkit-mask: radial-gradient(circle, #000 8%, transparent 42%); animation: efRays 3s ease-out forwards; }
+  @keyframes efRays { 0% { transform: rotate(0) scale(.2); opacity: 0; } 15% { opacity: 1; transform: rotate(20deg) scale(1); } 100% { transform: rotate(80deg) scale(1.1); opacity: 0; } }
+  #eatFx .efStage { position: absolute; left: 50%; top: 44%; width: 0; height: 0; }
+  .efPlate { position: absolute; left: -110px; top: -70px; width: 220px; height: 140px; border-radius: 50%; animation: efPlate 3s cubic-bezier(.2,1.4,.4,1) forwards; }
+  @keyframes efPlate { 0% { transform: translateY(60px) scale(.2) rotate(-14deg); opacity: 0; } 14% { transform: translateY(0) scale(1.08) rotate(3deg); opacity: 1; } 22% { transform: scale(1) rotate(0); }
+    32%, 40% { transform: scale(1); } 36% { transform: scale(1.06, .94); } 50% { transform: scale(1); } 75% { transform: scale(.96); opacity: 1; } 100% { transform: translateY(20px) scale(.7); opacity: 0; } }
+  .efPlate.grill, .efPlate.raw { background: radial-gradient(ellipse at 50% 40%, #fff 0 52%, #e8e4dc 60%, #c9c2b6 70%, #f4f1ea 74%, #b0a898 100%); box-shadow: 0 18px 30px rgba(0,0,0,.45), inset 0 -6px 12px rgba(0,0,0,.15); }
+  .efPlate.grill img { position: absolute; left: 22px; top: 22px; width: 176px; height: 94px; object-fit: contain; filter: sepia(.75) saturate(1.8) brightness(.82) hue-rotate(-12deg) drop-shadow(0 3px 3px rgba(0,0,0,.35)); }
+  .efPlate.grill .marks { position: absolute; left: 22px; top: 22px; width: 176px; height: 94px; background: repeating-linear-gradient(115deg, transparent 0 14px, rgba(40,16,4,.75) 14px 18px); -webkit-mask: var(--fish) center / contain no-repeat; mask: var(--fish) center / contain no-repeat; }
+  .efPlate.grill .lemon { position: absolute; right: 24px; bottom: 14px; width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle, #fff8b0 0 30%, #ffe24a 32% 62%, #f0c020 64%); box-shadow: 0 2px 3px rgba(0,0,0,.25); }
+  .efPlate.stew { background: radial-gradient(ellipse at 50% 35%, #4a4a4a, #1c1c1c 72%); box-shadow: 0 18px 30px rgba(0,0,0,.5), inset 0 4px 8px rgba(255,255,255,.15); }
+  .efPlate.stew .broth { position: absolute; inset: 12px 14px 16px; border-radius: 50%; overflow: hidden; background: radial-gradient(ellipse at 45% 40%, #ff7a3a, #d6331a 55%, #8a1a0e); }
+  .efPlate.stew .broth img { position: absolute; left: 22%; top: 18%; width: 60%; opacity: .75; filter: sepia(.6) saturate(1.4) brightness(.85); mix-blend-mode: multiply; }
+  .efPlate.stew .bb { position: absolute; left: var(--x); top: var(--y); width: 9px; height: 9px; border-radius: 50%; border: 2px solid rgba(255,220,180,.7); animation: efBub 1.1s var(--d) infinite; }
+  @keyframes efBub { 0% { transform: scale(.2); opacity: 0; } 40% { opacity: 1; } 100% { transform: scale(1.4); opacity: 0; } }
+  .efPlate.stew .scal { position: absolute; width: 22px; height: 7px; border-radius: 4px; background: #5bc040; transform: rotate(var(--r)); }
+  .efPlate.stew .scal.a { left: 30%; top: 62%; --r: -25deg; } .efPlate.stew .scal.b { left: 58%; top: 30%; --r: 30deg; }
+  .efPlate.stew .chili { position: absolute; left: 66%; top: 58%; width: 26px; height: 9px; border-radius: 6px 50% 50% 6px; background: #b80c0c; transform: rotate(-15deg); }
+  .efPlate.raw .sl { position: absolute; left: 96px; top: 30px; width: 30px; height: 78px; border-radius: 50% 50% 40% 40%; transform-origin: 50% 110%; transform: rotate(var(--a)); background: linear-gradient(90deg, #ffd9cf, #fff4ef 40%, #ffc6b8 70%, #ff9f8c); box-shadow: 0 1px 2px rgba(0,0,0,.2); animation: efSlice .5s var(--d) both; }
+  @keyframes efSlice { from { transform: rotate(0); opacity: 0; } }
+  .efPlate.raw .wasabi { position: absolute; left: 34px; top: 84px; width: 22px; height: 16px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #c8f070, #6aa020); }
+  .efPlate.raw .leaf { position: absolute; right: 30px; top: 78px; width: 38px; height: 20px; border-radius: 0 100%; background: linear-gradient(135deg, #3caa3c, #1a6a22); transform: rotate(-20deg); }
+  #eatFx .st { position: absolute; left: var(--x); top: -60px; width: 30px; height: 60px; border-radius: 50%; background: radial-gradient(ellipse, rgba(255,255,255,.55), transparent 70%); filter: blur(4px); animation: efSteam 1.6s var(--d) ease-out infinite; }
+  @keyframes efSteam { 0% { transform: translateY(20px) scale(.6); opacity: 0; } 30% { opacity: .9; } 100% { transform: translate(10px, -70px) scale(1.4, 1.8); opacity: 0; } }
+  #eatFx .sp { position: absolute; left: 0; top: 0; font-style: normal; font-size: 20px; color: #fff6c0; text-shadow: 0 0 8px var(--mc), 0 0 2px #fff; transform: translate(-50%, -50%) scale(0); animation: efSpark 1.3s var(--d) cubic-bezier(.1,.8,.3,1) forwards; }
+  @keyframes efSpark { 0% { transform: translate(-50%, -50%) scale(0); opacity: 1; } 60% { opacity: 1; } 100% { transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) scale(var(--s)) rotate(180deg); opacity: 0; } }
+  #eatFx .efWord { position: absolute; left: 0; right: 0; top: calc(44% - 128px); font-size: 46px; font-weight: 900; letter-spacing: 4px; }
+  #eatFx .efWord span { display: inline-block; color: #fff; -webkit-text-stroke: 1.5px color-mix(in srgb, var(--mc) 70%, #000); text-shadow: 0 4px 0 color-mix(in srgb, var(--mc) 60%, #000), 0 0 18px var(--mc); animation: efJump .7s var(--d) cubic-bezier(.3,1.8,.5,1) both; }
+  @keyframes efJump { 0% { transform: translateY(30px) scale(.3); opacity: 0; } 100% { transform: none; opacity: 1; } }
+  #eatFx .efName { position: absolute; left: 0; right: 0; top: calc(44% + 82px); font-size: 20px; font-weight: 800; text-shadow: 0 2px 6px rgba(0,0,0,.8); animation: efUp .5s .35s both; }
+  #eatFx .efXp { position: absolute; left: 0; right: 0; top: calc(44% + 112px); font-size: 26px; font-weight: 900; color: #c8ff9a; text-shadow: 0 0 14px rgba(140,255,90,.8), 0 2px 4px rgba(0,0,0,.8); animation: efUp .5s .6s both, efPulse .5s 1.6s 2 alternate; }
+  @keyframes efUp { from { transform: translateY(16px); opacity: 0; } }
+  @keyframes efPulse { to { transform: scale(1.12); } }
+  .xpOrb { position: fixed; z-index: 81; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, #fff, #b8ff7a 40%, rgba(120,255,90,0) 70%); box-shadow: 0 0 12px #9dff6a; animation: xpFly 1.1s cubic-bezier(.5,0,.8,.6) both; }
+  @keyframes xpFly { 0% { transform: translate(0, 0) scale(.3); opacity: 0; } 15% { transform: translate(calc(var(--cx) * .4), -40px) scale(1.2); opacity: 1; } 100% { transform: translate(var(--dx), var(--dy)) scale(.6); opacity: .9; } }
+  #hud .lvChip.xpHit { animation: xpHit .6s ease-out; }
+  @keyframes xpHit { 0% { transform: scale(1); box-shadow: 0 0 0 rgba(160,255,100,0); } 30% { transform: scale(1.18); box-shadow: 0 0 24px rgba(160,255,100,.9); } 100% { transform: scale(1); box-shadow: 0 0 0 rgba(160,255,100,0); } }
 </style>
 </head>
 <body data-state="title">

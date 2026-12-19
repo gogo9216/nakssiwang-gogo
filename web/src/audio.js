@@ -433,8 +433,22 @@ export class Sound {
   /** eating: two soft munches and a happy chime */
   eat() {
     if (!this.ctx) return;
-    for (let i = 0; i < 2; i++) this.tone(180 - i * 30, i * 0.16, 0.09, 'triangle', 0.14);
-    this.tone(784, 0.36, 0.18, 'sine', 0.09); this.tone(1175, 0.46, 0.3, 'sine', 0.08);
+    // three munches, then a bright rising arpeggio with a shimmer
+    for (let i = 0; i < 3; i++) {
+      this.tone(170 - i * 22, i * 0.15, 0.08, 'triangle', 0.16);
+      const t = this.ctx.currentTime + i * 0.15, src = this._noiseSrc();
+      const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900 + i * 200; bp.Q.value = 1.2;
+      const g = this.ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+      src.connect(bp).connect(g).connect(this.master); src.start(t); src.stop(t + 0.08);
+    }
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => { this.tone(f, 0.55 + i * 0.075, 0.5, 'triangle', 0.08); this.tone(f * 2, 0.55 + i * 0.075, 0.25, 'sine', 0.03); });
+    for (let i = 0; i < 10; i++) this.tone(2600 + Math.random() * 2200, 0.95 + i * 0.05, 0.12, 'sine', 0.025);
+  }
+
+  /** XP orbs landing on the level chip */
+  xpGain() {
+    if (!this.ctx) return;
+    this.tone(1046.5, 0, 0.12, 'sine', 0.07); this.tone(1568, 0.06, 0.3, 'sine', 0.06);
   }
 
   coin() {
