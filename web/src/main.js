@@ -21,6 +21,7 @@ import { STATS, STAT_MAX, MAX_LEVEL, xpToNext, catchXP, levelReq, defaultChar, a
 import { Sound } from './audio.js';
 import { SimReveal } from './simfx.js';
 import { MISSIONS } from './missions.js';
+import { WEATHERS, weatherAt, wxSlot, WX_SLOT_MS } from './weather.js';
 import { TRADE_BAITS, SELL_RATE, TICKS_PER_DAY, tickIndex, tickLabel, msToNextTick, priceOn, sellValue, eventOn, history, changePct, rumor } from './market.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
@@ -209,6 +210,7 @@ if (save.loc === 'hidden' && !save.hidden) save.loc = 'lake';
 const inHidden = () => save.loc === 'hidden';
 const portalLeft = () => (save.hidden ? Math.max(0, (save.hidden.until - Date.now()) / 1000) : 0);
 let world = new World(scene, locationById(save.loc), renderer, QNAME);
+setTimeout(() => refreshWeather(true), 0);
 // current fishing point inside the location; game logic works in the angler's own frame
 let SPOT = null;
 const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -680,6 +682,7 @@ function pickSpecies() {
     if (HID) { if (sp.locs.includes('hidden')) w *= 6; if (sp.rarity >= 2) w *= 2.2; }
     const B = SPOT.def.bonus || {};
     if (B.rare && sp.rarity >= 3) w *= B.rare;
+    if (G.wx && G.wx.rare && sp.rarity >= 3) w *= G.wx.rare; // fog and snow bring rarer fish
     // legendary fish only bite where the player really is (GPS)
     if (LEGEND_FISH.has(sp.id)) {
       const L = legendHere();
@@ -717,7 +720,7 @@ function biteWait() {
   let w = r < 0.22 ? rand(3, 7) : r < 0.8 ? rand(7, 17) : rand(17, 36);
   const h = spotHeatNow();
   w *= (1 + 0.3 * h.pressure) / h.mood;
-  return w * curBait().speed / (1 + 0.03 * STE('sen'));
+  return w * curBait().speed * ((G.wx && G.wx.bite) || 1) / (1 + 0.03 * STE('sen'));
 }
 /** time without a bite at this spot; past a minute or so the game suggests moving */
 function trackDry(dt) {
@@ -741,7 +744,7 @@ function spawnBiter() {
   if (pickSpeciesOverride) { sp = pickSpeciesOverride; pickSpeciesOverride = null; }
   const B = SPOT.def.bonus || {};
   const bt = curBait();
-  const len = randomLength(sp, 1.7 / ((B.size || 1) * (bt.factor(sp) >= 1 ? bt.size : 1) * (1 + 0.012 * STE('luk'))));
+  const len = randomLength(sp, 1.7 / ((B.size || 1) * ((G.wx && G.wx.size) || 1) * (bt.factor(sp) >= 1 ? bt.size : 1) * (1 + 0.012 * STE('luk'))));
   const f = createFish(sp, len);
   let start = null;
   for (let i = 0; i < 12; i++) {
@@ -1597,7 +1600,7 @@ function updateHud(force) {
   hudT = 10;
   const h = world.hour;
   const hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
-  $('clock').textContent = `${hourLabel(h)} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  $('clock').textContent = `${G.wx ? wxIcon(G.wx) + ' ' : ''}${hourLabel(h)} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
   $('coins').textContent = save.coins.toLocaleString();
   $('rodName').textContent = RODS[save.rod].name;
   updateLvChip();
@@ -3122,6 +3125,37 @@ function shopCookSection(list) {
   }
 }
 
+// ============================================================ weather
+// The weather changes every 10 minutes (weather.js); it greys the sky, rains, snows or fogs (world.js)
+// and changes how the fish bite.
+const wxNow = () => {
+  if (inHidden()) return WEATHERS.clear;
+  if (DEV && save.wxForce && WEATHERS[save.wxForce]) return WEATHERS[save.wxForce];
+  return weatherAt(save.loc, wxSlot() + (DEV ? (save.wxShift || 0) : 0));
+};
+const wxIcon = (w) => (w.night && world.night > 0.5 ? w.night : w.icon);
+function refreshWeather(instant) {
+  const w = wxNow(), prev = G.wx;
+  world.onThunder = () => { sound.thunder(); if (G.state !== 'fight') Haptics.pattern([[30, 60], [80, 0], [260, 140]]); };
+  sound.setWeather && sound.setWeather(w);
+  if (prev && prev.id === w.id) return;
+  G.wx = w;
+  world.setWeather(w, instant);
+  updateHud(true);
+  if (instant || !prev) return;
+  const say = () => toast(`${w.icon} 날씨가 바뀌었어요 · ${w.name}${w.tip ? `\n${w.tip}` : ''}`, 3, 'tip');
+  whenCalm(say);
+}
+function weatherInfo() {
+  const w = G.wx || wxNow();
+  const left = WX_SLOT_MS - (Date.now() % WX_SLOT_MS);
+  const nx = inHidden() ? null : weatherAt(save.loc, wxSlot() + (DEV ? (save.wxShift || 0) : 0) + 1);
+  toast(`${wxIcon(w)} 지금 날씨: ${w.name}${w.tip ? ` · ${w.tip}` : ''}\n${nx ? `${Math.ceil(left / 60000)}분 뒤 예보: ${nx.icon} ${nx.name}` : '소용돌이 연못엔 날씨가 없어요'}`, 3.4, 'tip');
+}
+$('clock').parentElement.style.cursor = 'pointer';
+$('clock').parentElement.addEventListener('click', weatherInfo);
+setInterval(() => { if (G.state !== 'title') refreshWeather(false); }, 15000);
+
 // ============================================================ beginner missions
 // A guided chain of small goals; each one pays coins and XP and opens the next.
 const msState = (m) => save.missions[m.id] || (save.missions[m.id] = { n: 0 });
@@ -3888,6 +3922,7 @@ function travel(id, text, portal, arriveMsg) {
     world.dispose();
     save.loc = id;
     world = new World(scene, loc, renderer, QNAME);
+    G.wx = null; refreshWeather(true);
     world.setHour(hour);
     sound.setScene(id);
     applySpot(save.spot[id] || 'pier');
@@ -4279,6 +4314,7 @@ function renderShop() {
 function useRealTime() { return !DEV || save.settings.timeMode !== 'manual'; }
 function renderSettings() {
   const s = save.settings;
+  $('setWeather').value = save.wxForce || '';
   $('setRealTime').checked = useRealTime();
   $('setHour').value = world.hour;
   $('setHour').disabled = useRealTime();
@@ -4306,6 +4342,8 @@ $('setQuality').addEventListener('change', (e) => {
   location.reload();
 });
 $('btnCalib').addEventListener('click', () => { input.calibrate(); toast('현재 자세를 기준으로 보정했어요', 1.6, 'good'); Haptics.tick(); });
+$('setWeather').innerHTML = '<option value="">자동 (10분마다 랜덤)</option>' + Object.values(WEATHERS).map((w) => `<option value="${w.id}">${w.icon} ${w.name}</option>`).join('');
+$('setWeather').addEventListener('change', (e) => { save.wxForce = e.target.value || null; persist(); refreshWeather(false); });
 $('setRealTime').addEventListener('change', (e) => {
   save.settings.timeMode = e.target.checked ? 'real' : 'manual';
   if (e.target.checked) world.setHour(realHour());
@@ -4407,6 +4445,7 @@ function frame(now) {
     if (clockT <= 0) { clockT = 2; world.setHour(realHour()); }
   }
   world.update(dt, hourAdv);
+  world.updateWeatherFx(camera, renderer.domElement.height);
   if ((sndHourT -= rdt) <= 0) { sndHourT = 5; sound.setHour(world.hour); }
   if (!paused) update(G.state === 'legendLanding' ? rdt : dt);
   updateCamera(rdt, world.time);
@@ -4482,6 +4521,7 @@ requestAnimationFrame(frame);
 // debugging / automated testing hooks
 let pickSpeciesOverride = null;
 window.__debug = {
+  setWeather: (id) => { save.wxForce = id || null; refreshWeather(false); }, wx: () => G.wx,
   missionEv: (e, d) => missionEv(e, d),
   renderCook: () => renderCook(),
   curBait, useBait, setBait, setState: (s) => setState(s),

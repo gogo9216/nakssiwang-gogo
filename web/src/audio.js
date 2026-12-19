@@ -27,6 +27,7 @@ export class Sound {
     this.amb = new Ambience(this.ctx, this.ambBus, this.noise);
     this.amb.setHour(this.sceneHour ?? 12);
     this.amb.setScene(this.sceneId || 'lake');
+    if (this.wxWant) this.setWeather(this.wxWant);
   }
 
   /** switch the background soundscape to a place (cross-fades); safe before init */
@@ -405,6 +406,44 @@ export class Sound {
   fail() {
     if (!this.ctx) return;
     [392, 329.63, 261.63].forEach((f, i) => this.tone(f, i * 0.14, 0.3, 'triangle', 0.14));
+  }
+
+  /** weather sounds: steady rain hiss with heavier drops, and a cold wind for snow (eased in and out) */
+  setWeather(w) {
+    this.wxWant = w;
+    if (!this.ctx) return;
+    const c = this.ctx, t = c.currentTime;
+    if (!this.wxNodes) {
+      const mk = (type, f, q) => { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
+      const rain = this._noiseSrc(), rg = c.createGain(); rg.gain.value = 0;
+      rain.connect(mk('highpass', 500, 0.5)).connect(mk('lowpass', 7000, 0.5)).connect(rg).connect(this.ambBus || this.master);
+      const drops = this._noiseSrc(), dg = c.createGain(); dg.gain.value = 0;
+      drops.playbackRate.value = 0.37;
+      drops.connect(mk('bandpass', 1800, 2.5)).connect(dg).connect(this.ambBus || this.master);
+      const wind = this._noiseSrc(), wf = mk('bandpass', 380, 0.8), wg = c.createGain(); wg.gain.value = 0;
+      const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.09; lg.gain.value = 160;
+      lfo.connect(lg).connect(wf.frequency); lfo.start();
+      wind.connect(wf).connect(wg).connect(this.ambBus || this.master);
+      rain.start(); drops.start(); wind.start();
+      this.wxNodes = { rg, dg, wg };
+    }
+    const n = this.wxNodes;
+    n.rg.gain.setTargetAtTime((w.rain || 0) * 0.11, t, 4);
+    n.dg.gain.setTargetAtTime((w.rain || 0) * 0.07, t, 4);
+    n.wg.gain.setTargetAtTime((w.snow || 0) * 0.06 + (w.storm ? 0.05 : 0) + (w.fog || 0) * 0.015, t, 5);
+  }
+
+  /** a thunderclap: a sharp crack then a long low rumble */
+  thunder() {
+    if (!this.ctx) return;
+    const c = this.ctx, t = c.currentTime;
+    const src = this._noiseSrc(), lp = c.createBiquadFilter(), g = c.createGain();
+    lp.type = 'lowpass'; lp.frequency.setValueAtTime(1200, t); lp.frequency.exponentialRampToValueAtTime(90, t + 1.2);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.18, t + 0.8); g.gain.exponentialRampToValueAtTime(0.0001, t + 4.2);
+    src.connect(lp).connect(g).connect(this.master);
+    src.playbackRate.value = 0.5;
+    src.start(t); src.stop(t + 4.3);
   }
 
   /** cooking: sizzle (grill), bubbling (stew) or knife taps (raw) */

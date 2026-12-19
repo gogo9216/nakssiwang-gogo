@@ -216,6 +216,10 @@ export class World {
     this.hour = 6.5;
     this.calm = loc.calm;
     this.night = 0;
+    // weather (v6.5): current amounts ease toward the target ones
+    this.wx = { cloud: 0, rain: 0, snow: 0, fog: 0, storm: 0 };
+    this.wxT = { ...this.wx };
+    this.flash = 0; this.flashT = 6;
     this.sunDir = new THREE.Vector3(0, 1, 0);
     this.tmpColor = new THREE.Color();
     this.fogColor = new THREE.Color();
@@ -506,7 +510,7 @@ export class World {
     clip.multiplyScalar(2.0 / clip.dot(q));
     pm[2] = clip.x; pm[6] = clip.y; pm[10] = clip.z + 1.0; pm[14] = clip.w;
 
-    const hide = [this.water, this.flare, this.stars].filter(Boolean);
+    const hide = [this.water, this.flare, this.stars, this.rainFx, this.snowFx].filter(Boolean);
     const vis = hide.map((o) => o.visible);
     hide.forEach((o) => { o.visible = false; });
     const prevRT = renderer.getRenderTarget();
@@ -732,6 +736,7 @@ export class World {
       tReflect: { value: this.reflRT ? this.reflRT.texture : null },
       uUseRefl: { value: this.reflRT ? 1 : 0 },
       uTexMat: { value: new THREE.Matrix4() },
+      uRain: { value: 0 },
       uRip: { value: cached('ripple', () => { const t = normalMapFrom(noiseCanvas(256, 913, 6, 4), 3.2); t.anisotropy = 4; return t; }) },
     };
     const mat = new THREE.ShaderMaterial({
@@ -750,7 +755,7 @@ export class World {
         }`,
       fragmentShader: `uniform float uTime; uniform float uCalm; uniform vec3 uSunDir; uniform vec3 uSunColor; uniform vec3 uTop; uniform vec3 uHor;
         uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFogColor; uniform float uFogNear; uniform float uFogFar; uniform float uSpec; uniform float uDay;
-        uniform sampler2D uDepthTex; uniform vec4 uDepthRect; uniform sampler2D tReflect; uniform float uUseRefl; uniform sampler2D uRip; uniform vec4 uBoats[2];
+        uniform sampler2D uDepthTex; uniform vec4 uDepthRect; uniform sampler2D tReflect; uniform float uUseRefl; uniform sampler2D uRip; uniform vec4 uBoats[2]; uniform float uRain;
         bool inBoat(vec2 p) {
           for (int i = 0; i < 2; i++) {
             vec4 b = uBoats[i];
@@ -767,10 +772,24 @@ export class World {
         float hash(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
         float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
           return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+        // raindrop rings: one drop per cell at a random spot and time, two cell layers
+        vec2 rainG(vec2 p) {
+          vec2 acc = vec2(0.0);
+          for (int k = 0; k < 2; k++) {
+            vec2 q = p * (k == 0 ? 1.7 : 2.6) + float(k) * 7.31;
+            vec2 c = floor(q), f = fract(q) - 0.5;
+            vec2 d = f - (vec2(hash(c + 3.7), hash(c + 9.1)) - 0.5) * 0.6;
+            float ph = fract(uTime * (0.9 + 0.3 * float(k)) + hash(c + float(k) * 13.1));
+            float len = length(d), w = len - ph * 0.48;
+            acc += d / max(len, 1e-3) * sin(w * 70.0) * exp(-w * w * 500.0) * (1.0 - ph);
+          }
+          return acc;
+        }
         void main(){
           vec2 p = vWorld.xz;
           if (inBoat(p)) discard;
           vec2 g = waveG(p, uTime);
+          if (uRain > 0.01) g += rainG(p) * 0.22 * uRain * (1.0 - smoothstep(8.0, 32.0, length(cameraPosition.xz - p)));
           // small-scale ripples: one tileable ripple normal map read three times at different
           // scales, angles and drift directions, so no tiling or grid lines line up
           vec2 t1 = vec2(0.8, 0.6), t2 = vec2(-0.47, 0.88), t3 = vec2(0.96, -0.28); // rotation (cos, sin)
@@ -1657,6 +1676,126 @@ export class World {
       this.beaconMat.emissiveIntensity = 0.3 + this.night * 3;
       this.beamMat.opacity = this.night * 0.22;
     }
+    this.applyWeather();
+  }
+
+  // ------------------------------------------------------------ weather
+  /** sets the weather to ease into (instant: jump there, e.g. on arrival) */
+  setWeather(w, instant) {
+    for (const k of ['cloud', 'rain', 'snow', 'fog']) this.wxT[k] = w[k] || 0;
+    this.wxT.storm = w.storm ? 1 : 0;
+    if (instant) { Object.assign(this.wx, this.wxT); this.setHour(this.hour); }
+    this.ensurePrecip();
+  }
+  /** greys the sky, dims the sun, thickens the fog: run after the time-of-day colours are set */
+  applyWeather() {
+    const { cloud: c, rain: r, snow: sn, fog: fg } = this.wx;
+    const grey = (col, k, lift) => {
+      if (k <= 0) return;
+      const L = col.r * 0.3 + col.g * 0.59 + col.b * 0.11;
+      col.lerp(this.tmpColor.setRGB(L * 0.92 + lift, L * 0.94 + lift, L + lift * 1.06), Math.min(1, k));
+    };
+    const lift = sn * 0.08 * (1 - this.night);
+    grey(this.skyTop, c * 0.8, lift); grey(this.skyHor, c * 0.7, lift); grey(this.fogColor, Math.max(c * 0.6, fg * 0.85), lift * 1.4);
+    // rain and storm darken the whole sky
+    const dark = 1 - r * 0.5 * (1 - this.night * 0.6);
+    this.skyTop.multiplyScalar(dark); this.skyHor.multiplyScalar(0.85 + dark * 0.15); this.fogColor.multiplyScalar(0.9 + dark * 0.1);
+    this.sun.intensity *= 1 - 0.78 * c;
+    this.hemi.intensity *= 1 - 0.2 * c - 0.32 * r;
+    this.realScene.environmentIntensity *= 1 - 0.35 * c;
+    this.skyGain.value *= 1 - 0.65 * c;
+    this.causticU.uSunI.value *= 1 - c;
+    this.realScene.fog.color.copy(this.fogColor);
+    this.skyUniforms.uTop.value.copy(this.skyTop);
+    this.skyUniforms.uHor.value.copy(this.skyHor);
+    const wu = this.waterUniforms;
+    wu.uSunColor.value.multiplyScalar(1 - 0.85 * c);
+    wu.uTop.value.copy(this.skyTop); wu.uHor.value.copy(this.skyHor);
+    wu.uFogColor.value.copy(this.fogColor);
+    wu.uRain.value = r;
+    const cu = this.cloudU;
+    cu.uSunCol.value.multiplyScalar(1 - 0.55 * c);
+    cu.uHor.value.copy(this.skyHor); cu.uTop.value.copy(this.skyTop);
+    // mist and precipitation pull the fog in
+    const near = this.loc.fog[0] * (1 - 0.8 * fg) * (1 - 0.3 * Math.max(r, sn));
+    const far = this.loc.fog[1] * (1 - 0.72 * fg) * (1 - 0.4 * Math.max(r, sn));
+    this.realScene.fog.near = near; this.realScene.fog.far = far;
+    wu.uFogNear.value = near; wu.uFogFar.value = far;
+    if (this.rainFx) this.rainFx.visible = r > 0.01;
+    if (this.snowFx) this.snowFx.visible = sn > 0.01;
+  }
+  /** rain streaks and snowflakes: a box of particles that wraps around the camera, moved in the shader */
+  ensurePrecip() {
+    if (this.wxT.rain > 0 && !this.rainFx) {
+      const N = this.Q.refl >= 0.5 ? 2600 : 1600;
+      const pos = new Float32Array(N * 6), end = new Float32Array(N * 2);
+      for (let i = 0; i < N; i++) {
+        const x = Math.random() * 36, y = Math.random() * 18, z = Math.random() * 36;
+        pos.set([x, y, z, x, y, z], i * 6); end[i * 2 + 1] = 1;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('aEnd', new THREE.BufferAttribute(end, 1));
+      this.rainU = { uTime: { value: 0 }, uAmt: { value: 0 }, uCam: { value: new THREE.Vector3() }, uCol: { value: new THREE.Color() } };
+      const mat = new THREE.ShaderMaterial({
+        uniforms: this.rainU, transparent: true, depthWrite: false, fog: false,
+        vertexShader: `uniform float uTime; uniform vec3 uCam; attribute float aEnd; varying float vA;
+          void main(){
+            vec3 box = vec3(36.0, 18.0, 36.0);
+            vec3 v = vec3(-2.5, -15.0, -1.0); // falling, a little wind
+            vec3 p = mod(position + v * uTime - (uCam - box * 0.5), box) + uCam - box * 0.5;
+            p -= v * 0.06 * aEnd; // the streak's tail
+            vA = 1.0 - smoothstep(10.0, 17.0, length(p - uCam));
+            gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+          }`,
+        fragmentShader: `uniform float uAmt; uniform vec3 uCol; varying float vA;
+          void main(){ gl_FragColor = vec4(uCol, 0.55 * uAmt * vA); }`,
+      });
+      this.rainFx = new THREE.LineSegments(g, mat);
+      this.rainFx.frustumCulled = false; this.rainFx.renderOrder = 5; this.rainFx.visible = false;
+      this.realScene.add(this.rainFx);
+    }
+    if (this.wxT.snow > 0 && !this.snowFx) {
+      const N = this.Q.refl >= 0.5 ? 2200 : 1400;
+      const pos = new Float32Array(N * 3), seed = new Float32Array(N);
+      for (let i = 0; i < N; i++) { pos.set([Math.random() * 30, Math.random() * 14, Math.random() * 30], i * 3); seed[i] = Math.random(); }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+      this.snowU = { uTime: { value: 0 }, uAmt: { value: 0 }, uCam: { value: new THREE.Vector3() }, uMap: { value: softCircleTexture() }, uScale: { value: 300 } };
+      const mat = new THREE.ShaderMaterial({
+        uniforms: this.snowU, transparent: true, depthWrite: false, fog: false,
+        vertexShader: `uniform float uTime; uniform vec3 uCam; uniform float uScale; attribute float aSeed; varying float vA;
+          void main(){
+            vec3 box = vec3(30.0, 14.0, 30.0);
+            float fall = 0.8 + aSeed * 0.7;
+            vec3 p = position + vec3(sin(uTime * (0.6 + aSeed) + aSeed * 20.0) * 0.6 - uTime * 0.35, -fall * uTime, cos(uTime * 0.5 + aSeed * 9.0) * 0.5);
+            p = mod(p - (uCam - box * 0.5), box) + uCam - box * 0.5;
+            vec4 mv = viewMatrix * vec4(p, 1.0);
+            vA = 1.0 - smoothstep(9.0, 14.0, length(p - uCam));
+            gl_PointSize = min(36.0, (0.5 + aSeed * 0.8) * uScale * 0.2 / max(-mv.z, 0.5));
+            gl_Position = projectionMatrix * mv;
+          }`,
+        fragmentShader: `uniform float uAmt; uniform sampler2D uMap; varying float vA;
+          void main(){ float a = texture2D(uMap, gl_PointCoord).a; gl_FragColor = vec4(vec3(0.97, 0.98, 1.0), a * 0.95 * uAmt * vA); }`,
+      });
+      this.snowFx = new THREE.Points(g, mat);
+      this.snowFx.frustumCulled = false; this.snowFx.renderOrder = 5; this.snowFx.visible = false;
+      this.realScene.add(this.snowFx);
+    }
+  }
+  /** keeps the rain and snow around the camera (called every frame with the camera) */
+  updateWeatherFx(camera, viewH) {
+    if (this.rainFx && this.rainFx.visible) {
+      this.rainU.uCam.value.copy(camera.position);
+      this.rainU.uAmt.value = this.wx.rain;
+      this.rainU.uCol.value.copy(this.fogColor).lerp(this.tmpColor.set('#d8e2ee'), 0.6).multiplyScalar(0.6 + 0.4 * (1 - this.night) + this.flash);
+    }
+    if (this.snowFx && this.snowFx.visible) {
+      this.snowU.uCam.value.copy(camera.position);
+      this.snowU.uAmt.value = this.wx.snow * (0.75 + 0.25 * (1 - this.night));
+      this.snowU.uScale.value = viewH || 400;
+    }
   }
 
   update(dt, hourAdvance) {
@@ -1669,7 +1808,39 @@ export class World {
     for (const fn of this.animated) fn(dt, this.time);
     this.cloudU.uTime.value = this.time;
     // weather slowly changes: clouds build up and clear over a few minutes
-    this.cloudU.uCov.value = this.cloudU.uCov0 + Math.sin(this.time * 0.004 + this.cloudU.uOff.value.x) * 0.07;
+    this.cloudU.uCov.value = this.cloudU.uCov0 + Math.sin(this.time * 0.004 + this.cloudU.uOff.value.x) * 0.07 * (1 - this.wx.cloud) - this.wx.cloud * 0.42;
+    // ease the weather toward its target (about 20 s), re-lighting a few times a second while it moves
+    let moving = false;
+    for (const k of ['cloud', 'rain', 'snow', 'fog', 'storm']) {
+      const d = this.wxT[k] - this.wx[k];
+      if (Math.abs(d) > 0.002) { this.wx[k] += Math.sign(d) * Math.min(Math.abs(d), dt * 0.05); moving = true; }
+      else this.wx[k] = this.wxT[k];
+    }
+    // thunderstorm: lightning now and then
+    if (this.wx.storm > 0.5) {
+      this.flashT -= dt;
+      if (this.flashT <= 0) {
+        this.flashT = 5 + Math.random() * 14;
+        this.flash = 1; this.flashN = Math.random() < 0.5 ? 2 : 1;
+        if (this.onThunder) setTimeout(() => this.onThunder(), 400 + Math.random() * 1600);
+      }
+    }
+    if (this.flash > 0) {
+      this.flash = Math.max(0, this.flash - dt * 5);
+      if (this.flash === 0 && this.flashN > 1) { this.flashN--; this.flash = 0.8; }
+    }
+    this._wxT = (this._wxT || 0) - dt;
+    if ((moving && this._wxT <= 0) || this.flash > 0 || this._flashWas) { this._wxT = 0.2; this.setHour(this.hour); }
+    if (this.flash > 0) {
+      const f = this.flash * this.flash;
+      this.hemi.intensity += f * 3.5;
+      this.skyUniforms.uTop.value.lerp(this.tmpColor.set('#c8d4ff'), f * 0.7);
+      this.skyUniforms.uHor.value.lerp(this.tmpColor.set('#dde4ff'), f * 0.7);
+      this.cloudU.uSunCol.value.lerp(this.tmpColor.set('#ffffff'), f);
+    }
+    this._flashWas = this.flash > 0;
+    if (this.rainU) this.rainU.uTime.value = this.time;
+    if (this.snowU) this.snowU.uTime.value = this.time;
   }
 
   waterHeight(x, z) {
