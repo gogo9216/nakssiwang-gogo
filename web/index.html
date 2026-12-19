@@ -834,7 +834,12 @@
   .msRow.done .msNo { background: #3aa84a; }
   .msRow.cur { background: rgba(255,194,58,.14); border: 1px solid rgba(255,194,58,.6); box-shadow: 0 0 14px rgba(255,194,58,.25); }
   .msRow.cur .msNo { background: #ffc23a; color: #3a2400; }
-  .msRow.next { opacity: .4; }
+  .msRow.open { cursor: pointer; }
+  .msRow.cur { cursor: pointer; }
+  .msRow.cur .msNo { background: #ffc23a; }
+  .msTip { font-size: 12px; opacity: .75; margin-top: 6px; }
+  .msMini { display: block; height: 4px; border-radius: 2px; background: rgba(255,255,255,.14); margin-top: 4px; overflow: hidden; max-width: 220px; }
+  .msMini i { display: block; height: 100%; background: linear-gradient(90deg, #ffc23a, #ffe58a); }
 </style>
 </head>
 <body data-state="title">

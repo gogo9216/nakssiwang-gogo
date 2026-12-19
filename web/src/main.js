@@ -76,7 +76,12 @@ while (save.tankDecor.length < save.tanks.length) save.tankDecor.push([]);
 if (!Array.isArray(save.cookTools)) save.cookTools = [];
 if (!save.cookIng || typeof save.cookIng !== 'object') save.cookIng = {};
 if (!Array.isArray(save.dishes)) save.dishes = [];
-if (!save.mission || typeof save.mission !== 'object') save.mission = { i: 0, n: 0 }; // beginner missions (v6.1)
+// beginner missions: all open at once (v6.2); v6.1 kept one at a time in save.mission = { i, n }
+if (!save.missions || typeof save.missions !== 'object') {
+  save.missions = {};
+  if (save.mission) MISSIONS.forEach((m, k) => { if (k < save.mission.i) save.missions[m.id] = { n: m.goal, done: true }; else if (k === save.mission.i && save.mission.n) save.missions[m.id] = { n: save.mission.n }; });
+  delete save.mission;
+}
 if (!Array.isArray(save.catchLog)) save.catchLog = []; // every catch, newest last (shown in the bucket)
 if (!Array.isArray(save.tankPlantsOff)) save.tankPlantsOff = [];
 if (!Array.isArray(save.plantsOwned)) save.plantsOwned = [];
@@ -2000,9 +2005,9 @@ $('startBtn').addEventListener('click', async () => {
   // prepare the travel effect ahead of time (its shaders, the reverb) so the first trip starts at once
   setTimeout(() => { sim.warm(renderer); sound.warm(); }, 2500);
   updateMissionChip(); checkMission();
-  if (save.mission.i === 0 && !save.mission.n && !save.missionIntro) {
+  if (!Object.keys(save.missions).length && !save.missionIntro) {
     save.missionIntro = true; persist();
-    setTimeout(() => toast('📜 처음이라면 왼쪽 위 미션을 따라 해 보세요!\n하나씩 끝낼 때마다 코인과 경험치를 드려요', 3.6, 'tip'), 1400);
+    setTimeout(() => toast('📜 처음이라면 왼쪽 위 미션을 해 보세요!\n순서는 자유 · 끝낼 때마다 코인과 경험치를 드려요', 3.6, 'tip'), 1400);
   }
 });
 
@@ -3098,45 +3103,58 @@ function shopCookSection(list) {
 
 // ============================================================ beginner missions
 // A guided chain of small goals; each one pays coins and XP and opens the next.
-const curMission = () => MISSIONS[save.mission.i];
+const msState = (m) => save.missions[m.id] || (save.missions[m.id] = { n: 0 });
+const msDone = (m) => !!(save.missions[m.id] && save.missions[m.id].done);
+const msLeft = () => MISSIONS.filter((m) => !msDone(m));
+/** the mission shown on the chip: the one picked in the list, else the first one not done */
+function curMission() {
+  const pin = MISSIONS.find((m) => m.id === save.msPin && !msDone(m));
+  return pin || msLeft()[0];
+}
+/** every open mission listening to this event counts it (missions can be done in any order) */
 function missionEv(ev, data) {
-  const m = curMission();
-  if (!m || m.ev !== ev) return;
-  if (m.when && !m.when(data)) return;
-  save.mission.n = (save.mission.n || 0) + 1;
-  checkMission();
+  let hit = false;
+  for (const m of MISSIONS) {
+    if (msDone(m) || m.ev !== ev || (m.when && !m.when(data))) continue;
+    msState(m).n++; hit = true;
+  }
+  if (hit) checkMission();
 }
 /** runs fn once nothing is in the way (fish card, fight, cut-scene) */
 function whenCalm(fn) {
-  if (['ready', 'waiting', 'walk'].includes(G.state) && !$('lvUp').classList.contains('show') && !$('card').classList.contains('show')) fn();
+  if (['ready', 'waiting', 'walk'].includes(G.state) && !G.panel && !$('lvUp').classList.contains('show') && !$('card').classList.contains('show')) fn();
   else setTimeout(() => whenCalm(fn), 500);
 }
-/** finishing a mission pays at once (so the next one can count right away); the celebration waits for a calm moment */
+let msCheerQ = Promise.resolve();
+/** finishing a mission pays at once; the celebrations play one after another at a calm moment */
 function checkMission() {
-  for (let guard = 0; guard < MISSIONS.length; guard++) {
-    const m = curMission();
-    if (!m) return;
-    const before = save.mission.n || 0;
-    if (m.prog) save.mission.n = Math.max(before, m.prog(save));
-    if (save.mission.n < m.goal) { if (save.mission.n !== before) persist(); updateMissionChip(); return; }
+  let changed = false;
+  for (const m of MISSIONS) {
+    if (msDone(m)) continue;
+    const st = msState(m), before = st.n;
+    if (m.prog) st.n = Math.max(st.n, m.prog(save));
+    if (st.n !== before) changed = true;
+    if (st.n < m.goal) continue;
+    st.n = m.goal; st.done = true; changed = true;
     save.coins += m.coins;
     const ups = addXP(save.char, m.xp);
-    save.mission = { i: save.mission.i + 1, n: 0 };
-    persist(); updateHud(true); updateLvChip();
-    updateMissionChip(true);
-    if (G.panel === 'panelMission') renderMissions();
-    const next = curMission();
-    whenCalm(() => {
+    updateHud(true); updateLvChip();
+    const last = !msLeft().length;
+    msCheerQ = msCheerQ.then(() => new Promise((res) => whenCalm(() => {
       sound.fanfare(2); setTimeout(() => sound.coin(), 350); setTimeout(() => sound.xpGain && sound.xpGain(), 520);
       Haptics.pattern([[40, 160], [50, 0], [40, 200], [50, 0], [120, 255]]);
       missionRewardFx(m);
+      updateMissionChip(true);
       setTimeout(() => {
-        if (!next) toast('🎓 뉴비 미션을 모두 마쳤어요!\n이제 진짜 낚시왕을 향해 💪', 3.6, 'good');
-        else toast(`📜 다음 미션: ${next.icon} ${next.title}\n${next.desc}`, 3.2, 'tip');
-        if (ups) setTimeout(() => whenCalm(() => showLevelUp(ups)), 1200);
+        const next = curMission();
+        if (last) toast('🎓 뉴비 미션을 모두 마쳤어요!\n이제 진짜 낚시왕을 향해 💪', 3.6, 'good');
+        else if (next) toast(`📜 ${msLeft().length}개 남았어요 · 다음 추천: ${next.icon} ${next.title}\n${next.desc}`, 3, 'tip');
+        if (ups) whenCalm(() => showLevelUp(ups));
+        setTimeout(res, ups ? 2500 : 1200);
       }, 1700);
-    });
+    })));
   }
+  if (changed) { persist(); updateMissionChip(); if (G.panel === 'panelMission') renderMissions(); }
 }
 function missionRewardFx(m) {
   const chip = $('missionChip').getBoundingClientRect();
@@ -3151,37 +3169,43 @@ function updateMissionChip(pop) {
   const el = $('missionChip'), m = curMission();
   if (!m) { el.classList.add('gone'); return; }
   el.classList.remove('gone');
+  const n = msState(m).n;
   $('msIcon').textContent = m.icon;
-  $('msStep').textContent = `미션 ${save.mission.i + 1}/${MISSIONS.length} · 💰${m.coins.toLocaleString()} ✨${m.xp}`;
-  $('msTitle').textContent = m.title + (m.goal > 1 ? ` (${save.mission.n || 0}/${m.goal})` : '');
+  $('msStep').textContent = `미션 ${MISSIONS.length - msLeft().length}/${MISSIONS.length} 완료 · 💰${m.coins.toLocaleString()} ✨${m.xp}`;
+  $('msTitle').textContent = m.title + (m.goal > 1 ? ` (${n}/${m.goal})` : '');
   $('msDesc').textContent = m.desc;
-  $('msBar').style.width = ((save.mission.n || 0) / m.goal * 100).toFixed(0) + '%';
+  $('msBar').style.width = (n / m.goal * 100).toFixed(0) + '%';
   if (pop) { el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
 }
 $('missionChip').addEventListener('click', () => openPanel('panelMission'));
 function renderMissions() {
   const d = $('missionList');
   d.innerHTML = '';
-  const doneN = Math.min(save.mission.i, MISSIONS.length);
-  const left = MISSIONS.slice(save.mission.i).reduce((a, m) => [a[0] + m.coins, a[1] + m.xp], [0, 0]);
+  const left = msLeft(), doneN = MISSIONS.length - left.length;
+  const rest = left.reduce((a, m) => [a[0] + m.coins, a[1] + m.xp], [0, 0]);
+  const cur = curMission();
   const head = document.createElement('div');
   head.className = 'msHead';
-  head.innerHTML = `<div class="msHT"><b>${doneN} / ${MISSIONS.length} 완료</b><small>${doneN >= MISSIONS.length ? '🎓 뉴비 졸업!' : `남은 보상 💰 ${left[0].toLocaleString()} · ✨ ${left[1]}`}</small></div><div class="msHBar"><i style="width:${(doneN / MISSIONS.length * 100).toFixed(0)}%"></i></div>`;
+  head.innerHTML = `<div class="msHT"><b>${doneN} / ${MISSIONS.length} 완료</b><small>${left.length ? `남은 보상 💰 ${rest[0].toLocaleString()} · ✨ ${rest[1]}` : '🎓 뉴비 졸업!'}</small></div><div class="msHBar"><i style="width:${(doneN / MISSIONS.length * 100).toFixed(0)}%"></i></div>
+    <div class="msTip">순서는 자유예요. 아무 미션이나 먼저 해도 돼요 · 미션을 누르면 왼쪽 위 칩에 띄워 둬요 📌</div>`;
   d.appendChild(head);
-  MISSIONS.forEach((m, i) => {
-    const st = i < save.mission.i ? 'done' : i === save.mission.i ? 'cur' : 'next';
+  // open missions first (in the suggested order), finished ones after
+  const order = [...left, ...MISSIONS.filter(msDone)];
+  for (const m of order) {
+    const done = msDone(m), n = msState(m).n, on = m === cur;
     const el = document.createElement('div');
-    el.className = 'msRow ' + st;
-    el.innerHTML = `<span class="msNo">${st === 'done' ? '✓' : i + 1}</span><span class="msI">${m.icon}</span>
-      <span class="bn"><b>${m.title}${st === 'cur' && m.goal > 1 ? ` <em>${save.mission.n || 0}/${m.goal}</em>` : ''}</b><small>${st === 'next' ? '이전 미션을 마치면 열려요' : m.desc}</small></span>
+    el.className = 'msRow ' + (done ? 'done' : on ? 'cur' : 'open');
+    el.innerHTML = `<span class="msNo">${done ? '✓' : on ? '📌' : MISSIONS.indexOf(m) + 1}</span><span class="msI">${m.icon}</span>
+      <span class="bn"><b>${m.title}${!done && m.goal > 1 ? ` <em>${n}/${m.goal}</em>` : ''}</b><small>${m.desc}</small>${!done && m.goal > 1 ? `<i class="msMini"><i style="width:${(n / m.goal * 100).toFixed(0)}%"></i></i>` : ''}</span>
       <span class="msRw">💰 ${m.coins.toLocaleString()}<br>✨ ${m.xp}</span>`;
+    if (!done) el.onclick = () => { save.msPin = m.id; persist(); updateMissionChip(true); renderMissions(); sound.click(); };
     d.appendChild(el);
-  });
+  }
   const dev = document.createElement('div'); dev.className = 'labDev';
-  dev.innerHTML = '<button class="devBtn" id="msDevDone">🛠 개발용: 지금 미션 완료</button><button class="devBtn" id="msDevReset">🛠 개발용: 미션 처음부터</button>';
+  dev.innerHTML = '<button class="devBtn" id="msDevDone">🛠 개발용: 📌 미션 완료</button><button class="devBtn" id="msDevReset">🛠 개발용: 미션 처음부터</button>';
   d.appendChild(dev);
-  dev.querySelector('#msDevDone').onclick = () => { const m = curMission(); if (!m) return; save.mission.n = m.goal; checkMission(); renderMissions(); };
-  dev.querySelector('#msDevReset').onclick = () => { save.mission = { i: 0, n: 0 }; persist(); updateMissionChip(); renderMissions(); };
+  dev.querySelector('#msDevDone').onclick = () => { const m = curMission(); if (!m) return; msState(m).n = m.goal; checkMission(); renderMissions(); };
+  dev.querySelector('#msDevReset').onclick = () => { save.missions = {}; save.msPin = null; persist(); updateMissionChip(); renderMissions(); };
 }
 
 function renderLab() {
