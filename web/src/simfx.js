@@ -117,7 +117,12 @@ export class SimReveal {
   /** the reverse, before leaving: the textures recede into the grid towards the angler (then it holds) */
   startOut(dur = 0.55) { this.active = true; this.out = true; this.holding = false; this.outDur = dur; this.t = 0; this.last = performance.now(); }
   /** resolves once the departure has finished and its last frame is held on screen */
-  whenHeld() { return new Promise((res) => { const chk = () => (this.holding ? res() : setTimeout(chk, 30)); chk(); setTimeout(res, 1500); }); }
+  whenHeld() { return new Promise((res) => { const chk = () => (this.holding ? res() : setTimeout(chk, 30)); chk(); setTimeout(res, 2000); }); }
+
+  /** compile the effect's shaders once in advance */
+  warm(renderer) {
+    try { renderer.compile(this.qScene, this.qCam); renderer.compile(this.holdScene, this.qCam); } catch (e) { /* compiled on first use */ }
+  }
 
   ensureRT(renderer) {
     const s = renderer.getDrawingBufferSize(new THREE.Vector2());

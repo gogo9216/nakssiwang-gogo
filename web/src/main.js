@@ -1959,6 +1959,8 @@ $('startBtn').addEventListener('click', async () => {
     setState('ready');
     Haptics.buzz(40, 120);
   }, 300);
+  // prepare the travel effect ahead of time (its shaders, the reverb) so the first trip starts at once
+  setTimeout(() => { sim.warm(renderer); sound.warm(); }, 2500);
 });
 
 // ----------------------------------------------------------------- panels
@@ -3217,9 +3219,14 @@ function renderSpots() {
 // the held grid frame and drawn back in. The sound covers both halves.
 const DEPART_MS = 280;
 function departFx() {
-  sim.startOut(DEPART_MS / 1000 - 0.05);
-  sound.simArrive(3.4 + DEPART_MS / 1000);
-  Haptics.pattern([[10, 60], [120, 0], [10, 60], [2100, 0], [10, 50], [1500, 0], [60, 110]]);
+  // let the closed panel disappear on screen first, then start the (GPU-heavy) effect
+  sim.pending = true;
+  requestAnimationFrame(() => setTimeout(() => {
+    sim.pending = false;
+    sim.startOut(DEPART_MS / 1000 - 0.05);
+    sound.simArrive(3.4 + DEPART_MS / 1000);
+    Haptics.pattern([[10, 60], [120, 0], [10, 60], [2100, 0], [10, 50], [1500, 0], [60, 110]]);
+  }, 0));
 }
 /** compile the new place's shaders and upload its textures while the held frame is shown */
 async function warmScene() {
@@ -3240,7 +3247,7 @@ function arriveFx(withSound) {
 }
 function moveSpot(id) {
   if (!['ready', 'walk', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
-  if (sim.active && sim.out) return;
+  if ((sim.active && sim.out) || sim.pending) return;
   closePanel();
   const s = world.spotById(id);
   departFx();
@@ -3263,7 +3270,7 @@ $('locChip').addEventListener('click', () => openPanel('panelSpot'));
 
 function travel(id, text, portal, arriveMsg) {
   if (!['ready', 'walk', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
-  if (sim.active && sim.out) return;
+  if ((sim.active && sim.out) || sim.pending) return;
   closePanel();
   const fade = $('fade');
   const loc = locationById(id);

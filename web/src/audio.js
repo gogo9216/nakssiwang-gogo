@@ -42,6 +42,9 @@ export class Sound {
   }
 
   /** a long, soft reverb tail (generated once) */
+  /** build the reverb tail ahead of time */
+  warm() { if (this.ctx) this._reverb(); }
+
   _reverb() {
     const c = this.ctx;
     if (this._ir && this._ir.ctx === c) return this._ir.buf;
