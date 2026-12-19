@@ -3083,7 +3083,8 @@ function travel(id, text, portal, arriveMsg) {
     persist();
     updateHud(true);
     sim.start();
-    sound.click(0.05, 900);
+    sound.simArrive(3.4);
+    Haptics.pattern([[12, 90], [40, 0], [12, 90], [60, 0], [12, 90], [900, 0], [30, 60], [300, 0], [40, 120]]);
     setTimeout(() => {
       fade.classList.remove('show');
       if (arriveMsg) toast(arriveMsg, 3.6, 'good');

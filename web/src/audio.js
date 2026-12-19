@@ -21,7 +21,10 @@ export class Sound {
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     // each fishing place has its own soundscape (ambience.js)
-    this.amb = new Ambience(this.ctx, this.master, this.noise);
+    // the soundscape has its own bus so it can be ducked (arrival effect)
+    this.ambBus = this.ctx.createGain();
+    this.ambBus.connect(this.master);
+    this.amb = new Ambience(this.ctx, this.ambBus, this.noise);
     this.amb.setHour(this.sceneHour ?? 12);
     this.amb.setScene(this.sceneId || 'lake');
   }
@@ -36,6 +39,129 @@ export class Sound {
     this.enabled = on;
     if (!this.ctx) return;
     if (on) this.ctx.resume(); else this.ctx.suspend();
+  }
+
+  /**
+   * Arrival "simulation" sound for the wireframe-to-texture travel effect (about `dur` seconds):
+   * the place's soundscape drops out, a low power-up hum and a flurry of data blips draw the grid,
+   * a rising filtered scan sweeps the textures in, and a soft glassy chime resolves it as the
+   * ambience fades back in.
+   */
+  simArrive(dur = 3.4) {
+    if (!this.ctx || !this.enabled) return;
+    const c = this.ctx, t = c.currentTime;
+    // duck the soundscape for the whole effect
+    if (this.ambBus) {
+      const g = this.ambBus.gain;
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(g.value, t);
+      g.linearRampToValueAtTime(0, t + 0.25);
+      g.setValueAtTime(0, t + dur - 0.5);
+      g.linearRampToValueAtTime(1, t + dur + 1.2);
+    }
+    const bus = c.createGain();
+    bus.gain.value = 0.9;
+    // a short feedback echo gives it a cavernous, synthetic space
+    const dl = c.createDelay(1); dl.delayTime.value = 0.23;
+    const fb = c.createGain(); fb.gain.value = 0.32;
+    const wet = c.createGain(); wet.gain.value = 0.35;
+    const lpE = c.createBiquadFilter(); lpE.type = 'lowpass'; lpE.frequency.value = 3500;
+    bus.connect(this.master);
+    bus.connect(dl); dl.connect(lpE).connect(fb).connect(dl); lpE.connect(wet).connect(this.master);
+    const stops = [];
+    const end = t + dur + 3;
+
+    // 1) power-up: sub hum sweeping up, with a slow beat between two detuned oscillators
+    for (const det of [0, 3]) {
+      const o = c.createOscillator(); o.type = 'sine';
+      o.frequency.setValueAtTime(38 + det, t);
+      o.frequency.exponentialRampToValueAtTime(96 + det, t + 1.2);
+      o.frequency.exponentialRampToValueAtTime(72 + det, t + dur);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.16, t + 0.5);
+      g.gain.setValueAtTime(0.16, t + dur - 0.8);
+      g.gain.linearRampToValueAtTime(0, t + dur + 0.4);
+      o.connect(g).connect(bus); o.start(t); o.stop(t + dur + 0.5); stops.push(o);
+    }
+
+    // 2) the grid being drawn: a burst of quantised data blips, thinning out
+    const scale = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];
+    let bt = t + 0.05;
+    while (bt < t + 1.25) {
+      const k = (bt - t) / 1.25;
+      const f = 880 * Math.pow(2, scale[(Math.random() * scale.length) | 0] / 12) * (Math.random() < 0.3 ? 2 : 1);
+      const o = c.createOscillator(); o.type = Math.random() < 0.5 ? 'square' : 'sine';
+      o.frequency.setValueAtTime(f, bt);
+      const g = c.createGain();
+      const v = (o.type === 'square' ? 0.018 : 0.04) * (1 - k * 0.6);
+      g.gain.setValueAtTime(0, bt);
+      g.gain.linearRampToValueAtTime(v, bt + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0005, bt + 0.05);
+      o.connect(g).connect(bus); o.start(bt); o.stop(bt + 0.06);
+      bt += 0.022 + Math.random() * 0.04 + k * 0.05;
+    }
+    // digital crackle under the blips
+    {
+      const src = this._noiseSrc();
+      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 5000;
+      const g = c.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.05, t + 0.1);
+      g.gain.linearRampToValueAtTime(0, t + 1.3);
+      src.connect(hp).connect(g).connect(bus); src.start(t); src.stop(t + 1.4);
+    }
+
+    // 3) the scan front: band-passed noise and a resonant saw sweeping upward
+    const s0 = t + 0.55, s1 = t + dur - 0.45;
+    {
+      const src = this._noiseSrc();
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 6;
+      bp.frequency.setValueAtTime(260, s0);
+      bp.frequency.exponentialRampToValueAtTime(7000, s1);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0, s0);
+      g.gain.linearRampToValueAtTime(0.22, s0 + 0.5);
+      g.gain.setValueAtTime(0.22, s1 - 0.3);
+      g.gain.linearRampToValueAtTime(0, s1 + 0.15);
+      src.connect(bp).connect(g).connect(bus); src.start(s0); src.stop(s1 + 0.2);
+    }
+    {
+      const o = c.createOscillator(); o.type = 'sawtooth';
+      o.frequency.setValueAtTime(110, s0);
+      o.frequency.exponentialRampToValueAtTime(440, s1);
+      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 9;
+      lp.frequency.setValueAtTime(300, s0);
+      lp.frequency.exponentialRampToValueAtTime(4200, s1);
+      // pulsing like a scanner pass
+      const trem = c.createGain(); trem.gain.value = 0.5;
+      const lfo = c.createOscillator(); lfo.frequency.setValueAtTime(7, s0); lfo.frequency.linearRampToValueAtTime(18, s1);
+      const lfoG = c.createGain(); lfoG.gain.value = 0.5;
+      lfo.connect(lfoG).connect(trem.gain);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0, s0);
+      g.gain.linearRampToValueAtTime(0.06, s0 + 0.6);
+      g.gain.setValueAtTime(0.06, s1 - 0.2);
+      g.gain.linearRampToValueAtTime(0, s1 + 0.1);
+      o.connect(lp).connect(trem).connect(g).connect(bus);
+      o.start(s0); lfo.start(s0); o.stop(s1 + 0.2); lfo.stop(s1 + 0.2);
+    }
+
+    // 4) resolve: a soft glassy chord, arpeggiated
+    const r0 = t + dur - 0.5;
+    [1318.5, 1975.5, 2637, 3322.4].forEach((f, i) => {
+      const at = r0 + i * 0.07;
+      for (const [mul, v] of [[1, 0.07], [2.01, 0.018]]) {
+        const o = c.createOscillator(); o.type = 'sine';
+        o.frequency.value = f * mul;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(v, at + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0004, at + 1.8);
+        o.connect(g).connect(bus); o.start(at); o.stop(at + 1.9);
+      }
+    });
+    setTimeout(() => { try { bus.disconnect(); dl.disconnect(); lpE.disconnect(); fb.disconnect(); wet.disconnect(); } catch (e) { /* gone */ } }, (end - t) * 1000 + 500);
   }
 
   _noiseSrc() {
