@@ -3170,7 +3170,7 @@ function fireFireworks(kind) {
   if (!(save.fw[kind] > 0)) return;
   if (kind === 'show' && fwx.queue.length) { toast('🎇 쇼가 아직 진행 중이에요', 1.4); return; }
   save.fw[kind]--;
-  if (LOOK_FREE.has(G.state) && !look.drag) look.tPitch = Math.max(look.tPitch, 0.32); // look up at the sky
+  if (LOOK_FREE.has(G.state) && !look.drag) look.tPitch = Math.max(look.tPitch, clamp(0.08 - cam.pitch, 0, 0.85)); // horizon near the middle: bursts above, reflections below // look up at the sky
   if (kind === 'show') { fwx.show(camera); toast('🎇 불꽃놀이 쇼 시작!', 2, 'good'); }
   else fwx.launch(camera);
   persist();
@@ -4568,7 +4568,7 @@ function frame(now) {
   updateThumbs(dt);
   fx.update(dt, world);
   lfx.update(dt, camera.position);
-  if (fwx.busy) fwx.update(rdt, renderer.domElement.height, camera.fov);
+  if (fwx.busy) fwx.update(rdt, renderer.domElement.height, camera.fov, camera);
   updateFireworksBtn();
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').className = ''; }
   updateHud(false);
@@ -4601,7 +4601,7 @@ function frame(now) {
       else if (++shadowN >= 3 || panelDrawn !== covered) { shadowN = 0; renderer.shadowMap.needsUpdate = true; }
       if (sim.holding) sim.render(renderer, scene, camera);
       else {
-        world.prerender(renderer, camera, (on) => avatar.setReflect(on));
+        world.prerender(renderer, camera, (on) => { avatar.setReflect(on); if (fwx.n) fwx.points.visible = fwx.refl.visible = !on; });
         if (!(sim.active && !covered && sim.render(renderer, scene, camera))) renderer.render(scene, camera);
       }
       panelDrawn = covered;

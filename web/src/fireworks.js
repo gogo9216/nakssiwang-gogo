@@ -74,6 +74,45 @@ export class Fireworks {
     this.points.renderOrder = 8;
     this.geo = geo;
     scene.add(this.points);
+    // the reflection on the water: every spark mirrored below the surface, drawn where its ray meets the water
+    // (so land and the pier still hide it), as a narrow shimmering streak. Works at every graphics quality.
+    this.ru = { uScale: this.u.uScale, uTime: this.u.uTime, uCam: { value: new THREE.Vector3() } };
+    this.refl = new THREE.Points(geo, new THREE.ShaderMaterial({
+      uniforms: this.ru,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+      vertexShader: `
+        attribute vec3 color; attribute float size; attribute float alpha; attribute float seed;
+        uniform float uScale; uniform float uTime; uniform vec3 uCam;
+        varying vec3 vCol; varying float vA; varying float vSeed;
+        void main() {
+          vec3 m = vec3(position.x, -position.y, position.z);
+          m.x += sin(m.z * 0.21 + uTime * 2.6 + position.y * 0.15) * (0.4 + position.y * 0.03); // ripples bend it
+          vec3 d = m - uCam;
+          float t = uCam.y / max(1e-3, uCam.y - m.y) * 0.997;
+          vec3 w = uCam + d * t;
+          vec4 mv = viewMatrix * vec4(w, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = clamp(size * uScale / max(1.0, length(d)) * 1.35, 2.0, 240.0);
+          float tw = seed < 0.0 ? step(0.45, fract(uTime * 11.0 + seed * 7.3)) : 1.0;
+          vCol = color; vSeed = abs(seed);
+          vA = alpha * tw * 1.05 * smoothstep(0.3, 4.0, position.y);
+        }`,
+      fragmentShader: `
+        uniform float uTime;
+        varying vec3 vCol; varying float vA; varying float vSeed;
+        void main() {
+          vec2 q = gl_PointCoord * 2.0 - 1.0;
+          q.x *= 2.2; // a tall, thin streak
+          float r = dot(q, q);
+          if (r > 1.0) discard;
+          float glow = exp(-r * 2.0) * 1.3;
+          float shim = 0.7 + 0.45 * sin(gl_FragCoord.y * 0.7 + uTime * 18.0 + vSeed * 40.0);
+          gl_FragColor = vec4(vCol * glow * shim * vA, 1.0);
+        }`,
+    }));
+    this.refl.frustumCulled = false;
+    this.refl.renderOrder = 9;
+    scene.add(this.refl);
   }
 
   get busy() { return this.n > 0 || this.shells.length > 0 || this.queue.length > 0; }
@@ -97,9 +136,9 @@ export class Fireworks {
     if (d.lengthSq() < 1e-4) d.set(0, 0, -1);
     d.normalize();
     const side = new THREE.Vector3(-d.z, 0, d.x);
-    const dist = rnd(125, 175), lat = rnd(-45, 45);
+    const dist = rnd(150, 200), lat = rnd(-55, 55);
     const x = camera.position.x + d.x * dist + side.x * lat, z = camera.position.z + d.z * dist + side.z * lat;
-    const apex = rnd(42, 62); // well above the far ridges; the view tilts up a little to follow
+    const apex = rnd(68, 95); // high above the far ridges; the view tilts up to follow
     // rise time from v^2 = 2 g h with the rocket's own gravity
     const g = 12, vy = Math.sqrt(2 * g * apex);
     this.shells.push({ x, y: 0.5, z, vx: rnd(-1.5, 1.5), vy, vz: rnd(-1.5, 1.5), g, kind: kind || BURSTS[Math.floor(Math.random() * BURSTS.length)], pal: PALETTES[Math.floor(Math.random() * PALETTES.length)], cam: camera, emit: 0 });
@@ -164,7 +203,8 @@ export class Fireworks {
     if (this.onBurst) this.onBurst(Math.hypot(x - s.cam.position.x, y - s.cam.position.y, z - s.cam.position.z), kind);
   }
 
-  update(dt, viewH, fov) {
+  update(dt, viewH, fov, camera) {
+    if (camera) this.ru.uCam.value.copy(camera.position);
     this.time += dt;
     this.u.uTime.value = this.time;
     this.u.uScale.value = viewH / (2 * Math.tan(fov * Math.PI / 360));
@@ -209,8 +249,8 @@ export class Fireworks {
       const at = this.geo.attributes[a];
       at.clearUpdateRanges(); at.addUpdateRange(0, this.n * at.itemSize); at.needsUpdate = true;
     }
-    this.points.visible = this.n > 0;
+    this.points.visible = this.refl.visible = this.n > 0;
   }
 
-  clear() { this.n = 0; this.shells.length = 0; this.queue.length = 0; this.geo.setDrawRange(0, 0); this.points.visible = false; }
+  clear() { this.n = 0; this.shells.length = 0; this.queue.length = 0; this.geo.setDrawRange(0, 0); this.points.visible = this.refl.visible = false; }
 }
