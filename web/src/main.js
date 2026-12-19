@@ -4595,7 +4595,7 @@ function frame(now) {
   lfx.update(dt, camera.position);
   if (fwx.busy) fwx.update(rdt, renderer.domElement.height, camera.fov, camera);
   updateFireworksBtn();
-  if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').className = ''; }
+  if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').classList.remove('show'); } // keeps its style class while it fades out
   updateHud(false);
   updatePortal();
   saveT += dt;
@@ -4661,6 +4661,7 @@ requestAnimationFrame(frame);
 // debugging / automated testing hooks
 let pickSpeciesOverride = null;
 window.__debug = {
+  toast,
   setWeather: (id) => { save.wxForce = id || null; refreshWeather(false); }, wx: () => G.wx,
   missionEv: (e, d) => missionEv(e, d),
   renderCook: () => renderCook(),
