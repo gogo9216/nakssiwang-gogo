@@ -589,7 +589,7 @@ const tapMark = new THREE.Group();
   tapMark.visible = false;
 }
 const seen = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
-function clearPath() { walk.path = null; walk.stuckT = 0; }
+function clearPath() { walk.path = null; walk.stuckT = 0; walk.goal = null; }
 function tapMove(e) {
   if (!onYacht() || !world.yachtSpot || shower.on) return false;
   if (G.state !== 'walk' && G.state !== 'ready') return false;
@@ -605,10 +605,14 @@ function tapMove(e) {
   if (!goal) { toast('거기는 갈 수 없어요', 1.2, 'bad'); return true; }
   if (G.state === 'ready') startWalk();
   if (G.state !== 'walk') return false;
+  return walkTo(goal);
+}
+/** walk on the yacht to the local deck point goal = [x, z] */
+function walkTo(goal) {
   const [sx, sz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
   const path = findPath(sx, sz, goal[0], goal[1]);
   if (!path) { toast('거기는 갈 수 없어요', 1.2, 'bad'); return true; }
-  walk.path = path; walk.pathI = 0; walk.stuckT = 0;
+  walk.path = path; walk.pathI = 0; walk.stuckT = 0; walk.goal = goal; walk.replans = 0; walk.best = 1e9; walk.noProg = 0;
   if (walk.face === null) walk.face = SPOT.yaw;
   walk.mark = { lx: goal[0], lz: goal[1], y: yachtFloor(goal[0], goal[1]) ?? YACHT_DECK, t: 0 };
   walk.markA = 1;
@@ -714,7 +718,7 @@ function updateWalk(dt) {
   if (walk.path && onYacht()) {
     const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
     const P = walk.path;
-    while (walk.pathI < P.length && Math.hypot(P[walk.pathI][0] - lx, P[walk.pathI][1] - lz) < (walk.pathI < P.length - 1 ? 0.3 : 0.07)) walk.pathI++;
+    while (walk.pathI < P.length && Math.hypot(P[walk.pathI][0] - lx, P[walk.pathI][1] - lz) < (walk.pathI < P.length - 1 ? 0.15 : 0.07)) walk.pathI++;
     if (walk.pathI >= P.length) clearPath();
     else {
       const wp = P[walk.pathI];
@@ -772,8 +776,18 @@ function updateWalk(dt) {
     // slide along shores and pier edges instead of sticking to them
     const moved = tryMove(CAMERA_POS.x + dx, CAMERA_POS.z + dz) || tryMove(CAMERA_POS.x + dx, CAMERA_POS.z) || tryMove(CAMERA_POS.x, CAMERA_POS.z + dz);
     if (!moved) walk.speed *= 0.5;
-    // stuck against something on the way: give up rather than tread on the spot
-    if (pathOn) { walk.stuckT = moved ? Math.max(0, walk.stuckT - dt) : walk.stuckT + dt; if (walk.stuckT > 0.8) clearPath(); }
+    // caught on a corner or not getting any closer: plan again from where the angler now stands
+    // (a few times), so they step round the obstacle instead of treading on the spot
+    if (pathOn) {
+      walk.stuckT = moved ? Math.max(0, walk.stuckT - dt) : walk.stuckT + dt;
+      if (remain < walk.best - 0.03) { walk.best = remain; walk.noProg = 0; } else walk.noProg += dt;
+      if (walk.stuckT > 0.25 || walk.noProg > 0.6) {
+        const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
+        const np = walk.replans++ < 5 && walk.goal ? findPath(lx, lz, walk.goal[0], walk.goal[1]) : null;
+        if (np) { walk.path = np; walk.pathI = 0; walk.stuckT = 0; walk.noProg = 0; walk.best = 1e9; }
+        else clearPath();
+      }
+    }
     const before = walk.phase;
     walk.phase += step * 4.4;
     if (Math.floor(before / Math.PI) !== Math.floor(walk.phase / Math.PI) && walk.speed > 0.6) sound.step(surfaceAt(CAMERA_POS.x, CAMERA_POS.z));
@@ -5257,7 +5271,7 @@ window.__debug = {
   look,
   moveSpot: (id) => moveSpot(id),
   get spot() { return SPOT; },
-  walk, startWalk, stopWalk, walkGround, avatar,
+  walk, startWalk, stopWalk, walkGround, avatar, walkTo,
   teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
   avatar, renderer, scene, camera, sound, sim,
   colliders: () => [...world.colGrid.values()].flat(),

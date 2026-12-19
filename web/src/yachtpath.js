@@ -3,13 +3,40 @@
 import { yachtFloor } from './yacht.js';
 
 const C = 0.1, X0 = -2.6, Z0 = -9.6, NX = 53, NZ = 190;
-let grid = null;
+let grid = null, near = null;
 function build() {
   grid = new Float32Array(NX * NZ);
   for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
     const f = yachtFloor(X0 + i * C, Z0 + j * C);
     grid[j * NX + i] = f === null ? NaN : f;
   }
+  // how close each cell is to a wall or a piece of furniture (0 = touching, 3+ = clear): the path
+  // keeps a little away from them so the walker does not scrape along edges and corners
+  near = new Uint8Array(NX * NZ).fill(3);
+  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+    if (!Number.isNaN(grid[j * NX + i])) continue;
+    for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+      const ni = i + di, nj = j + dj;
+      if (ni < 0 || nj < 0 || ni >= NX || nj >= NZ) continue;
+      const k = nj * NX + ni, d = Math.max(Math.abs(di), Math.abs(dj));
+      if (d < near[k]) near[k] = d;
+    }
+  }
+}
+/** the walkable grid cell nearest to (x, z) within r metres (the cell a point rounds to may lie just
+ *  inside a wall even when the point itself is walkable, e.g. standing right against a table) */
+function nearestCell(x, z, r = 0.6) {
+  const [ci, cj] = cell(x, z);
+  if (!Number.isNaN(at(ci, cj))) return [ci, cj];
+  const n = Math.ceil(r / C);
+  let best = null, bd = 1e9;
+  for (let dj = -n; dj <= n; dj++) for (let di = -n; di <= n; di++) {
+    if (Number.isNaN(at(ci + di, cj + dj))) continue;
+    const [px, pz] = pos(ci + di, cj + dj);
+    const d = (px - x) ** 2 + (pz - z) ** 2;
+    if (d < bd) { bd = d; best = [ci + di, cj + dj]; }
+  }
+  return best;
 }
 const at = (i, j) => (i < 0 || j < 0 || i >= NX || j >= NZ ? NaN : grid[j * NX + i]);
 const cell = (x, z) => [Math.round((x - X0) / C), Math.round((z - Z0) / C)];
@@ -47,10 +74,10 @@ function clear(ax, az, bx, bz) {
 export function findPath(sx, sz, gx, gz) {
   if (!grid) build();
   if (clear(sx, sz, gx, gz)) return [[gx, gz]];
-  const s = nearestWalkable(sx, sz, 0.6), g = nearestWalkable(gx, gz, 0.6);
-  if (!s || !g) return null;
-  const [si, sj] = cell(...s), [gi, gj] = cell(...g);
-  if (Number.isNaN(at(si, sj)) || Number.isNaN(at(gi, gj))) return null;
+  const sc = nearestCell(sx, sz), gc = nearestCell(gx, gz);
+  if (!sc || !gc) return null;
+  const [si, sj] = sc, [gi, gj] = gc;
+  const g = yachtFloor(gx, gz) !== null ? [gx, gz] : pos(gi, gj);
   const N = NX * NZ, start = sj * NX + si, goal = gj * NX + gi;
   const gs = new Float32Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
   // binary heap of [f, index]
@@ -93,7 +120,7 @@ export function findPath(sx, sz, gx, gz) {
       if (di && dj && (Number.isNaN(at(ci + di, cj)) || Number.isNaN(at(ci, cj + dj)))) continue; // no cutting corners
       const ni_ = nj * NX + ni;
       if (closed[ni_]) continue;
-      const ng = gs[cur] + (di && dj ? Math.SQRT2 : 1);
+      const ng = gs[cur] + (di && dj ? Math.SQRT2 : 1) * (1 + [1.2, 0.5, 0.15, 0][near[ni_]]);
       if (ng < gs[ni_]) { gs[ni_] = ng; from[ni_] = cur; push(ng + h(ni_), ni_); }
     }
   }
