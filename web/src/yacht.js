@@ -5,6 +5,11 @@ import * as THREE from 'three';
 
 export const DECK = 1.55;
 const ROOF = DECK + 2.15;
+const RT = ROOF + 0.14; // top of the hardtop: the flybridge floor
+/** the flybridge helm: where the captain stands, the wheel, and the foot of the ladder in the cockpit */
+export const HELM = { eye: [0, RT + 1.62, -1.25], wheelL: [-0.17, RT + 1.08, -1.74], wheelR: [0.17, RT + 1.08, -1.74], ladder: [0.9, 7.1] };
+/** at the foot of the flybridge ladder (local frame) */
+export function atLadder(x, z) { return x > 0.35 && x < 1.7 && z > 6.75 && z < 7.6; }
 const BOW = -9.4, STERN = 8.6;
 const CAB = { x: 1.6, z0: -4.2, z1: 3.6 };
 const PART_Z = -0.7; // wall between the bedroom (forward) and the salon (aft)
@@ -35,6 +40,7 @@ const BLOCKS = [
   [-0.85, -0.38, 0.7, 2.2],    // coffee table
   [1.05, 1.6, 1.45, 3.3],      // galley counter
   [1.25, 1.6, 0.45, 1.25],     // shower room vanity
+  [0.62, 1.18, 5.95, 6.6],     // flybridge ladder
   [-2.4, -1.62, 4.6, 7.3],     // cockpit sofa
   [-1.45, -0.75, 4.9, 6.6],    // cockpit table
 ];
@@ -562,6 +568,7 @@ export function buildYacht() {
     add(box(M.black, 1.0, 0.58, 0.04, -1.0, DECK + 1.45, PART_Z + 0.07));
   }
   buildShowerRoom(G, M, add);
+  buildFlybridge(G, M, add);
   // down lights in the ceiling (cabin and cockpit)
   for (const [x, z] of [[0, -3], [0, -1.6], [-0.7, 0.4], [0.7, 0.4], [-0.7, 2.4], [0.7, 2.4], [-1.1, 4.6], [1.1, 4.6], [-1.1, 6.0], [1.1, 6.0]]) {
     const d = new THREE.Mesh(new THREE.CircleGeometry(0.07, 16), M.led);
@@ -628,6 +635,113 @@ export function buildYacht() {
     G.userData.showerTick(t);
   };
   return G;
+}
+
+// ------------------------------------------------------------------ flybridge (helm on top of the hardtop)
+function buildFlybridge(G, M, add) {
+  // teak floor, helm console with displays, raked smoked windscreen, wheel, throttles, captain's seat
+  add(box(M.teak, 3.3, 0.012, 4.2, 0, RT + 0.006, -0.6));
+  add(box(M.gel, 1.6, 0.95, 0.55, 0, RT + 0.475, -2.15));
+  const dash = box(M.black, 1.5, 0.04, 0.5, 0, RT + 1.0, -2.05);
+  dash.rotation.x = 0.35;
+  add(dash);
+  const screenM = new THREE.MeshBasicMaterial({ color: '#1f4f7a' });
+  for (const x of [-0.42, 0.42]) {
+    const sc = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.26), screenM);
+    sc.position.set(x, RT + 1.04, -1.98); sc.rotation.x = -1.2;
+    add(sc);
+  }
+  G.userData.helmScreen = screenM;
+  const ws = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.5), M.glass);
+  ws.position.set(0, RT + 1.2, -2.45); ws.rotation.x = 0.45; ws.renderOrder = 2;
+  add(ws);
+  add(box(M.chrome, 1.8, 0.02, 0.03, 0, RT + 1.42, -2.35));
+  const wheel = new THREE.Group();
+  wheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.022, 10, 32), M.black));
+  for (let k = 0; k < 3; k++) {
+    const sp = box(M.chrome, 0.2, 0.025, 0.02, 0, 0, 0);
+    sp.geometry.translate(0.1, 0, 0);
+    sp.rotation.z = Math.PI / 2 + k * (Math.PI * 2 / 3);
+    wheel.add(sp);
+  }
+  wheel.add(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.06, 14).rotateX(Math.PI / 2), M.chrome));
+  wheel.position.set(0, RT + 1.08, -1.78);
+  wheel.rotation.x = -0.55;
+  add(wheel);
+  G.userData.wheel = wheel;
+  for (const x of [0.5, 0.58]) {
+    const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.2, 8), M.chrome);
+    lever.position.set(x, RT + 1.12, -1.95); lever.rotation.x = -0.4;
+    add(lever);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), M.black);
+    knob.position.set(x, RT + 1.21, -1.91);
+    add(knob);
+  }
+  G.userData.throttle = add(new THREE.Group());
+  // captain's seat (bolster) behind the helm
+  add(box(M.chrome, 0.08, 0.55, 0.08, 0, RT + 0.27, -0.75));
+  const seat = cushion(M.cushion, 0.62, 0.14, 0.5, 0.08);
+  seat.position.set(0, RT + 0.55, -0.75);
+  add(seat);
+  const back = cushion(M.cushion, 0.62, 0.12, 0.5, 0.08);
+  back.rotation.x = Math.PI / 2 - 0.2; back.position.set(0, RT + 0.95, -0.5);
+  add(back);
+  // lounge aft of the helm
+  const sofa = cushion(M.cushion, 0.6, 0.18, 1.9, 0.08);
+  sofa.position.set(-1.35, RT + 0.3, 0.6);
+  add(sofa);
+  add(box(M.gel, 0.62, 0.3, 1.9, -1.35, RT + 0.15, 0.6));
+  for (const z of [0, 1.1]) {
+    const pl = cushion(M.navy, 0.36, 0.11, 0.36, 0.06);
+    pl.rotation.z = Math.PI / 2 - 0.3; pl.position.set(-1.55, RT + 0.62, z);
+    add(pl);
+  }
+  // flybridge rail with an opening for the ladder
+  const ry = RT + 0.85, xs = 1.85, z0 = -3.3, z1 = 5.8;
+  add(tube(M.chrome, [[0.55, ry, z1], [-xs, ry, z1], [-xs, ry, z0 + 0.3], [-xs + 0.4, ry, z0], [xs - 0.4, ry, z0], [xs, ry, z0 + 0.3], [xs, ry, z1], [1.25, ry, z1]], 0.02));
+  for (const [x, z] of [[-xs, z1], [-xs, 3], [-xs, 0.5], [-xs, -2], [xs, -2], [xs, 0.5], [xs, 3], [xs, z1], [0.55, z1], [1.25, z1]]) {
+    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.85, 8), M.chrome);
+    st.position.set(x, RT + 0.425, z);
+    add(st);
+  }
+  // ladder from the cockpit up to the flybridge
+  const bottom = new THREE.Vector3(0, DECK, 6.6), top = new THREE.Vector3(0, RT + 0.9, 5.95);
+  for (const x of [0.65, 1.15]) add(tube(M.chrome, [[x, bottom.y, bottom.z], [x, top.y, top.z]], 0.022));
+  for (let k = 1; k <= 7; k++) {
+    const u = k / 8;
+    add(box(M.teak, 0.48, 0.035, 0.14, 0.9, bottom.y + (top.y - bottom.y) * u, bottom.z + (top.z - bottom.z) * u));
+  }
+}
+
+/** foam wake drawn on the water behind a moving yacht (added to the scene, not to the yacht) */
+export function buildWake() {
+  const tex = canvasTex(256, 1024, (g, W, H) => {
+    g.clearRect(0, 0, W, H);
+    const r = rand(7);
+    // churned centre strip right behind the stern, spreading and fading
+    for (let i = 0; i < 2600; i++) {
+      const v = Math.pow(r(), 1.4), spread = 0.1 + v * 0.5;
+      const x = W / 2 + (r() - 0.5) * W * spread * (0.4 + r() * 0.6);
+      const a = (1 - v) * (0.25 + r() * 0.5);
+      g.fillStyle = `rgba(255,255,255,${a})`;
+      g.beginPath(); g.arc(x, v * H, 1 + r() * 4 * (1 - v * 0.5), 0, Math.PI * 2); g.fill();
+    }
+    // the two diverging wake lines
+    for (const sd of [-1, 1]) {
+      for (let i = 0; i < 900; i++) {
+        const v = r();
+        const x = W / 2 + sd * (W * 0.08 + v * W * 0.4) + (r() - 0.5) * 8;
+        g.fillStyle = `rgba(255,255,255,${(1 - v) * (0.2 + r() * 0.4)})`;
+        g.beginPath(); g.arc(x, v * H, 1 + r() * 2.5, 0, Math.PI * 2); g.fill();
+      }
+    }
+  });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
+  m.geometry.rotateX(-Math.PI / 2);
+  m.geometry.translate(0, 0, 0.5); // grows backward from its origin (at the stern)
+  m.renderOrder = 3;
+  m.frustumCulled = false;
+  return m;
 }
 
 // ------------------------------------------------------------------ shower room

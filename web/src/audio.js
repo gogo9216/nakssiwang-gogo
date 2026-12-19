@@ -246,6 +246,31 @@ export class Sound {
     this.plop(0.6);
   }
 
+  /** the yacht's diesels: a low rumble and wash that rise with the throttle (0 stops it) */
+  engine(level) {
+    if (!this.ctx) return;
+    const c = this.ctx;
+    if (!this.eng) {
+      const o = c.createOscillator(); o.type = 'sawtooth';
+      const o2 = c.createOscillator(); o2.type = 'square';
+      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260;
+      const g = c.createGain(); g.gain.value = 0;
+      const n = this._noiseSrc();
+      const nb = c.createBiquadFilter(); nb.type = 'bandpass'; nb.frequency.value = 600; nb.Q.value = 0.6;
+      const ng = c.createGain(); ng.gain.value = 0;
+      o.connect(lp); o2.connect(lp); lp.connect(g).connect(this.master);
+      n.connect(nb).connect(ng).connect(this.master);
+      o.start(); o2.start(); n.start();
+      this.eng = { o, o2, lp, g, ng };
+    }
+    const t = c.currentTime, e = this.eng, on = level > 0;
+    e.o.frequency.setTargetAtTime(36 + level * 50, t, 0.4);
+    e.o2.frequency.setTargetAtTime(54.5 + level * 74, t, 0.4);
+    e.lp.frequency.setTargetAtTime(200 + level * 520, t, 0.4);
+    e.g.gain.setTargetAtTime(on ? 0.05 + level * 0.07 : 0, t, on ? 0.3 : 0.6);
+    e.ng.gain.setTargetAtTime(on ? level * 0.07 : 0, t, on ? 0.4 : 0.6);
+  }
+
   /** running shower: filtered noise hiss with a gentle swell, fading in and out */
   shower(dur = 6) {
     if (!this.ctx) return;

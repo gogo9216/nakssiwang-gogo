@@ -703,6 +703,18 @@
   body.nearBed[data-state="walk"] #btnBed { display: block; }
   #btnShower { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(160,220,255,.7); background: linear-gradient(135deg, rgba(40,110,160,.8), rgba(20,50,90,.8)); }
   body.atShower[data-state="walk"] #btnShower { display: block; }
+  #btnHelm { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(230,200,120,.7); background: linear-gradient(135deg, rgba(30,60,110,.85), rgba(15,30,60,.85)); }
+  body.atHelm[data-state="walk"] #btnHelm { display: block; }
+  body[data-state="drive"] #walkPad { display: grid; }
+  #driveHud { position: fixed; right: max(16px, calc(env(safe-area-inset-right) + 16px)); bottom: calc(max(22px, env(safe-area-inset-bottom)) + 118px); z-index: 6; display: none; align-items: center; gap: 14px; padding: 8px 16px; border-radius: 16px; color: #fff; border: 1px solid rgba(230,200,120,.5); }
+  body[data-state="drive"] #driveHud { display: flex; }
+  #driveHud .dSpd { text-align: center; line-height: 1; }
+  #driveHud .dSpd b { font-size: 30px; font-variant-numeric: tabular-nums; }
+  #driveHud .dSpd small { display: block; font-size: 11px; opacity: .8; }
+  #driveHud .dBar { width: 110px; height: 10px; border-radius: 5px; background: rgba(255,255,255,.18); overflow: hidden; }
+  #driveThr { height: 100%; width: 0; background: linear-gradient(90deg, #6fd3ff, #ffd36f); }
+  #driveThr.rev { background: #ff8a6f; }
+  #driveHud .dThr small { font-size: 11px; opacity: .85; }
   body.showering #btnShower, body.showering #walkPad, body.showering #actionBtn { opacity: .25; pointer-events: none; }
   #steamFx { position: fixed; inset: 0; z-index: 4; pointer-events: none; opacity: 0; transition: opacity 2.2s ease; background: radial-gradient(ellipse at 50% 45%, rgba(255,255,255,0) 30%, rgba(235,242,248,.42) 85%); }
   body.showering #steamFx { opacity: 1; }
@@ -969,6 +981,8 @@
 <button id="btnWalk" class="glass">🚶 걷기</button>
 <button id="btnBed" class="glass"></button>
 <button id="btnShower" class="glass">🚿 샤워하기</button>
+<button id="btnHelm" class="glass">🛥️ 운전석으로</button>
+<div id="driveHud" class="glass"><div class="dSpd"><b id="driveSpeed">0</b><small>노트</small></div><div class="dThr"><div class="dBar"><div id="driveThr"></div></div><small>스로틀 <span id="driveThrTxt">0%</span></small></div></div>
 <div id="steamFx"></div>
 <div id="sleepFx"><div class="zzz"><span>Z</span><span>z</span><span>z</span></div><div class="sleepTxt">파도 소리를 들으며 꿈나라로…</div></div>
 <div id="walkPad">

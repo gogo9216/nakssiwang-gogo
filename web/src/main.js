@@ -25,7 +25,7 @@ import { Fireworks } from './fireworks.js';
 import { WEATHERS, weatherAt, wxSlot, WX_SLOT_MS } from './weather.js';
 import { TRADE_BAITS, SELL_RATE, TICKS_PER_DAY, tickIndex, tickLabel, msToNextTick, priceOn, sellValue, eventOn, history, changePct, rumor } from './market.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
-import { yachtFloor, inShower, yachtDeckY, YACHT_STATIONS, DECK as YACHT_DECK } from './yacht.js';
+import { yachtFloor, inShower, atLadder, HELM, buildWake, yachtDeckY, YACHT_STATIONS, DECK as YACHT_DECK } from './yacht.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
 const $ = (id) => document.getElementById(id);
@@ -240,7 +240,7 @@ function placeProps() {
     const kind = SPOT.def.kind;
     if (kind === 'yacht' && world.yachtSpot) {
       world.yachtSpot.prop.add(o);
-      if (o === world.bucket) o.position.set(1.5, YACHT_DECK, 7.1);
+      if (o === world.bucket) o.position.set(1.55, YACHT_DECK, 7.75);
       else o.position.set(1.62, YACHT_DECK, 5.6);
       o.rotation.set(0, o === world.bucket ? 0.5 : Math.PI / 2, 0);
       continue;
@@ -382,7 +382,120 @@ function sleepNow() {
     toast(`☀️ 개운하게 일어났어요! ${RESTED_MS / 60000}분 동안 낚은 물고기 경험치 ×${RESTED_XP}`, 3.2, 'good');
   }, 5200);
 }
+// ----------------------------------------------------------- driving the yacht from its flybridge
+const drive = { thr: 0, v: 0, rud: 0, cam: new THREE.Vector3(), bumpT: 0 };
+const KNOT = 1.944;
+const atHelm = () => G.state === 'walk' && onYacht() && !!world.yachtSpot && atLadder(...yachtLocal(CAMERA_POS.x, CAMERA_POS.z));
+/** the yacht was left wherever it was last anchored */
+function restoreYacht() {
+  const ys = world.yachtSpot;
+  if (!ys || ys.restored) return;
+  ys.restored = true;
+  const p = save.yachtPos;
+  if (p && Number.isFinite(p.x) && Number.isFinite(p.z)) { ys.yachtCenter.x = p.x; ys.yachtCenter.z = p.z; ys.yaw = p.yaw || ys.yaw; }
+}
+const _hv = new THREE.Vector3();
+function helmPoint(a) { return world.yachtSpot.prop.localToWorld(_hv.set(a[0], a[1], a[2])).clone(); }
+function startDrive() {
+  if (!atHelm()) return;
+  for (const k in walk.keys) walk.keys[k] = 0;
+  drive.thr = 0; drive.v = 0; drive.rud = 0;
+  drive.cam.copy(camera.position);
+  if (!world.yachtWake) { world.yachtWake = buildWake(); world.scene.add(world.yachtWake); }
+  setState('drive');
+  sound.engine(0.08);
+  Haptics.pattern([[40, 80], [60, 0]]);
+  toast('🛥️ 시동을 걸었어요! ▲ 스로틀을 올려 출발 · ◀▶ 키를 돌려요', 2.6, 'good');
+}
+function stopDrive() {
+  if (G.state !== 'drive') return;
+  const ys = world.yachtSpot;
+  drive.v = 0; drive.thr = 0; drive.rud = 0;
+  ys.tiltX = ys.tiltZ = 0;
+  sound.engine(0);
+  if (world.yachtWake) world.yachtWake.material.opacity = 0;
+  save.yachtPos = { x: ys.yachtCenter.x, z: ys.yachtCenter.z, yaw: ys.yaw };
+  save.yachtStation = 'stern';
+  SPOT = yachtStation(YACHT_STATIONS[0]);
+  CAMERA_POS.copy(SPOT.pos);
+  look.tYaw = look.yaw = 0; look.tPitch = look.pitch = 0;
+  placeProps();
+  for (const f of ambient) { scene.remove(f.group); disposeFish(f); }
+  ambient.length = 0;
+  for (let i = 0; i < 7; i++) addAmbient();
+  setState('ready');
+  persist();
+  updateHud(true);
+  Haptics.pattern([[30, 60], [30, 0]]);
+  sound.splash(1.2);
+  toast('⚓ 닻을 내렸어요 · 여기서 바로 낚시할 수 있어요', 2.6, 'good');
+}
+/** deep, open water only: not the shore, the breakwater, or the rowboat */
+function yachtCanBe(x, z) {
+  if (terrainHeight(x, z) > -2.6) return false;
+  if (Math.abs(x) < 9 && z > -24) return false;
+  for (const sp of world.spots) if (sp.def.kind === 'boat' && sp.boatCenter && (x - sp.boatCenter.x) ** 2 + (z - sp.boatCenter.z) ** 2 < 49) return false;
+  return true;
+}
+function updateDrive(dt) {
+  const K = walk.keys, ys = world.yachtSpot, c = ys.yachtCenter;
+  drive.thr = clamp(drive.thr + (K.f - K.b) * dt * 0.45, -0.3, 1);
+  if (!K.f && !K.b && Math.abs(drive.thr) < 0.04) drive.thr = 0;
+  const steer = clamp((K.r + K.tr) - (K.l + K.tl), -1, 1);
+  drive.rud += (steer - drive.rud) * Math.min(1, dt * 2.5);
+  drive.v += clamp(drive.thr * 12 - drive.v, -2.2 * dt, 1.4 * dt);
+  const turnK = clamp(Math.abs(drive.v) / 4, 0, 1) * (drive.v < 0 ? -1 : 1);
+  ys.yaw = wrapA(ys.yaw - drive.rud * 0.24 * turnK * dt);
+  const bx = Math.sin(ys.yaw), bz = Math.cos(ys.yaw); // bow direction (the yacht's local -z)
+  const nx = c.x + bx * drive.v * dt, nz = c.z + bz * drive.v * dt;
+  const ahead = drive.v >= 0 ? 10 : -9.5;
+  if (yachtCanBe(nx + bx * ahead, nz + bz * ahead) && yachtCanBe(nx, nz)) { c.x = nx; c.z = nz; }
+  else if (Math.abs(drive.v) > 0.4) {
+    drive.v *= -0.25; drive.thr = 0;
+    if (performance.now() - drive.bumpT > 1500) {
+      drive.bumpT = performance.now();
+      sound.splash(1.4); Haptics.pattern([[80, 60], [40, 0]]); cam.shake = 0.8;
+      toast('⚠️ 너무 얕거나 막혔어요 · 방향을 돌리세요', 2, 'warn');
+    }
+  } else drive.v = 0;
+  const sp = Math.abs(drive.v) / 12;
+  ys.tiltX += ((drive.v > 0 ? sp * 0.05 : 0) - ys.tiltX) * Math.min(1, dt * 1.5); // bow lifts at speed
+  ys.tiltZ += (drive.rud * sp * 0.07 - ys.tiltZ) * Math.min(1, dt * 1.5);         // heels into the turn
+  const u = ys.prop.userData;
+  if (u.wheel) u.wheel.rotation.z = -drive.rud * 2.2;
+  sound.engine(0.08 + Math.abs(drive.thr) * 0.92);
+  // foam wake from the stern, longer and brighter with speed
+  const w = world.yachtWake;
+  if (w) {
+    const sx = c.x - bx * 8.8, sz = c.z - bz * 8.8;
+    w.position.set(sx, 0.16, sz);
+    w.rotation.y = ys.yaw + Math.PI;
+    w.scale.set(5 + sp * 9, 1, 12 + sp * 55);
+    w.material.opacity = Math.min(0.9, sp * 1.6);
+  }
+  const kn = Math.abs(drive.v) * KNOT;
+  $('driveSpeed').textContent = `${kn.toFixed(0)}`;
+  $('driveThr').style.width = `${Math.abs(drive.thr) * 100}%`;
+  $('driveThr').classList.toggle('rev', drive.thr < 0);
+  $('driveThrTxt').textContent = drive.thr < 0 ? `후진 ${Math.round(-drive.thr * 100)}%` : `${Math.round(drive.thr * 100)}%`;
+}
+const _dcT = new THREE.Vector3(), _dcP = new THREE.Vector3();
+/** chase camera behind and above the yacht; dragging orbits it */
+function driveCam(dt, bob) {
+  if (G.state !== 'drive' || !world.yachtSpot) return;
+  const ys = world.yachtSpot, c = ys.yachtCenter;
+  const a = ys.yaw + look.yaw;
+  const bx = Math.sin(a), bz = Math.cos(a);
+  const sp = Math.abs(drive.v) / 12;
+  const back = 23 + sp * 6, up = clamp(7.5 - look.pitch * 12, 2.5, 22);
+  _dcP.set(c.x - bx * back, bob.y + up, c.z - bz * back);
+  drive.cam.lerp(_dcP, Math.min(1, dt * 2.2));
+  camera.position.copy(drive.cam);
+  _dcT.set(c.x + Math.sin(ys.yaw) * 6, bob.y + 2.6, c.z + Math.cos(ys.yaw) * 6);
+  camera.lookAt(_dcT);
+}
 function applySpot(id) {
+  restoreYacht();
   if (id === 'yacht' && !(ownsYacht() && world.yachtSpot)) id = 'pier';
   const wp = save.walkPos && save.walkPos[save.loc];
   if (WALK_ENABLED && id === 'free' && wp && walkGround(wp.x, wp.z) !== null) {
@@ -567,6 +680,7 @@ function updateWalk(dt) {
   SPOT.base.set(CAMERA_POS.x, SPOT.ground, CAMERA_POS.z);
   document.body.classList.toggle('nearBed', nearBed());
   document.body.classList.toggle('atShower', atShower());
+  document.body.classList.toggle('atHelm', atHelm());
   walk.defT -= dt;
   if (walk.defT <= 0 && !onYacht()) {
     walk.defT = 0.3;
@@ -615,7 +729,7 @@ applySettings();
 const cam = { yaw: 0, pitch: -0.1, tYaw: 0, tPitch: -0.1, shake: 0 };
 // free look: the player can drag the screen to look around the scenery while nothing urgent happens
 const look = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, drag: null, lastTap: 0 };
-const LOOK_FREE = new Set(['ready', 'walk', 'bed', 'waiting', 'approach', 'retrieve']);
+const LOOK_FREE = new Set(['ready', 'walk', 'bed', 'drive', 'waiting', 'approach', 'retrieve']);
 const baseQuat = new THREE.Quaternion();
 // ------------------------------------------------- third-person view while walking around the yacht
 // The camera follows behind the angler's shoulder (like an open-world game); dragging orbits it and
@@ -689,8 +803,9 @@ function updateCamera(dt, t) {
   baseQuat.setFromEuler(_eul);
   camera.rotation.set(clamp(cam.pitch + look.pitch + sy * 0.2 + bob.pitch * 0.6, -1.45, 1.2), SPOT.yaw + cam.yaw + look.yaw + sx * 0.2, bob.roll * 0.6);
   thirdPerson(dt, bob);
+  driveCam(dt, bob);
   camera.updateMatrixWorld();
-  $('btnRecenter').classList.toggle('show', LOOK_FREE.has(G.state) && G.state !== 'walk' && (Math.abs(look.tYaw) > 0.25 || Math.abs(look.tPitch) > 0.2));
+  $('btnRecenter').classList.toggle('show', LOOK_FREE.has(G.state) && G.state !== 'walk' && G.state !== 'drive' && (Math.abs(look.tYaw) > 0.25 || Math.abs(look.tPitch) > 0.2));
   fill.position.copy(camera.position).add(V3().set(0.6, 1.2, 0.8).applyQuaternion(camera.quaternion));
   fill.target.position.copy(camera.position).add(V3().set(0, 0, -3).applyQuaternion(camera.quaternion));
   const show = G.state === 'landing' || G.state === 'legendLanding' || G.state === 'showcase';
@@ -1296,6 +1411,13 @@ function update(dt) {
       break;
     }
 
+    case 'drive': {
+      cam.tYaw = 0; cam.tPitch = 0;
+      updateDrive(dt);
+      prompt(`🛥️ <b>▲▼</b> 스로틀 · <b>◀▶</b> 키 · 드래그로 카메라<br><small>마음에 드는 곳에서 <b>⚓ 정박</b>하면 거기서 낚시해요</small>`);
+      break;
+    }
+
     case 'bed': {
       cam.tYaw = 0;
       cam.tPitch = 0.12;
@@ -1309,6 +1431,7 @@ function update(dt) {
       G.rodElevT = 0.55;
       updateWalk(dt);
       if (shower.on) prompt(`🚿 쏴아아… 따뜻한 물줄기가 쏟아져요`);
+      else if (atHelm()) prompt(`🪜 플라이브리지 사다리예요 · <b>🛥️ 운전석으로</b>를 눌러 직접 요트를 몰아 보세요<br><small>먼바다 어디든 가서 정박하고 낚시할 수 있어요</small>`);
       else if (atShower()) prompt(`🚿 샤워실이에요 · <b>🚿 샤워하기</b>를 눌러 보세요<br><small>씻고 나면 ${FRESH_MS / 60000}분 동안 입질이 더 빨리 와요</small>`);
       else if (nearBed()) prompt(`🛏️ 침대 옆이에요 · <b>🛏️ 침대에 눕기</b>를 눌러 누워 보세요<br><small>누워서 <b>😴 잠자기</b>를 하면 개운해져서 한동안 경험치가 더 올라요</small>`);
       else if (onYacht()) prompt(`🛥️ <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 카메라 돌리기<br><small>뒤쪽 유리문으로 선실·침실 · 옆 통로로 뱃머리 선베드 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
@@ -1787,7 +1910,7 @@ function updateRodAndLine(dt) {
     ['ready', 'walk', 'charging', 'casting', 'retrieve'].includes(st) && bobber.group.visible && !(st === 'casting' && G.bobberPos.y < 0.05));
 
   const bendTarget = end;
-  const stowed = (st === 'walk' && onYacht()) || st === 'bed'; // the rod stays in the holder while touring the yacht
+  const stowed = (st === 'walk' && onYacht()) || st === 'bed' || st === 'drive'; // the rod stays in the holder while touring the yacht
   if (stowed) { bobber.group.visible = false; baitRig.update(G.bobberPos, 0, false); }
   const rodVisible = st !== 'showcase' && !stowed;
   rod.blank.visible = rod.handle.visible = rod.reel.visible = rodVisible;
@@ -1802,6 +1925,15 @@ function updateAvatar(dt, rodDir, rodVisible) {
   const seated = SPOT.def.kind === 'boat';
   const bob = world.spotBob(SPOT);
   _eulA.setFromQuaternion(baseQuat);
+  if (G.state === 'drive' && world.yachtSpot) {
+    const ys = world.yachtSpot;
+    const eye = helmPoint(HELM.eye);
+    avatar.update(dt, { eye, yaw: ys.yaw + Math.PI, headYaw: drive.rud * 0.25, headPitch: -0.08, lean: 0, eyeH: EYE, seated: false,
+      walkPhase: 0, walking: 0, roll: ys.prop.rotation.z, pitch: ys.prop.rotation.x, grip: helmPoint(HELM.wheelR), grip2: helmPoint(HELM.wheelL) });
+    avatar.root.visible = true;
+    world.followShadow(eye.x, eye.z);
+    return;
+  }
   avatar.update(dt, {
     eye: tp.blend > 0 ? tp.head : camera.position,
     yaw: _eulA.y,
@@ -1811,7 +1943,8 @@ function updateAvatar(dt, rodDir, rodVisible) {
     eyeH: seated ? 1.05 : EYE,
     seated,
     walkPhase: walk.phase,
-    walking: G.state === 'walk' ? Math.min(1, walk.speed / 1.6) : 0,
+    walking: G.state === 'walk' ? walk.speed / 1.6 : 0,
+    smoothTurn: tp.blend > 0.5, // seen from behind, the body turns like a person instead of snapping
     roll: bob.roll * 0.6, pitch: bob.pitch * 0.6,
     grip: rodVisible ? V3().copy(rodState.base).addScaledVector(rodDir, 0.1) : null,
     grip2: rodVisible && G.state !== 'walk' ? V3().copy(rodState.base).addScaledVector(rodDir, 0.42) : null,
@@ -1857,6 +1990,7 @@ function updateActionButton() {
   if (st === 'ready') label = '던지기';
   else if (st === 'walk') { label = '여기서<br>낚시'; b.className = 'walk'; }
   else if (st === 'bed') { label = '😴<br>잠자기'; b.className = 'walk'; }
+  else if (st === 'drive') { label = '⚓<br>정박'; b.className = 'walk'; }
   else if (st === 'charging') label = '놓기!';
   else if (st === 'waiting' || st === 'approach' || st === 'nibble') label = '회수';
   else if (st === 'bite' || st === 'snag') { label = '챔질!'; b.className = 'hot'; }
@@ -1874,6 +2008,7 @@ actionBtn.addEventListener('pointerdown', (e) => {
   if (st === 'ready') startCharging();
   else if (st === 'walk') stopWalk();
   else if (st === 'bed') sleepNow();
+  else if (st === 'drive') stopDrive();
   else if (st === 'waiting' || st === 'approach' || st === 'nibble') {
     if (st !== 'waiting') { fail('물고기가 놀라 도망갔다'); return; }
     startRetrieve();
@@ -1893,7 +2028,7 @@ window.addEventListener('keydown', (e) => {
   const k = WALK_KEYS[e.code];
   if (k && G.panel === null) {
     if (G.state === 'ready' && k !== 'run') startWalk(); // any movement key starts walking
-    if (G.state === 'walk') { walk.keys[k] = 1; e.preventDefault(); }
+    if (G.state === 'walk' || G.state === 'drive') { walk.keys[k] = 1; e.preventDefault(); }
   }
   if (e.code === 'KeyF' && G.state === 'walk') stopWalk();
 });
@@ -1904,6 +2039,7 @@ window.addEventListener('keyup', (e) => {
 });
 $('btnWalk').addEventListener('click', () => startWalk());
 $('btnShower').addEventListener('click', () => takeShower());
+$('btnHelm').addEventListener('click', () => startDrive());
 $('btnBed').addEventListener('click', () => { if (G.state === 'bed') getUp(); else lieDown(); });
 for (const b of document.querySelectorAll('#walkPad [data-k]')) {
   const k = b.dataset.k;
@@ -4855,7 +4991,7 @@ function targetFps() {
   if (G.panel === 'panelAqua') return save.settings.saver ? 24 : 30;
   if (sim.active) return 60;
   if (save.settings.saver) return 30;
-  return ['fight', 'charging', 'casting', 'walk', 'legendLanding', 'bite', 'retrieve'].includes(G.state) ? 60 : 30;
+  return ['fight', 'charging', 'casting', 'walk', 'drive', 'legendLanding', 'bite', 'retrieve'].includes(G.state) ? 60 : 30;
 }
 function frame(now) {
   requestAnimationFrame(frame);
@@ -4915,12 +5051,12 @@ function frame(now) {
     placeBucketTag();
     if (!covered || !panelDrawn) {
       // shadows: every frame in fast action, otherwise every 3rd frame (trees and terrain never move)
-      if (!save.settings.saver && ['fight', 'casting', 'walk'].includes(G.state)) renderer.shadowMap.needsUpdate = true;
+      if (!save.settings.saver && ['fight', 'casting', 'walk', 'drive'].includes(G.state)) renderer.shadowMap.needsUpdate = true;
       else if (++shadowN >= 3 || panelDrawn !== covered) { shadowN = 0; renderer.shadowMap.needsUpdate = true; }
       if (sim.holding) sim.render(renderer, scene, camera);
       else {
         world.prerender(renderer, camera, (on) => { avatar.setReflect(on); if (fwx.n) fwx.points.visible = fwx.refl.visible = !on; });
-        avatar.setReflect(tp.blend > 0 && camera.position.distanceTo(tp.head) > 0.7); // third person: the body is seen for real
+        avatar.setReflect(G.state === 'drive' || (tp.blend > 0 && camera.position.distanceTo(tp.head) > 0.7)); // third person: the body is seen for real
         if (!(sim.active && !covered && sim.render(renderer, scene, camera))) renderer.render(scene, camera);
       }
       panelDrawn = covered;
@@ -4956,7 +5092,7 @@ requestAnimationFrame(frame);
 let pickSpeciesOverride = null;
 window.__debug = {
   toast,
-  tp,
+  tp, drive, startDrive: () => startDrive(), stopDrive: () => stopDrive(),
   yacht: () => buyYacht(true), goYacht: () => goYacht(), takeShower: () => takeShower(), shower, lieDown: () => lieDown(), getUp: () => getUp(), sleepNow: () => sleepNow(), bed,
   yachtLocal: (x, z) => yachtLocal(x, z), yachtWorld: (x, z) => yachtWorld(x, z), CAMERA_POS,
   setWeather: (id) => { save.wxForce = id || null; refreshWeather(false); }, wx: () => G.wx,

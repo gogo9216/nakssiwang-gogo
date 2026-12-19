@@ -183,7 +183,12 @@ export function buildSpotProps(world, spots, woodMap) {
       const bob = spotBob(world, s, t);
       s.prop.position.y = (s.def.kind === 'boat' ? 0.02 : yacht ? 0 : -0.09) + bob.y;
       if (yacht) s.prop.userData.update(world.night, t);
-      if (s.def.kind === 'boat' || yacht) {
+      if (yacht) {
+        // the yacht can be driven: heading follows its spot, and it heels into turns / lifts its bow at speed
+        s.prop.rotation.y = s.yaw + Math.PI;
+        s.prop.rotation.x = bob.pitch + (s.tiltX || 0);
+        s.prop.rotation.z = bob.roll + (s.tiltZ || 0);
+      } else if (s.def.kind === 'boat') {
         s.prop.rotation.x = bob.pitch;
         s.prop.rotation.z = bob.roll;
       }
