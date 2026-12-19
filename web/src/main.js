@@ -3215,7 +3215,7 @@ function renderSpots() {
 /** the "simulation" arrival: wireframe grid, scan sweep to textures, its own sound and haptics */
 // leaving: the current place recedes into the grid (no black screen); the new place is then built behind
 // the held grid frame and drawn back in. The sound covers both halves.
-const DEPART_MS = 600;
+const DEPART_MS = 280;
 function departFx() {
   sim.startOut(DEPART_MS / 1000 - 0.05);
   sound.simArrive(3.4 + DEPART_MS / 1000);

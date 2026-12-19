@@ -19,7 +19,7 @@ export class SimReveal {
       uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() },
       uGridR: { value: 0 }, uR: { value: 0 }, uSky: { value: 0 }, uTime: { value: 0 }, uTexel: { value: new THREE.Vector2() },
       uTint: { value: new THREE.Color('#5ff2ff') },
-      tSnap: { value: null }, uSnapMix: { value: 0 },
+      tSnap: { value: null }, uSnapMix: { value: 0 }, uFlash: { value: 0 },
     };
     this.mat = new THREE.ShaderMaterial({
       uniforms: this.u,
@@ -28,7 +28,7 @@ export class SimReveal {
       fragmentShader: `
         uniform sampler2D tColor; uniform sampler2D tDepth; uniform mat4 uInvProj; uniform mat4 uCamWorld;
         uniform float uGridR; uniform float uR; uniform float uSky; uniform float uTime; uniform vec2 uTexel; uniform vec3 uTint;
-        uniform sampler2D tSnap; uniform float uSnapMix;
+        uniform sampler2D tSnap; uniform float uSnapMix; uniform float uFlash;
         varying vec2 vUv;
         vec3 viewPos(vec2 uv) {
           float d = texture2D(tDepth, uv).x;
@@ -73,6 +73,7 @@ export class SimReveal {
           float behind = sky ? 0.0 : smoothstep(uR - 14.0, uR, dist) * (1.0 - k);
           outc += uTint * (lines * 0.35 + edge * 0.4) * behind;
           outc += uTint * band * 1.2;
+          outc += uTint * uFlash * (0.25 + lines * 0.8 + edge); // the instant switch to the mesh flashes
           gl_FragColor = vec4(outc, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -144,11 +145,12 @@ export class SimReveal {
     this.ensureRT(renderer);
     const far = 420;
     if (this.out) {
-      // sky first, then the scan front sweeps in from the horizon, leaving the grid; holds at the end
+      // the whole place turns into the mesh at once, with a bright flash that fades, then holds
       const k = Math.min(1, t / this.outDur);
       this.u.uGridR.value = far * 2;
-      this.u.uR.value = Math.pow(1 - k, 2.2) * far - (k >= 1 ? 10 : 0);
-      this.u.uSky.value = 1 - ease(Math.min(1, k * 2.5));
+      this.u.uR.value = -10;
+      this.u.uSky.value = 0;
+      this.u.uFlash.value = 1 - ease(k);
     } else {
       this.u.uGridR.value = 2 + far * ease(Math.min(1, t / T_GRID)) * 0.6 + (t > T_GRID ? far : 0);
       const r = Math.max(0, (t - T_REVEAL0) / (T_END - 0.5 - T_REVEAL0));
@@ -156,6 +158,7 @@ export class SimReveal {
       this.u.uSky.value = ease(Math.min(1, Math.max(0, (t - (T_END - 0.9)) / 0.8)));
     }
     this.u.uTime.value = t;
+    if (!this.out) this.u.uFlash.value = 0;
     this.u.uSnapMix.value = !this.out && this.snap ? 1 - ease(Math.min(1, t / 0.7)) : 0;
     this.u.tSnap.value = this.snap;
     camera.updateMatrixWorld();
