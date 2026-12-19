@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Lensflare, LensflareElement } from 'three/examples/jsm/objects/Lensflare.js';
-import { groundDetail, flareTexture, noiseCanvas } from './textures.js';
+import { groundDetail, flareTexture, noiseCanvas, normalMapFrom } from './textures.js';
 import { WATER_TINT } from './fishmodel.js';
 import { rockGeometry, rockMaterial, rockTextures } from './rocks.js';
 import { concreteMaterial, rustyPaint } from './harbor.js';
@@ -90,24 +90,41 @@ export function terrainHeight(x, z) {
 function smoothstep(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 
 // ------------------------------------------------------------------ waves
-const WAVES = [
-  { d: [0.96, 0.28], a: 0.055, k: 0.42, w: 1.05 },
-  { d: [-0.37, 0.93], a: 0.04, k: 0.73, w: 1.45 },
-  { d: [0.71, -0.71], a: 0.022, k: 1.37, w: 2.1 },
-  { d: [0.2, 0.98], a: 0.012, k: 2.6, w: 3.1 },
-];
+// Eight swells from a main wind direction, spread at uneven angles and wavelengths (no common
+// period, so no grid), each one rising and falling in slow "sets" along its crest.
+const WAVES = (() => {
+  const out = [];
+  const wind = 0.32, G = 9.81;
+  const spec = [ // wavelength (m), amplitude (m), angle off the wind (rad)
+    [17.3, 0.042, 0.0], [11.1, 0.031, 0.61], [7.9, 0.021, -0.47], [13.7, 0.018, -1.13],
+    [5.3, 0.012, 1.02], [3.7, 0.008, -0.23], [2.6, 0.0055, 0.87], [4.4, 0.007, -1.41],
+  ];
+  spec.forEach(([L, a, off], i) => {
+    const ang = wind + off, k = (2 * Math.PI) / L;
+    out.push({
+      d: [Math.cos(ang), Math.sin(ang)], a, k, w: Math.sqrt(G * k) * 0.55, ph: i * 2.399,
+      // group envelope: varies along the crest (perpendicular direction) and drifts slowly
+      gk: k * (0.07 + 0.05 * ((i * 7) % 5) / 4), gw: 0.05 + 0.03 * (i % 3),
+    });
+  });
+  return out;
+})();
+const waveEnv = (w, x, z, t) => 0.55 + 0.45 * Math.sin(w.gk * (-w.d[1] * x + w.d[0] * z) + w.gw * t + w.ph * 1.7);
 export function waveHeight(x, z, t, calm = 1) {
   let h = 0;
-  for (const w of WAVES) h += w.a * Math.sin(w.k * (w.d[0] * x + w.d[1] * z) + w.w * t);
+  for (const w of WAVES) h += w.a * waveEnv(w, x, z, t) * Math.sin(w.k * (w.d[0] * x + w.d[1] * z) + w.w * t + w.ph);
   return h * calm;
 }
 const waveGLSL = (() => {
   let h = 'float waveH(vec2 p, float t){ float h = 0.0;\n';
   let g = 'vec2 waveG(vec2 p, float t){ vec2 g = vec2(0.0);\n';
+  const f = (v) => v.toFixed(5);
   for (const w of WAVES) {
-    const d = `vec2(${w.d[0].toFixed(3)}, ${w.d[1].toFixed(3)})`;
-    h += `  h += ${w.a.toFixed(4)} * sin(${w.k.toFixed(3)} * dot(${d}, p) + ${w.w.toFixed(3)} * t);\n`;
-    g += `  g += ${(w.a * w.k).toFixed(5)} * ${d} * cos(${w.k.toFixed(3)} * dot(${d}, p) + ${w.w.toFixed(3)} * t);\n`;
+    const d = `vec2(${f(w.d[0])}, ${f(w.d[1])})`, dp = `vec2(${f(-w.d[1])}, ${f(w.d[0])})`;
+    const env = `(0.55 + 0.45 * sin(${f(w.gk)} * dot(${dp}, p) + ${f(w.gw)} * t + ${f(w.ph * 1.7)}))`;
+    const ph = `${f(w.k)} * dot(${d}, p) + ${f(w.w)} * t + ${f(w.ph)}`;
+    h += `  h += ${f(w.a)} * ${env} * sin(${ph});\n`;
+    g += `  g += ${f(w.a * w.k)} * ${env} * ${d} * cos(${ph});\n`;
   }
   return h + '  return h * uCalm; }\n' + g + '  return g * uCalm; }\n';
 })();
@@ -687,7 +704,9 @@ export class World {
     this.depthTex.needsUpdate = true;
 
     if (this.Q.refl > 0) {
-      this.reflRT = new THREE.WebGLRenderTarget(256, 256, { type: THREE.HalfFloatType });
+      // 8-bit, multisampled target: the low-resolution reflection otherwise showed hard pixel steps
+      // (a "grid") along the mirrored shoreline and trees
+      this.reflRT = new THREE.WebGLRenderTarget(256, 256, { type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, samples: 4 });
       this.mirrorCam = new THREE.PerspectiveCamera();
     }
 
@@ -710,6 +729,7 @@ export class World {
       tReflect: { value: this.reflRT ? this.reflRT.texture : null },
       uUseRefl: { value: this.reflRT ? 1 : 0 },
       uTexMat: { value: new THREE.Matrix4() },
+      uRip: { value: cached('ripple', () => { const t = normalMapFrom(noiseCanvas(256, 913, 6, 4), 3.2); t.anisotropy = 4; return t; }) },
     };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.waterUniforms,
@@ -727,7 +747,7 @@ export class World {
         }`,
       fragmentShader: `uniform float uTime; uniform float uCalm; uniform vec3 uSunDir; uniform vec3 uSunColor; uniform vec3 uTop; uniform vec3 uHor;
         uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFogColor; uniform float uFogNear; uniform float uFogFar; uniform float uSpec; uniform float uDay;
-        uniform sampler2D uDepthTex; uniform vec4 uDepthRect; uniform sampler2D tReflect; uniform float uUseRefl;
+        uniform sampler2D uDepthTex; uniform vec4 uDepthRect; uniform sampler2D tReflect; uniform float uUseRefl; uniform sampler2D uRip;
         varying vec3 vWorld; varying vec4 vMirror;
         ${waveGLSL}
         float hash(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
@@ -736,14 +756,17 @@ export class World {
         void main(){
           vec2 p = vWorld.xz;
           vec2 g = waveG(p, uTime);
-          // small-scale ripples (two scrolling noise layers) for a natural surface
-          float e = 0.08;
-          vec2 q1 = p * 1.7 + vec2(uTime * 0.35, uTime * 0.2);
-          vec2 q2 = p * 3.9 - vec2(uTime * 0.25, -uTime * 0.4);
-          float n0 = vnoise(q1) * 0.6 + vnoise(q2) * 0.4;
-          float nx = vnoise(q1 + vec2(e, 0.0)) * 0.6 + vnoise(q2 + vec2(e, 0.0)) * 0.4;
-          float nz = vnoise(q1 + vec2(0.0, e)) * 0.6 + vnoise(q2 + vec2(0.0, e)) * 0.4;
-          g += vec2(nx - n0, nz - n0) / e * 0.035 * (0.6 + 0.4 * uCalm);
+          // small-scale ripples: one tileable ripple normal map read three times at different
+          // scales, angles and drift directions, so no tiling or grid lines line up
+          vec2 t1 = vec2(0.8, 0.6), t2 = vec2(-0.47, 0.88), t3 = vec2(0.96, -0.28); // rotation (cos, sin)
+          vec2 u1 = mat2(t1.x, t1.y, -t1.y, t1.x) * p * 0.19 + uTime * vec2(0.013, 0.009);
+          vec2 u2 = mat2(t2.x, t2.y, -t2.y, t2.x) * p * 0.43 + uTime * vec2(-0.011, 0.016);
+          vec2 u3 = mat2(t3.x, t3.y, -t3.y, t3.x) * p * 1.07 + uTime * vec2(0.021, -0.014);
+          vec2 r1 = texture2D(uRip, u1).xy * 2.0 - 1.0, r2 = texture2D(uRip, u2).xy * 2.0 - 1.0, r3 = texture2D(uRip, u3).xy * 2.0 - 1.0;
+          // rotate each layer's slope back into world axes
+          r1 = mat2(t1.x, -t1.y, t1.y, t1.x) * r1; r2 = mat2(t2.x, -t2.y, t2.y, t2.x) * r2; r3 = mat2(t3.x, -t3.y, t3.y, t3.x) * r3;
+          float rFade = 1.0 - smoothstep(60.0, 220.0, length(cameraPosition.xz - p));
+          g -= (r1 * 0.55 + r2 * 0.35 + r3 * 0.22 * rFade) * 0.2 * (0.6 + 0.4 * uCalm);
           vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
           vec3 V = normalize(cameraPosition - vWorld);
           float ndv = max(dot(N, V), 0.0);
@@ -751,12 +774,14 @@ export class World {
           vec3 R = reflect(-V, N);
           float dist = length(cameraPosition.xz - vWorld.xz);
           // still water right below the angler mirrors them clearly enough to see their own reflection
-          if (uUseRefl > 0.5) fres = max(fres, 0.34 * (1.0 - smoothstep(3.0, 12.0, dist)));
+          if (uUseRefl > 0.5) fres = max(fres, 0.34 * (1.0 - smoothstep(2.0, 22.0, dist)));
 
           vec3 refl;
           if (uUseRefl > 0.5) {
-            vec2 ruv = vMirror.xy / vMirror.w + N.xz * (0.06 / (1.0 + dist * 0.02)) * (0.22 + 0.78 * smoothstep(1.5, 9.0, dist));
-            refl = texture2D(tReflect, ruv).rgb;
+            vec2 ruv = vMirror.xy / vMirror.w + N.xz * (0.075 / (1.0 + dist * 0.015)) * (0.22 + 0.78 * smoothstep(1.5, 9.0, dist));
+            // two taps a texel apart across the ripple direction soften what is left of the stair steps
+            vec2 tx = (normalize(g + vec2(1e-4)) * 0.6 + vec2(0.4, 0.0)) / vec2(textureSize(tReflect, 0));
+            refl = (texture2D(tReflect, ruv + tx).rgb + texture2D(tReflect, ruv - tx).rgb) * 0.5;
           } else {
             refl = mix(uHor, uTop, pow(clamp(R.y, 0.0, 1.0), 0.5));
           }
