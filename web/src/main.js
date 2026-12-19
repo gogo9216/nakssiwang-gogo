@@ -960,7 +960,7 @@ function finishShowcase() {
 const tmpV = V3();
 function update(dt) {
   G.t += dt;
-  if (bucketFish.length) updateBucketFish(dt);
+  updateBucketFish(dt);
   const swing = input.popSwing();
   const sens = sensorsOn();
 
@@ -1682,7 +1682,10 @@ const BUCKET_POSES = [
 function refreshBucketFish() {
   for (const f of bucketFish.splice(0)) { f.group.parent?.remove(f.group); disposeFish(f); }
   const b = world.bucket;
+  bucketRing = null;
   if (!b) return;
+  addBucketRing();
+  updateBucketTagText();
   const today = dayKey(Date.now());
   const recent = save.catchLog.filter((e) => dayKey(e.t) === today).slice(-BUCKET_POSES.length);
   recent.forEach((e, i) => {
@@ -1706,8 +1709,53 @@ function refreshBucketFish() {
     bucketFish.push(f);
   });
 }
+// ---- making the bucket look tappable: a glowing ring on the deck and a floating tag above it
+let bucketRing = null;
+function addBucketRing() {
+  const b = world.bucket;
+  if (!b) return;
+  if (b.userData.ring) { bucketRing = b.userData.ring; return; }
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 34, 64, 64, 62);
+  grd.addColorStop(0, 'rgba(255,215,122,0)'); grd.addColorStop(0.35, 'rgba(255,215,122,1)'); grd.addColorStop(0.55, 'rgba(255,200,90,.45)'); grd.addColorStop(1, 'rgba(255,200,90,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const ring = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012; ring.renderOrder = 2;
+  b.add(ring);
+  b.userData.ring = ring;
+  bucketRing = ring;
+}
+const bucketTag = $('bucketTag');
+bucketTag.addEventListener('click', () => { if (G.panel === null) { Haptics.tick(); sound.plop(0.6); openPanel('panelBucket'); } });
+const tagV = new THREE.Vector3();
+function placeBucketTag() {
+  const b = world.bucket;
+  let show = !!b && G.panel === null && LOOK_FREE.has(G.state) && !sim.active && G.state !== 'title';
+  if (show) {
+    b.getWorldPosition(tagV); tagV.y += 0.52;
+    const dist = tagV.distanceTo(camera.position);
+    tagV.project(camera);
+    // only when the bucket is clearly on screen, away from the HUD along the edges
+    show = dist < 12 && tagV.z < 1 && Math.abs(tagV.x) < 0.62 && tagV.y < 0.7 && tagV.y > -0.45;
+    if (show) {
+      const x = (tagV.x + 1) / 2 * window.innerWidth, y = (1 - tagV.y) / 2 * window.innerHeight;
+      const k = Math.max(0.75, Math.min(1.1, 3 / dist));
+      bucketTag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%) scale(${k.toFixed(2)})`;
+    }
+  }
+  bucketTag.classList.toggle('on', show);
+}
+function updateBucketTagText() {
+  const today = dayKey(Date.now());
+  const n = save.catchLog.filter((e) => dayKey(e.t) === today).length;
+  $('bucketTagN').textContent = n ? String(n) : '';
+  $('bucketTagHint').textContent = save.bucketOpened ? '' : '탭!';
+}
 // they lie mostly still, breathing, and now and then one gives a flick of the tail
 function updateBucketFish(dt) {
+  if (bucketRing) bucketRing.material.opacity = 0.45 + 0.35 * Math.sin(G.t * 2.6);
   for (const f of bucketFish) {
     f.flick -= dt;
     if (f.flick < 0) { f.flick = 2 + Math.random() * 7; f.kick = 0.7; }
@@ -1798,7 +1846,7 @@ function openPanel(id) {
   if (id === 'panelSpot') renderSpots();
   if (id === 'panelChar') renderChar();
   if (id === 'panelLab') renderLab();
-  if (id === 'panelBucket') renderBucket();
+  if (id === 'panelBucket') { renderBucket(); if (!save.bucketOpened) { save.bucketOpened = true; persist(); updateBucketTagText(); } }
   sound.click(0.08, 1800);
 }
 function closePanel() {
@@ -3625,6 +3673,7 @@ function frame(now) {
     }
     // a full-screen panel (shop, inventory, dex...) covers the world: keep its last frame instead of redrawing it
     const covered = G.panel !== null && G.state !== 'title';
+    placeBucketTag();
     if (!covered || !panelDrawn) {
       // shadows: every frame in fast action, otherwise every 3rd frame (trees and terrain never move)
       if (!save.settings.saver && ['fight', 'casting', 'walk'].includes(G.state)) renderer.shadowMap.needsUpdate = true;
