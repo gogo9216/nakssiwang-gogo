@@ -21,6 +21,7 @@ import { STATS, STAT_MAX, MAX_LEVEL, xpToNext, catchXP, levelReq, defaultChar, a
 import { Sound } from './audio.js';
 import { SimReveal } from './simfx.js';
 import { MISSIONS } from './missions.js';
+import { TRADE_BAITS, SELL_RATE, dayIndex, dayLabel as mkDayLabel, priceOn, sellValue, eventOn, history, changePct, rumor } from './market.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
@@ -81,6 +82,11 @@ if (!save.missions || typeof save.missions !== 'object') {
   save.missions = {};
   if (save.mission) MISSIONS.forEach((m, k) => { if (k < save.mission.i) save.missions[m.id] = { n: m.goal, done: true }; else if (k === save.mission.i && save.mission.n) save.missions[m.id] = { n: save.mission.n }; });
   delete save.mission;
+}
+// bait market (v6.3): coins paid for the baits now held, per bait (for average cost and profit)
+if (!save.baitCost || typeof save.baitCost !== 'object') {
+  save.baitCost = {};
+  for (const b of BAITS) if (b.price && save.baits[b.id] > 0) save.baitCost[b.id] = Math.round(save.baits[b.id] * (b.reusable ? b.price : b.price / b.pack));
 }
 if (!Array.isArray(save.catchLog)) save.catchLog = []; // every catch, newest last (shown in the bucket)
 if (!Array.isArray(save.tankPlantsOff)) save.tankPlantsOff = [];
@@ -1932,9 +1938,10 @@ function renderGearBox() {
     }
   }
   const go = document.createElement('div'); go.className = 'gbLinks';
-  go.innerHTML = '<button id="gbShop">🛒 상점</button><button id="gbInv">🎒 인벤토리 · 판매</button>';
+  go.innerHTML = '<button id="gbShop">🛒 상점</button><button id="gbMk">📈 미끼 시세</button><button id="gbInv">🎒 인벤토리 · 판매</button>';
   d.appendChild(go);
   $('gbShop').onclick = () => openPanel('panelShop');
+  $('gbMk').onclick = () => openPanel('panelMarket');
   $('gbInv').onclick = () => { closePanel(); toggleInventory(); };
 }
 
@@ -2004,7 +2011,7 @@ $('startBtn').addEventListener('click', async () => {
   }, 300);
   // prepare the travel effect ahead of time (its shaders, the reverb) so the first trip starts at once
   setTimeout(() => { sim.warm(renderer); sound.warm(); }, 2500);
-  updateMissionChip(); checkMission();
+  updateMissionChip(); checkMission(); mkNewDayNotice();
   if (!Object.keys(save.missions).length && !save.missionIntro) {
     save.missionIntro = true; persist();
     setTimeout(() => toast('📜 처음이라면 왼쪽 위 미션을 해 보세요!\n순서는 자유 · 끝낼 때마다 코인과 경험치를 드려요', 3.6, 'tip'), 1400);
@@ -2026,6 +2033,7 @@ function openPanel(id) {
   if (id === 'panelLab') renderLab();
   if (id === 'panelCook') renderCook();
   if (id === 'panelMission') renderMissions();
+  if (id === 'panelMarket') renderMarket();
   if (id === 'panelGear') renderGearBox();
   if (id === 'panelBucket') { renderBucket(); missionEv('bucket'); if (!save.bucketOpened) { save.bucketOpened = true; persist(); updateBucketTagText(); } }
   sound.click(0.08, 1800);
@@ -2422,8 +2430,10 @@ function setBait(id) {
 function useBait() {
   const b = curBait();
   if (b.id === 'worm' || b.reusable) return;
-  save.baits[b.id] = Math.max(0, (save.baits[b.id] || 0) - 1);
-  if (!save.baits[b.id]) { save.bait = 'worm'; G.baitOut = b; }
+  const had = save.baits[b.id] || 0;
+  if (had > 0 && save.baitCost[b.id]) save.baitCost[b.id] *= (had - 1) / had;
+  save.baits[b.id] = Math.max(0, had - 1);
+  if (!save.baits[b.id]) { save.bait = 'worm'; G.baitOut = b; save.baitCost[b.id] = 0; }
   updateBaitBtn();
 }
 function updateBaitBtn() {
@@ -2448,6 +2458,11 @@ function renderBaitDrawer() {
   const more = document.createElement('button');
   more.className = 'baitItem shopLink';
   more.innerHTML = '<span class="bi">🛒</span><span class="bn"><b>상점에서 미끼 사기</b><small>떡밥·옥수수·크릴·플라이·생미끼·루어…</small></span>';
+  const mk = document.createElement('button');
+  mk.className = 'baitItem shopLink';
+  mk.innerHTML = `<span class="bi">📈</span><span class="bn"><b>오늘의 미끼 시세</b><small>${mkSummaryText()}</small></span>`;
+  mk.onclick = () => { $('baitDrawer').classList.remove('show'); openPanel('panelMarket'); };
+  d.appendChild(mk);
   more.onclick = () => { $('baitDrawer').classList.remove('show'); openPanel('panelShop'); setTimeout(() => $('shopBaitHead')?.scrollIntoView({ block: 'start' }), 50); };
   d.appendChild(more);
 }
@@ -2506,6 +2521,13 @@ function renderInventory() {
     })]));
   }
   hd('🪱 미끼');
+  {
+    const mk = document.createElement('button');
+    mk.className = 'baitItem labLink mkLink';
+    mk.innerHTML = `<span class="bi">📈</span><span class="bn"><b>미끼 시세 — 싸게 사서 비싸게 팔기</b><small>${mkSummaryText()}</small></span>`;
+    mk.onclick = () => { $('invDrawer').classList.remove('show'); openPanel('panelMarket'); };
+    d.appendChild(mk);
+  }
   for (const b of BAITS) {
     if (!baitOwned(b)) continue;
     const left = baitLeft(b);
@@ -2514,12 +2536,11 @@ function renderInventory() {
     el.innerHTML = `<span class="bi">${b.icon}</span><span class="bn"><b>${b.name}</b><small>${left === Infinity ? (b.reusable ? '영구' : '무제한') : left + '개'} · ${b.good}</small></span>`;
     el.onclick = () => { setBait(b.id); renderInventory(); };
     if (b.id === 'worm') { d.appendChild(el); continue; }
-    const unit = b.reusable ? Math.floor(b.price * 0.5) : Math.max(1, Math.floor((b.price / b.pack) * 0.5));
-    const n = b.reusable ? 1 : left;
-    d.appendChild(invLine(el, [sellButton(`${b.reusable ? '판매' : `${n}개 판매`}<small>+${(unit * n).toLocaleString()}</small>`, false, true, () => {
-      save.baits[b.id] = 0;
-      if (save.bait === b.id) save.bait = 'worm';
-      updateBaitBtn(); sellDone(unit * n, `${b.icon} ${b.name}${b.reusable ? '' : ` ${n}개`}`);
+    const n = save.baits[b.id] || 0;
+    const v = sellValue(b, mkDay(), n);
+    d.appendChild(invLine(el, [sellButton(`${b.reusable ? (n > 1 ? `${n}개 판매` : '판매') : `${n}개 판매`}<small>+${v.toLocaleString()} · 시세</small>`, false, true, () => {
+      const got = mkSellPieces(b, n);
+      updateBaitBtn(); sellDone(got, `${b.icon} ${b.name}${b.reusable ? '' : ` ${n}개`}`);
     })]));
   }
   // fish kept in the tanks: sell one by one, or a whole tank at once
@@ -3206,6 +3227,150 @@ function renderMissions() {
   d.appendChild(dev);
   dev.querySelector('#msDevDone').onclick = () => { const m = curMission(); if (!m) return; msState(m).n = m.goal; checkMission(); renderMissions(); };
   dev.querySelector('#msDevReset').onclick = () => { save.missions = {}; save.msPin = null; persist(); updateMissionChip(); renderMissions(); };
+}
+
+// ============================================================ bait market
+// Bait prices change every day (market.js). Buy low, use or sell back high: selling pays 90% of today's price.
+const mkDay = () => dayIndex() + (DEV ? (save.dayShift || 0) : 0);
+let mkSel = 'krill', mkRange = 30;
+const mkHeld = (b) => save.baits[b.id] || 0;
+const mkLot = (b) => (b.reusable ? 1 : b.pack);
+function mkBuyLots(b, lots) {
+  const cost = priceOn(b, mkDay()) * lots;
+  if (save.coins < cost) return false;
+  save.coins -= cost;
+  save.baits[b.id] = mkHeld(b) + mkLot(b) * lots;
+  save.baitCost[b.id] = (save.baitCost[b.id] || 0) + cost;
+  return true;
+}
+/** sells n pieces back at today's price; returns the coins (not yet added) */
+function mkSellPieces(b, n) {
+  const held = mkHeld(b);
+  n = Math.min(n, held);
+  if (n <= 0) return 0;
+  const v = sellValue(b, mkDay(), n);
+  const basis = (save.baitCost[b.id] || 0) * (n / held);
+  save.baitCost[b.id] = Math.max(0, (save.baitCost[b.id] || 0) - basis);
+  save.baits[b.id] = held - n;
+  if (!save.baits[b.id]) { save.baitCost[b.id] = 0; if (save.bait === b.id) save.bait = 'worm'; }
+  save.mkProfit = (save.mkProfit || 0) + (v - basis);
+  if (v - basis > 0) setTimeout(() => missionEv('profit'), 0);
+  return v;
+}
+function mkSummaryText() {
+  const d = mkDay();
+  const movers = TRADE_BAITS.map((b) => ({ b, c: changePct(b, d) })).sort((a, b) => Math.abs(b.c) - Math.abs(a.c));
+  const m = movers[0];
+  return `${mkDayLabel(d)} · 가장 크게 움직인 ${m.b.icon}${m.b.name} ${m.c >= 0 ? '▲' : '▼'}${Math.abs(m.c).toFixed(1)}%`;
+}
+function sparkSVG(h, w = 90, ht = 28) {
+  const ps = h.map((x) => x.p), lo = Math.min(...ps), hi = Math.max(...ps), r = hi - lo || 1;
+  const pts = ps.map((p, i) => `${(i / (ps.length - 1) * w).toFixed(1)},${(ht - 2 - (p - lo) / r * (ht - 4)).toFixed(1)}`).join(' ');
+  const up = ps[ps.length - 1] >= ps[0];
+  return `<svg class="spark" viewBox="0 0 ${w} ${ht}" width="${w}" height="${ht}"><polyline points="${pts}" fill="none" stroke="${up ? '#ff6a5a' : '#5aa8ff'}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+}
+function chartSVG(b, h, avgLot) {
+  const W = 640, H = 190, L = 46, R = 12, T = 14, B = 24;
+  const ps = h.map((x) => x.p);
+  let lo = Math.min(...ps), hi = Math.max(...ps);
+  if (avgLot) { lo = Math.min(lo, avgLot); hi = Math.max(hi, avgLot); }
+  const pad = (hi - lo) * 0.12 || hi * 0.1; lo -= pad; hi += pad;
+  const X = (i) => L + (i / (h.length - 1)) * (W - L - R), Y = (p) => T + (1 - (p - lo) / (hi - lo)) * (H - T - B);
+  const line = ps.map((p, i) => `${X(i).toFixed(1)},${Y(p).toFixed(1)}`).join(' ');
+  const up = ps[ps.length - 1] >= ps[0];
+  const col = up ? '#ff6a5a' : '#5aa8ff';
+  let g = '';
+  for (let k = 0; k <= 3; k++) { const p = lo + (hi - lo) * k / 3; g += `<line x1="${L}" x2="${W - R}" y1="${Y(p)}" y2="${Y(p)}" class="gl"/><text x="${L - 6}" y="${Y(p) + 4}" class="ax" text-anchor="end">${Math.round(p).toLocaleString()}</text>`; }
+  const step = Math.max(1, Math.round(h.length / 5));
+  for (let i = 0; i < h.length; i += step) g += `<text x="${X(i)}" y="${H - 6}" class="ax" text-anchor="middle">${mkDayLabel(h[i].d, false)}</text>`;
+  const evs = h.map((x, i) => (x.ev ? `<text x="${X(i)}" y="${Y(x.p) + (x.ev > 0 ? -8 : 16)}" text-anchor="middle" class="evm">${x.ev > 0 ? '🔥' : '🧊'}</text>` : '')).join('');
+  const iHi = ps.indexOf(Math.max(...ps)), iLo = ps.indexOf(Math.min(...ps));
+  const last = h.length - 1;
+  return `<svg class="mkChart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <defs><linearGradient id="mkFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+    ${g}
+    <polygon points="${X(0)},${H - B} ${line} ${X(last)},${H - B}" fill="url(#mkFill)"/>
+    <polyline points="${line}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linejoin="round"/>
+    ${avgLot ? `<line x1="${L}" x2="${W - R}" y1="${Y(avgLot)}" y2="${Y(avgLot)}" class="avg"/><text x="${W - R - 4}" y="${Y(avgLot) - 5}" class="avgT" text-anchor="end">내 평균 ${Math.round(avgLot).toLocaleString()}</text>` : ''}
+    ${evs}
+    <text x="${X(iHi)}" y="${Y(ps[iHi]) - 6}" class="hl" text-anchor="middle">최고 ${ps[iHi].toLocaleString()}</text>
+    <text x="${X(iLo)}" y="${Y(ps[iLo]) + 15}" class="hl" text-anchor="middle">최저 ${ps[iLo].toLocaleString()}</text>
+    <circle cx="${X(last)}" cy="${Y(ps[last])}" r="5" fill="${col}" stroke="#fff" stroke-width="2"/>
+  </svg>`;
+}
+function renderMarket() {
+  const d = mkDay(), body = $('marketBody');
+  const sel = TRADE_BAITS.find((b) => b.id === mkSel) || TRADE_BAITS[0];
+  // portfolio
+  let val = 0, cost = 0;
+  for (const b of TRADE_BAITS) { const n = mkHeld(b); if (n) { val += sellValue(b, d, n); cost += save.baitCost[b.id] || 0; } }
+  const pl = val - cost;
+  const rm = rumor(d);
+  const h = history(sel, d, mkRange);
+  const held = mkHeld(sel), lot = mkLot(sel);
+  const avgLot = held ? (save.baitCost[sel.id] || 0) / held * lot : 0;
+  const pr = priceOn(sel, d), ch = changePct(sel, d), ev = eventOn(sel, d);
+  const sv = sellValue(sel, d, held), basis = save.baitCost[sel.id] || 0;
+  body.innerHTML = `
+    <div class="mkTop">
+      <div class="mkDate">📅 ${mkDayLabel(d)} 시세 <small>매일 자정에 바뀌어요</small></div>
+      <div class="mkPf">보유 미끼 평가액 <b>💰 ${val.toLocaleString()}</b> <em class="${pl >= 0 ? 'up' : 'dn'}">${pl >= 0 ? '+' : ''}${Math.round(pl).toLocaleString()}</em><small>누적 실현 손익 ${(save.mkProfit || 0) >= 0 ? '+' : ''}${Math.round(save.mkProfit || 0).toLocaleString()}</small></div>
+    </div>
+    <div class="mkRumor">🗞️ ${rm.who}: “내일은 ${rm.b.icon} <b>${rm.b.name}</b> 값이 <b class="${rm.saysUp ? 'up' : 'dn'}">${rm.saysUp ? '오를' : '내릴'}</b> 것 같던데…” <small>(소문은 가끔 틀려요)</small></div>
+    <div class="mkMain">
+      <div class="mkSel">
+        <div class="mkSelHd"><span class="mkBig">${sel.icon}</span><div><b>${sel.name}</b><small>${sel.reusable ? '루어 1개' : `${sel.pack}개 1팩`} 기준</small></div>
+          <div class="mkPrice"><b>${pr.toLocaleString()}</b><em class="${ch >= 0 ? 'up' : 'dn'}">${ch >= 0 ? '▲' : '▼'} ${Math.abs(ch).toFixed(1)}%</em>${ev ? `<span class="mkEv ${ev > 0 ? 'up' : 'dn'}">${ev > 0 ? '🔥 품귀!' : '🧊 풍어 · 재고 넘침'}</span>` : ''}</div></div>
+        <div class="mkRange">${[7, 30, 90].map((r) => `<button data-r="${r}" class="${r === mkRange ? 'on' : ''}">${r}일</button>`).join('')}</div>
+        ${chartSVG(sel, h, avgLot)}
+        <div class="mkHold">${held ? `보유 <b>${held}${sel.reusable ? '개' : '개'}</b> (${(held / lot).toFixed(held % lot ? 1 : 0)}${sel.reusable ? '개' : '팩'}) · 평균 단가 ${Math.round(avgLot).toLocaleString()} · 지금 팔면 <b>💰 ${sv.toLocaleString()}</b> <em class="${sv - basis >= 0 ? 'up' : 'dn'}">${sv - basis >= 0 ? '+' : ''}${Math.round(sv - basis).toLocaleString()}</em>` : '보유하고 있지 않아요'}</div>
+        <div class="mkBtns">
+          <button class="mkBuy" data-n="1" ${save.coins < pr ? 'disabled' : ''}>사기 ${sel.reusable ? '1개' : '1팩'}<small>💰 ${pr.toLocaleString()}</small></button>
+          <button class="mkBuy" data-n="5" ${save.coins < pr * 5 ? 'disabled' : ''}>사기 ×5<small>💰 ${(pr * 5).toLocaleString()}</small></button>
+          <button class="mkSell" data-n="${lot}" ${held ? '' : 'disabled'}>팔기 ${sel.reusable ? '1개' : '1팩'}<small>+${sellValue(sel, d, Math.min(lot, held)).toLocaleString()}</small></button>
+          <button class="mkSell" data-n="${held}" ${held ? '' : 'disabled'}>모두 팔기<small>+${sv.toLocaleString()}</small></button>
+        </div>
+        <div class="mkNote">사는 값은 오늘 시세, 되파는 값은 시세의 ${Math.round(SELL_RATE * 100)}%예요. 쌀 때 사 두고 🔥품귀 때 팔면 이득!</div>
+      </div>
+      <div class="mkList">${TRADE_BAITS.map((b) => {
+        const c = changePct(b, d), n = mkHeld(b), e = eventOn(b, d);
+        return `<button class="mkRow ${b.id === sel.id ? 'on' : ''}" data-id="${b.id}"><span class="mkI">${b.icon}</span><span class="mkN"><b>${b.name}</b><small>${n ? `보유 ${n}개` : '&nbsp;'}${e ? (e > 0 ? ' 🔥' : ' 🧊') : ''}</small></span>${sparkSVG(history(b, d, 14))}<span class="mkP"><b>${priceOn(b, d).toLocaleString()}</b><em class="${c >= 0 ? 'up' : 'dn'}">${c >= 0 ? '▲' : '▼'}${Math.abs(c).toFixed(1)}%</em></span></button>`;
+      }).join('')}</div>
+    </div>
+    <div class="labDev"><button class="devBtn" id="mkPrev">🛠 개발용: 하루 전</button><button class="devBtn" id="mkNext">🛠 개발용: 하루 넘기기 ▶</button><button class="devBtn" id="mkToday">🛠 오늘로</button></div>`;
+  body.querySelectorAll('.mkRow').forEach((el) => el.onclick = () => { mkSel = el.dataset.id; sound.click(); renderMarket(); });
+  body.querySelectorAll('.mkRange button').forEach((el) => el.onclick = () => { mkRange = +el.dataset.r; renderMarket(); });
+  body.querySelectorAll('.mkBuy').forEach((el) => el.onclick = () => {
+    const n = +el.dataset.n;
+    if (!mkBuyLots(sel, n)) return;
+    persist(); updateHud(true); updateBaitBtn(); sound.coin(); Haptics.tick && Haptics.tick();
+    toast(`${sel.icon} ${sel.name} ${sel.reusable ? `${n}개` : `${n}팩 (${n * sel.pack}개)`} 샀어요 · 💰 -${(pr * n).toLocaleString()}`, 1.8, 'good');
+    renderMarket();
+  });
+  body.querySelectorAll('.mkSell').forEach((el) => el.onclick = () => {
+    const n = +el.dataset.n, basis0 = (save.baitCost[sel.id] || 0) * Math.min(n, mkHeld(sel)) / Math.max(1, mkHeld(sel));
+    const v = mkSellPieces(sel, n);
+    if (!v) return;
+    save.coins += v;
+    persist(); updateHud(true); updateBaitBtn(); sound.coin(); Haptics.tick && Haptics.tick();
+    const pf = v - basis0;
+    toast(`${sel.icon} ${sel.name} ${n}개 판매 · 💰 +${v.toLocaleString()}\n${pf >= 0 ? `📈 수익 +${Math.round(pf).toLocaleString()}` : `📉 손실 ${Math.round(pf).toLocaleString()}`}`, 2.2, pf >= 0 ? 'good' : 'bad');
+    renderMarket();
+  });
+  const shift = (k) => { save.dayShift = k === 0 ? 0 : (save.dayShift || 0) + k; persist(); renderMarket(); toast(`🛠 ${mkDayLabel(mkDay())} 시세`, 1.2); };
+  $('mkPrev').onclick = () => shift(-1);
+  $('mkNext').onclick = () => shift(1);
+  $('mkToday').onclick = () => shift(0);
+}
+/** a new day: tell the player the prices moved */
+function mkNewDayNotice() {
+  const d = mkDay();
+  if (save.mkSeen === d) return;
+  const first = save.mkSeen == null;
+  save.mkSeen = d; persist();
+  if (first) return;
+  const top = TRADE_BAITS.map((b) => ({ b, c: changePct(b, d), e: eventOn(b, d) })).sort((a, b) => Math.abs(b.c) - Math.abs(a.c))[0];
+  setTimeout(() => toast(`📈 오늘의 미끼 시세가 바뀌었어요\n${top.b.icon} ${top.b.name} ${top.c >= 0 ? '▲' : '▼'}${Math.abs(top.c).toFixed(1)}%${top.e ? (top.e > 0 ? ' 🔥품귀' : ' 🧊풍어') : ''} · 🛒 상점 → 📈 시세`, 3.4, 'tip'), 5200);
 }
 
 function renderLab() {
@@ -3955,8 +4120,9 @@ function renderShop() {
   }
   const hb = document.createElement('h3');
   hb.className = 'shopHead'; hb.id = 'shopBaitHead';
-  hb.textContent = '🪱 미끼';
+  hb.innerHTML = `🪱 미끼 <small style="font-weight:400;opacity:.7;font-size:12px">· 가격은 매일 바뀌어요</small> <button class="mkOpen" id="shopMk">📈 시세 · 되팔기</button>`;
   list.appendChild(hb);
+  hb.querySelector('#shopMk').onclick = () => openPanel('panelMarket');
   for (const b of BAITS) {
     const eq = save.bait === b.id;
     const left = baitLeft(b);
@@ -3968,12 +4134,12 @@ function renderShop() {
     box.className = 'btnCol';
     if (b.price && !(b.reusable && baitOwned(b))) {
       const buy = document.createElement('button');
-      buy.textContent = `💰 ${b.price.toLocaleString()}${b.reusable ? '' : ` · ${b.pack}개`}`;
-      buy.disabled = save.coins < b.price;
+      const pr = priceOn(b, mkDay()), ch = changePct(b, mkDay());
+      buy.innerHTML = `💰 ${pr.toLocaleString()}${b.reusable ? '' : ` · ${b.pack}개`}<small class="mkCh ${ch >= 0 ? 'up' : 'dn'}">${ch >= 0 ? '▲' : '▼'}${Math.abs(ch).toFixed(1)}%</small>`;
+      buy.disabled = save.coins < pr;
       buy.onclick = () => {
-        if (save.coins < b.price) return;
-        save.coins -= b.price;
-        save.baits[b.id] = (save.baits[b.id] || 0) + (b.reusable ? 1 : b.pack);
+        if (save.coins < pr) return;
+        mkBuyLots(b, 1);
         if (canSwapBait()) save.bait = b.id;
         persist(); renderShop(); updateHud(true); updateBaitBtn(); sound.coin(); Haptics.catch();
         toast(`${b.icon} ${b.name}${b.reusable ? '' : ` ${b.pack}개`}를 샀어요${save.bait === b.id ? ' · 바로 끼웠어요' : ''}`, 2, 'good');

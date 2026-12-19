@@ -840,6 +840,48 @@
   .msTip { font-size: 12px; opacity: .75; margin-top: 6px; }
   .msMini { display: block; height: 4px; border-radius: 2px; background: rgba(255,255,255,.14); margin-top: 4px; overflow: hidden; max-width: 220px; }
   .msMini i { display: block; height: 100%; background: linear-gradient(90deg, #ffc23a, #ffe58a); }
+
+  /* bait market (v6.3) — red up, blue down (Korean market colors) */
+  #panelMarket .up { color: #ff6a5a; } #panelMarket .dn { color: #5aa8ff; }
+  .mkCh { display: block; font-size: 10.5px; font-weight: 800; } .mkCh.up { color: #c01a08; } .mkCh.dn { color: #0a48b0; }
+  .mkOpen { margin-left: 8px; padding: 4px 10px; border-radius: 10px; border: 0; background: #2f8fd0; color: #fff; font-weight: 800; font-size: 12px; vertical-align: middle; cursor: pointer; }
+  .mkTop { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+  .mkDate { font-weight: 800; font-size: 15px; } .mkDate small { font-weight: 400; opacity: .65; font-size: 11px; margin-left: 4px; }
+  .mkPf { font-size: 13px; text-align: right; } .mkPf b { font-size: 15px; } .mkPf em { font-style: normal; font-weight: 800; margin-left: 4px; } .mkPf small { display: block; opacity: .65; font-size: 11px; }
+  .mkRumor { margin: 8px 0; padding: 7px 10px; border-radius: 10px; background: rgba(255,230,160,.1); border: 1px dashed rgba(255,220,140,.4); font-size: 12.5px; }
+  .mkRumor small { opacity: .6; }
+  .mkMain { display: flex; gap: 10px; align-items: flex-start; }
+  .mkSel { flex: 1.5; min-width: 0; background: rgba(0,0,0,.25); border-radius: 14px; padding: 10px; }
+  .mkSelHd { display: flex; align-items: center; gap: 8px; }
+  .mkSelHd small { display: block; opacity: .65; font-size: 11px; }
+  .mkBig { font-size: 30px; }
+  .mkPrice { margin-left: auto; text-align: right; } .mkPrice b { font-size: 22px; display: block; line-height: 1.1; } .mkPrice em { font-style: normal; font-weight: 800; font-size: 13px; }
+  .mkEv { display: block; font-size: 11px; font-weight: 800; }
+  .mkRange { display: flex; gap: 4px; margin: 6px 0 2px; }
+  .mkRange button { padding: 3px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: transparent; color: #fff; font-size: 12px; cursor: pointer; }
+  .mkRange button.on { background: rgba(255,255,255,.2); font-weight: 800; }
+  .mkChart { width: 100%; height: 150px; display: block; }
+  .mkChart .gl { stroke: rgba(255,255,255,.1); stroke-width: 1; }
+  .mkChart .ax { fill: rgba(255,255,255,.55); font-size: 11px; }
+  .mkChart .hl { fill: #fff; font-size: 11px; font-weight: 700; paint-order: stroke; stroke: rgba(0,0,0,.6); stroke-width: 3px; }
+  .mkChart .avg { stroke: #ffd24a; stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .mkChart .avgT { fill: #ffd24a; font-size: 11px; font-weight: 700; }
+  .mkChart .evm { font-size: 12px; }
+  .mkHold { font-size: 12.5px; margin-top: 4px; } .mkHold em { font-style: normal; font-weight: 800; }
+  .mkBtns { display: flex; gap: 6px; margin-top: 8px; }
+  .mkBtns button { flex: 1; padding: 7px 4px; border-radius: 10px; border: 0; color: #fff; font-weight: 800; font-family: inherit; font-size: 13px; display: flex; flex-direction: column; align-items: center; cursor: pointer; }
+  .mkBtns button small { font-size: 10.5px; font-weight: 600; opacity: .9; }
+  .mkBtns .mkBuy { background: linear-gradient(180deg, #e0503a, #a82a1c); }
+  .mkBtns .mkSell { background: linear-gradient(180deg, #3a8ae0, #1c58a8); }
+  .mkBtns button:disabled { opacity: .4; }
+  .mkNote { font-size: 11px; opacity: .6; margin-top: 6px; }
+  .mkList { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .mkRow { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 10px; border: 1px solid transparent; background: rgba(255,255,255,.06); color: #fff; font-family: inherit; text-align: left; cursor: pointer; }
+  .mkRow.on { border-color: rgba(255,210,90,.7); background: rgba(255,210,90,.12); }
+  .mkI { font-size: 20px; } .mkN { flex: 1; min-width: 0; display: flex; flex-direction: column; } .mkN b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mkN small { font-size: 10.5px; opacity: .7; }
+  .mkRow .spark { flex: none; width: 54px; height: 22px; }
+  .mkP { text-align: right; display: flex; flex-direction: column; } .mkP b { font-size: 13px; } .mkP em { font-style: normal; font-size: 11px; font-weight: 700; }
+  @media (max-width: 760px) { .mkMain { flex-direction: column; } .mkList { width: 100%; } }
 </style>
 </head>
 <body data-state="title">
@@ -944,6 +986,10 @@
   </div>
 </div>
 
+<div id="panelMarket" class="panel glass">
+  <h2>📈 미끼 시세<span class="grow"></span><button class="close">✕</button></h2>
+  <div class="body" id="marketBody"></div>
+</div>
 <div id="panelMission" class="panel glass">
   <h2>📜 뉴비 미션<span class="grow"></span><button class="close">✕</button></h2>
   <div class="body" id="missionList"></div>
