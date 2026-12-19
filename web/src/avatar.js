@@ -8,6 +8,7 @@ import * as THREE from 'three';
 const DOWN = new THREE.Vector3(0, -1, 0);
 const _v = new THREE.Vector3(), _d = new THREE.Vector3(), _p = new THREE.Vector3(), _e = new THREE.Vector3(), _f = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // ------------------------------------------------------------------ geometry helpers
 const cr = (p0, p1, p2, p3, t) => 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
@@ -437,6 +438,7 @@ export class Avatar {
     torso.add(head);
     add(head, loftY([[-0.03, 0.05, 0.05, 0.054], [0.04, 0.046, 0.045, 0.05], [0.1, 0.045, 0.04, 0.05, 0.006]], 6, 20), mat.skin);
     const face = new THREE.Group();
+    this.eyes = []; this.lids = [];
     face.position.set(0, 0.145, 0.005);
     face.scale.setScalar(1.05);
     head.add(face);
@@ -448,10 +450,15 @@ export class Avatar {
       const ez = zs + er * 0.5;
       const eye = add(face, eyeballGeometry(er), mat.eye, s * EYE_X, EYE_Y, ez);
       eye.rotation.y = s * 0.08;
+      this.eyes.push(eye);
+      const lidG = new THREE.Group();
+      lidG.position.set(s * EYE_X, EYE_Y, ez);
+      face.add(lidG);
+      this.lids.push(lidG);
       // upper and lower lids wrap the eyeball, with a dark lash line along the upper one
-      const up = add(face, new THREE.SphereGeometry(er * 1.08, 20, 8, 0, Math.PI * 2, 0, 0.82), mat.lid, s * EYE_X, EYE_Y, ez);
+      const up = add(lidG, new THREE.SphereGeometry(er * 1.08, 20, 8, 0, Math.PI * 2, 0, 0.82), mat.lid);
       up.rotation.x = -0.5;
-      const lash = add(face, new THREE.TorusGeometry(er * 1.08 * Math.sin(0.82), 0.0009, 4, 24, Math.PI), mat.lash, s * EYE_X, EYE_Y, ez);
+      const lash = add(lidG, new THREE.TorusGeometry(er * 1.08 * Math.sin(0.82), 0.0009, 4, 24, Math.PI), mat.lash);
       lash.position.add(new THREE.Vector3(0, Math.cos(0.82) * er * 1.08, 0).applyEuler(new THREE.Euler(-0.5, 0, 0)));
       lash.rotation.set(Math.PI / 2 - 0.5, 0, Math.PI);
       const lo = add(face, new THREE.SphereGeometry(er * 1.05, 20, 6, 0, Math.PI * 2, 0, 0.6), mat.lid, s * EYE_X, EYE_Y, ez);
@@ -537,6 +544,10 @@ export class Avatar {
     this.t = 0;
     this.bodyYaw = null;   // smoothed heading of the body
     this.turnPh = 0;       // little steps while turning on the spot
+    // idle life: where the eyes wander, blinking, a resting weight shift
+    this.gaze = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, next: 1.5 };
+    this.blink = { t: 2.5, ph: 0 };
+    this.wrist = [0, 0];
     this.root.visible = true;
     this.setReflect(false);
     scene.add(this.root);
@@ -653,8 +664,36 @@ export class Avatar {
     // the head stays level and looks where the player looks, undoing the chest's twist and sway
     const steady = -(this.torso.rotation.y + this.pelvis.rotation.y);
     const nod = o.seated ? 0 : Math.sin(ph * 2) * 0.02 * a;
-    this.head.rotation.set(Math.max(-0.9, Math.min(0.7, (o.headPitch || 0) - this.torso.rotation.x * 0.8 + nod)),
-      Math.max(-1.2, Math.min(1.2, (o.headYaw || 0) + steady + (o.yaw - yaw))), -this.torso.rotation.z - this.pelvis.rotation.z, 'YXZ');
+    // when nobody steers the head (seen from outside) the angler glances about by themself: a look out
+    // to sea, down at the deck, back ahead; while walking mostly ahead along the way
+    const G = this.gaze;
+    if (o.freeHead) {
+      G.next -= dt;
+      if (G.next <= 0) {
+        const walkingNow = a > 0.3;
+        const r1 = Math.random(), r2 = Math.random();
+        if (walkingNow) { G.tYaw = (r1 - 0.5) * 0.5; G.tPitch = -0.12 + (r2 - 0.5) * 0.15; G.next = 1.5 + Math.random() * 2; }
+        else if (r1 < 0.35) { G.tYaw = 0; G.tPitch = -0.05; G.next = 1.5 + Math.random() * 2.5; }
+        else { G.tYaw = (r2 - 0.5) * 1.6; G.tPitch = -0.25 + Math.random() * 0.35; G.next = 1.2 + Math.random() * 3; }
+      }
+    } else { G.tYaw = 0; G.tPitch = 0; }
+    // the eyes jump first, the head follows smoothly
+    G.yaw += (G.tYaw - G.yaw) * Math.min(1, dt * 3);
+    G.pitch += (G.tPitch - G.pitch) * Math.min(1, dt * 3);
+    const hYaw = wrap(o.headYaw || 0) + steady + wrap(o.yaw - yaw) + G.yaw;
+    this.head.rotation.set(Math.max(-0.9, Math.min(0.7, (o.headPitch || 0) + G.pitch - this.torso.rotation.x * 0.8 + nod)),
+      Math.max(-1.2, Math.min(1.2, hYaw)), -this.torso.rotation.z - this.pelvis.rotation.z + Math.sin(this.t * 0.37) * 0.03 * (1 - a), 'YXZ');
+    for (const e of this.eyes) { e.rotation.y = (e.position.x > 0 ? 0.08 : -0.08) + (G.tYaw - G.yaw) * 0.6; e.rotation.x = -(G.tPitch - G.pitch) * 0.5; }
+    // blink every few seconds (sometimes twice), and when the gaze jumps far
+    const B = this.blink;
+    B.t -= dt;
+    if (B.t <= 0 && B.ph <= 0) { B.ph = 1; B.t = 2 + Math.random() * 4; if (Math.random() < 0.15) B.t = 0.35; }
+    if (B.ph > 0) B.ph = Math.max(0, B.ph - dt * 7);
+    const shut = B.ph > 0 ? Math.sin(B.ph * Math.PI) : 0;
+    for (const l of this.lids) l.rotation.x = -shut * 0.95;
+    // breathing lifts the shoulders a little
+    const br = Math.sin(this.t * 1.7);
+    for (const A of this.arms) A.shoulder.position.y = 0.49 + br * 0.004 * (1 - a) + (o.seated ? 0 : Math.abs(Math.sin(ph)) * 0.006 * a);
 
     // hands on the rod or the wheel when there is one; otherwise both arms hang relaxed and swing
     // against the legs on their side, elbows bending more on the forward swing and when jogging
@@ -666,13 +705,17 @@ export class Avatar {
     this.curlHand(left, o.grip2 ? 1.35 : 0.35 + run * 0.6, dt);
     const legs = this.legs;
     for (const A of [left, right]) {
-      if ((A === right && o.grip) || (A === left && o.grip2)) continue;
+      if ((A === right && o.grip) || (A === left && o.grip2)) { A.hand.rotation.set(0, 0, 0); continue; }
       const leg = legs.find((L) => L.s === A.s);
       const p = ph + (legs.indexOf(leg) ? Math.PI : 0);
       const fwd = -Math.sin(p) * (0.38 + run * 0.25) * a; // opposite to the leg on the same side
       const idleSway = Math.sin(this.t * 1.7 + A.s) * 0.02 * (1 - a);
-      A.upper.quaternion.setFromEuler(new THREE.Euler(fwd + 0.04 + idleSway, 0, A.s * (0.09 + 0.04 * a)));
-      A.fore.quaternion.setFromEuler(new THREE.Euler(0.18 + Math.max(0, fwd) * 0.7 + run * 1.0 + 0.08 * a, 0, 0));
+      A.upper.quaternion.setFromEuler(new THREE.Euler(fwd + 0.06 + idleSway, A.s * -0.12, A.s * (0.1 + 0.04 * a)));
+      A.fore.quaternion.setFromEuler(new THREE.Euler(0.22 + Math.max(0, fwd) * 0.7 + run * 1.0 + 0.08 * a, A.s * 0.25, 0));
+      // the hand trails the swing of the forearm
+      const wi = A.s < 0 ? 0 : 1;
+      this.wrist[wi] += (-fwd * 0.35 - this.wrist[wi]) * Math.min(1, dt * 6);
+      A.hand.rotation.set(this.wrist[wi], 0, -A.s * 0.08);
     }
   }
 }

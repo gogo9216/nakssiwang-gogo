@@ -396,6 +396,21 @@ function restoreYacht() {
   if (p && Number.isFinite(p.x) && Number.isFinite(p.z)) { ys.yachtCenter.x = p.x; ys.yachtCenter.z = p.z; ys.yaw = p.yaw || ys.yaw; }
 }
 const _hv = new THREE.Vector3();
+const _dk = new THREE.Vector3();
+/** how far the deck under (x, z) is lifted right now by the yacht's heave, pitch and roll */
+function yachtDeckLift(x, z) {
+  const ys = world.yachtSpot;
+  const [lx, lz] = yachtLocal(x, z);
+  const f = yachtFloor(lx, lz) ?? YACHT_DECK;
+  ys.prop.updateMatrixWorld();
+  return ys.prop.localToWorld(_dk.set(lx, f, lz)).y - f;
+}
+/** on the yacht the angler rides the deck where they stand: at the bow and stern it rises and falls
+ *  far more than at the middle as the hull pitches, so their feet stay on the planks */
+function shipBob(bob) {
+  if (!onYacht() || !world.yachtSpot || !world.yachtSpot.prop || G.state === 'drive') return bob;
+  return { y: yachtDeckLift(CAMERA_POS.x, CAMERA_POS.z), roll: bob.roll, pitch: bob.pitch };
+}
 function helmPoint(a) { return world.yachtSpot.prop.localToWorld(_hv.set(a[0], a[1], a[2])).clone(); }
 function startDrive() {
   if (!atHelm()) return;
@@ -608,7 +623,7 @@ function updateTapMark(dt) {
   if (!tapMark.visible) return;
   m.t += dt;
   const [x, z] = yachtWorld(m.lx, m.lz);
-  tapMark.position.set(x, m.y + 0.035 + world.spotBob(SPOT).y, z);
+  tapMark.position.set(x, m.y + 0.035 + yachtDeckLift(x, z), z);
   tapMark.scale.setScalar(1 + 0.18 * Math.sin(m.t * 6) * (walk.path ? 1 : 0) + (1 - walk.markA) * 0.6);
   tapMark.userData.mat.opacity = 0.85 * walk.markA;
 }
@@ -879,7 +894,7 @@ function updateCamera(dt, t) {
   cam.shake = Math.max(0, cam.shake - dt * 2);
   const sx = Math.sin(t * 0.6) * 0.008 + (Math.random() - 0.5) * cam.shake * 0.02;
   const sy = Math.sin(t * 0.83) * 0.01 + (Math.random() - 0.5) * cam.shake * 0.02;
-  const bob = world.spotBob(SPOT);
+  const bob = shipBob(world.spotBob(SPOT));
   // peering down at the water the angler leans forward over it, the eye moving out and down a little
   const lean = tpView() ? 0 : clamp(-(cam.pitch + look.pitch) - 0.45, 0, 0.7);
   const lyaw = SPOT.yaw + cam.yaw + look.yaw;
@@ -2015,7 +2030,7 @@ function updateRodAndLine(dt) {
 const _eulA = new THREE.Euler(0, 0, 0, 'YXZ');
 function updateAvatar(dt, rodDir, rodVisible) {
   const seated = SPOT.def.kind === 'boat';
-  const bob = world.spotBob(SPOT);
+  const bob = shipBob(world.spotBob(SPOT));
   _eulA.setFromQuaternion(baseQuat);
   if (G.state === 'drive' && world.yachtSpot) {
     const ys = world.yachtSpot;
@@ -2029,7 +2044,7 @@ function updateAvatar(dt, rodDir, rodVisible) {
   avatar.update(dt, {
     eye: tp.blend > 0 ? tp.head : camera.position,
     yaw: G.state === 'walk' && walk.face !== null ? walk.face : _eulA.y,
-    headYaw: G.state === 'walk' && walk.face !== null ? 0 : camera.rotation.y - _eulA.y,
+    headYaw: tp.blend > 0.5 ? 0 : wrapA(camera.rotation.y - _eulA.y),
     headPitch: tp.blend > 0.5 ? 0 : camera.rotation.x + (G.lean || 0) * 1.0,
     lean: G.lean || 0,
     eyeH: seated ? 1.05 : EYE,
@@ -2037,6 +2052,7 @@ function updateAvatar(dt, rodDir, rodVisible) {
     walkPhase: walk.phase,
     walking: G.state === 'walk' ? walk.speed / 1.6 : 0,
     smoothTurn: tp.blend > 0.5, // seen from behind, the body turns like a person instead of snapping
+    freeHead: tp.blend > 0.5,   // seen from outside: the angler looks about by themself
     roll: bob.roll * 0.6, pitch: bob.pitch * 0.6,
     grip: rodVisible ? V3().copy(rodState.base).addScaledVector(rodDir, 0.1) : null,
     grip2: rodVisible && G.state !== 'walk' ? V3().copy(rodState.base).addScaledVector(rodDir, 0.42) : null,
@@ -5194,7 +5210,7 @@ window.__debug = {
   look,
   moveSpot: (id) => moveSpot(id),
   get spot() { return SPOT; },
-  walk, startWalk, stopWalk, walkGround,
+  walk, startWalk, stopWalk, walkGround, avatar,
   teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
   avatar, renderer, scene, camera, sound, sim,
   colliders: () => [...world.colGrid.values()].flat(),
