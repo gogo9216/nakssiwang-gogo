@@ -297,6 +297,61 @@ function syncYacht() {
   document.body.classList.toggle('onYacht', onYacht());
   $('btnWalk').textContent = onYacht() ? '🚶 요트 둘러보기' : '🚶 걷기';
 }
+// ----------------------------------------------------------- the yacht's bed: lie down and sleep
+const RESTED_MS = 15 * 60 * 1000;
+const RESTED_XP = 1.3;
+const rested = () => save.rested > Date.now();
+const bed = { from: null, sleeping: false };
+/** standing in the bedroom, close enough to the bed to lie down */
+function nearBed() {
+  if (!onYacht() || !world.yachtSpot) return false;
+  const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
+  return lz > -4.2 && lz < -0.75 && Math.abs(lx) < 1.6;
+}
+function lieDown() {
+  if (G.state !== 'walk' || !nearBed()) return;
+  foldLook();
+  bed.from = { x: CAMERA_POS.x, z: CAMERA_POS.z, yaw: SPOT.yaw, ground: SPOT.ground };
+  for (const k in walk.keys) walk.keys[k] = 0;
+  walk.speed = 0;
+  // head on the pillows, propped up a little, looking down the bed toward the salon door
+  const [x, z] = yachtWorld(0.32, -3.45);
+  CAMERA_POS.set(x, YACHT_DECK + 0.86, z);
+  SPOT.yaw = world.yachtSpot.yaw;
+  look.tYaw = look.yaw = 0; look.tPitch = look.pitch = 0;
+  setState('bed');
+  sound.plop(0.4);
+  Haptics.pattern([[18, 60]]);
+}
+function getUp() {
+  if (G.state !== 'bed' || bed.sleeping) return;
+  const f = bed.from;
+  if (f) { CAMERA_POS.set(f.x, f.ground + EYE, f.z); SPOT.yaw = f.yaw; SPOT.ground = f.ground; }
+  look.tYaw = look.yaw = 0; look.tPitch = look.pitch = 0;
+  setState('walk');
+  Haptics.tick();
+}
+function sleepNow() {
+  if (G.state !== 'bed' || bed.sleeping) return;
+  bed.sleeping = true;
+  document.body.classList.add('cine', 'sleeping');
+  $('sleepFx').classList.add('show');
+  Haptics.pattern([[20, 300], [20, 0]]);
+  const manual = !useRealTime();
+  setTimeout(() => {
+    // the dev build with manual time wakes up the next morning; real time cannot be skipped
+    if (manual) { save.hour = 7; world.setHour(7); }
+    save.rested = Date.now() + RESTED_MS;
+    persist();
+  }, 2600);
+  setTimeout(() => {
+    $('sleepFx').classList.remove('show');
+    document.body.classList.remove('cine', 'sleeping');
+    bed.sleeping = false;
+    Haptics.pattern([[30, 120], [30, 0]]);
+    toast(`☀️ 개운하게 일어났어요! ${RESTED_MS / 60000}분 동안 낚은 물고기 경험치 ×${RESTED_XP}`, 3.2, 'good');
+  }, 5200);
+}
 function applySpot(id) {
   if (id === 'yacht' && !(ownsYacht() && world.yachtSpot)) id = 'pier';
   const wp = save.walkPos && save.walkPos[save.loc];
@@ -479,6 +534,7 @@ function updateWalk(dt) {
   CAMERA_POS.y = SPOT.ground + EYE + Math.abs(Math.sin(walk.phase)) * bobAmp - bobAmp * 0.5;
   SPOT.pos.copy(CAMERA_POS);
   SPOT.base.set(CAMERA_POS.x, SPOT.ground, CAMERA_POS.z);
+  document.body.classList.toggle('nearBed', nearBed());
   walk.defT -= dt;
   if (walk.defT <= 0 && !onYacht()) {
     walk.defT = 0.3;
@@ -527,7 +583,7 @@ applySettings();
 const cam = { yaw: 0, pitch: -0.1, tYaw: 0, tPitch: -0.1, shake: 0 };
 // free look: the player can drag the screen to look around the scenery while nothing urgent happens
 const look = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, drag: null, lastTap: 0 };
-const LOOK_FREE = new Set(['ready', 'walk', 'waiting', 'approach', 'retrieve']);
+const LOOK_FREE = new Set(['ready', 'walk', 'bed', 'waiting', 'approach', 'retrieve']);
 const baseQuat = new THREE.Quaternion();
 const _eul = new THREE.Euler(0, 0, 0, 'YXZ');
 function updateCamera(dt, t) {
@@ -938,12 +994,12 @@ function startLanding() {
   if (save.catchLog.length > BUCKET_MAX) save.catchLog.splice(0, save.catchLog.length - BUCKET_MAX);
   if (!inHidden()) spotHeatNow().pressure += 1;
   if (inHidden() && save.hidden) save.hidden.caught = (save.hidden.caught || 0) + 1;
-  const xp = catchXP(sp, rec, isNew);
+  const xp = Math.round(catchXP(sp, rec, isNew) * (rested() ? RESTED_XP : 1));
   const lvBefore = save.char.level;
   const ups = addXP(save.char, xp);
   persist();
   missionEv('catch', sp);
-  G.catchInfo = { sp, rec, value: ap.value, isNew, isRecord, xp, ups, lvBefore };
+  G.catchInfo = { sp, rec, value: ap.value, isNew, isRecord, xp, ups, lvBefore, rested: rested() };
 
   const start = f.group.position.clone();
   const startQ = f.group.quaternion.clone();
@@ -1061,7 +1117,7 @@ function showCard() {
   const ti = tankWithRoom();
   const full = ti < 0;
   const nextPrice = TANK_PRICES[save.tanks.length];
-  $('card').innerHTML = tooltipHTML(c.rec, c.sp, { badge, img: thumbOf(c.sp) }) + `<div class="xpStrip">✨ 경험치 <b>+${c.xp}</b>${c.ups ? ` · <em>레벨 업! Lv.${save.char.level}</em>` : ` · Lv.${save.char.level} (${Math.round((save.char.xp / xpToNext(save.char.level)) * 100)}%)`}</div>` + `<div class="d4btns">
+  $('card').innerHTML = tooltipHTML(c.rec, c.sp, { badge, img: thumbOf(c.sp) }) + `<div class="xpStrip">✨ 경험치 <b>+${c.xp}</b>${c.rested ? ' 😴×' + RESTED_XP : ''}${c.ups ? ` · <em>레벨 업! Lv.${save.char.level}</em>` : ` · Lv.${save.char.level} (${Math.round((save.char.xp / xpToNext(save.char.level)) * 100)}%)`}</div>` + `<div class="d4btns">
       <button id="cardSell" class="d4btn gold">판매 <b>+${c.value.toLocaleString()}</b></button>
       <button id="cardKeep" class="d4btn" ${full && !(nextPrice && save.coins >= nextPrice) ? 'disabled' : ''}>${full ? (nextPrice ? `🐠 어항 가득 · 새 어항 사서 넣기 <small>💰 ${nextPrice.toLocaleString()}</small>` : '🐠 어항이 모두 가득 찼어요') : `🐠 어항${save.tanks.length > 1 ? ' ' + (ti + 1) : ''}에 넣기 <small>${save.tanks[ti].length}/${TANK_CAP}</small>`}</button>
           ${cookMethods(c.sp).length ? '<button id="cardCook" class="d4btn cook">🍳 요리</button>' : ''}
@@ -1158,12 +1214,20 @@ function update(dt) {
       break;
     }
 
+    case 'bed': {
+      cam.tYaw = 0;
+      cam.tPitch = 0.12;
+      if (!bed.sleeping) prompt(`🛏️ 침대에 누웠어요 · 드래그로 둘러보기<br><small><b>😴 잠자기</b>로 푹 자고 나면 ${RESTED_MS / 60000}분 동안 경험치 ×${RESTED_XP}${rested() ? ' · 지금 개운한 상태예요' : ''} · <b>🚶 일어나기</b>로 다시 걸어요</small>`);
+      break;
+    }
+
     case 'walk': {
       cam.tYaw = 0;
       cam.tPitch = -0.06;
       G.rodElevT = 0.55;
       updateWalk(dt);
-      if (onYacht()) prompt(`🛥️ <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>뒤쪽 유리문으로 선실·침실 · 옆 통로로 뱃머리 선베드 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
+      if (nearBed()) prompt(`🛏️ 침대 옆이에요 · <b>🛏️ 침대에 눕기</b>를 눌러 누워 보세요<br><small>누워서 <b>😴 잠자기</b>를 하면 개운해져서 한동안 경험치가 더 올라요</small>`);
+      else if (onYacht()) prompt(`🛥️ <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>뒤쪽 유리문으로 선실·침실 · 옆 통로로 뱃머리 선베드 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
       else prompt(`🚶 <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>계속 누르면 뛰어요 · 물가에서 발밑을 내려다보면 물에 비친 내 모습 · 마음에 드는 곳에서 <b>여기서 낚시</b></small>`);
       break;
     }
@@ -1639,7 +1703,7 @@ function updateRodAndLine(dt) {
     ['ready', 'walk', 'charging', 'casting', 'retrieve'].includes(st) && bobber.group.visible && !(st === 'casting' && G.bobberPos.y < 0.05));
 
   const bendTarget = end;
-  const stowed = st === 'walk' && onYacht(); // the rod stays in the holder while touring the yacht
+  const stowed = (st === 'walk' && onYacht()) || st === 'bed'; // the rod stays in the holder while touring the yacht
   if (stowed) { bobber.group.visible = false; baitRig.update(G.bobberPos, 0, false); }
   const rodVisible = st !== 'showcase' && !stowed;
   rod.blank.visible = rod.handle.visible = rod.reel.visible = rodVisible;
@@ -1668,6 +1732,7 @@ function updateAvatar(dt, rodDir, rodVisible) {
     grip: rodVisible ? V3().copy(rodState.base).addScaledVector(rodDir, 0.1) : null,
     grip2: rodVisible && G.state !== 'walk' ? V3().copy(rodState.base).addScaledVector(rodDir, 0.42) : null,
   });
+  if (G.state === 'bed') avatar.root.visible = false; // lying in bed: no standing body under the eye
   world.followShadow(camera.position.x + Math.sin(-_eulA.y) * 12, camera.position.z - Math.cos(_eulA.y) * 12);
 }
 
@@ -1707,6 +1772,7 @@ function updateActionButton() {
   let label = '';
   if (st === 'ready') label = '던지기';
   else if (st === 'walk') { label = '여기서<br>낚시'; b.className = 'walk'; }
+  else if (st === 'bed') { label = '😴<br>잠자기'; b.className = 'walk'; }
   else if (st === 'charging') label = '놓기!';
   else if (st === 'waiting' || st === 'approach' || st === 'nibble') label = '회수';
   else if (st === 'bite' || st === 'snag') { label = '챔질!'; b.className = 'hot'; }
@@ -1723,6 +1789,7 @@ actionBtn.addEventListener('pointerdown', (e) => {
   const st = G.state;
   if (st === 'ready') startCharging();
   else if (st === 'walk') stopWalk();
+  else if (st === 'bed') sleepNow();
   else if (st === 'waiting' || st === 'approach' || st === 'nibble') {
     if (st !== 'waiting') { fail('물고기가 놀라 도망갔다'); return; }
     startRetrieve();
@@ -1752,6 +1819,7 @@ window.addEventListener('keyup', (e) => {
   if (k) walk.keys[k] = 0;
 });
 $('btnWalk').addEventListener('click', () => startWalk());
+$('btnBed').addEventListener('click', () => { if (G.state === 'bed') getUp(); else lieDown(); });
 for (const b of document.querySelectorAll('#walkPad [data-k]')) {
   const k = b.dataset.k;
   const on = (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); walk.keys[k] = 1; b.classList.add('on'); Haptics.tick(); };
@@ -4802,7 +4870,7 @@ requestAnimationFrame(frame);
 let pickSpeciesOverride = null;
 window.__debug = {
   toast,
-  yacht: () => buyYacht(true), goYacht: () => goYacht(),
+  yacht: () => buyYacht(true), goYacht: () => goYacht(), lieDown: () => lieDown(), getUp: () => getUp(), sleepNow: () => sleepNow(), bed,
   yachtLocal: (x, z) => yachtLocal(x, z), yachtWorld: (x, z) => yachtWorld(x, z), CAMERA_POS,
   setWeather: (id) => { save.wxForce = id || null; refreshWeather(false); }, wx: () => G.wx,
   missionEv: (e, d) => missionEv(e, d),
