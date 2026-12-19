@@ -18,6 +18,10 @@ export const LEGENDS = [
     story: '빌딩 숲 아래 되살아난 물길, 달 밝은 밤이면 은빛 왕피라미가 징검다리 사이를 스친다.' },
   { id: 'yangjae', name: '서울 양재천', lat: 37.4805, lon: 127.048, r: 3, fish: 'yj_catfish', loc: 'lake',
     story: '버드나무 늘어진 둔치 아래, 수십 년 묵은 대왕메기가 산다는 소문이 돈다.' },
+  { id: 'busan', name: '부산 바다 (해운대·광안리·오륙도)', lat: 35.135, lon: 129.105, r: 9, fish: 'bs_bream', loc: 'sea',
+    story: '오륙도 물살 아래 용궁 문지기라 불리는 금빛 참돔이 산다. 광안대교 불빛이 켜지면 수면 가까이 오른다.' },
+  { id: 'daegu', name: '대구 수성못·신천', lat: 35.845, lon: 128.605, r: 6, fish: 'dg_snakehead', loc: 'lake',
+    story: '한여름 분지의 열기에도 수성못 깊은 곳은 서늘하다. 그 어둠 속에 흑룡이라 불리는 가물치가 산다.' },
 ];
 export const LEGEND_FISH = new Set(LEGENDS.map((l) => l.fish));
 

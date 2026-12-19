@@ -326,6 +326,31 @@ export const SPECIES = [
     barbels: { n: 4, len: 0.34 },
     swimEel: 0.35,
   },
+  // ------------------------------------------------ 부산 · 대구 전설 (GPS)
+  {
+    id: 'bs_bream', locs: ['sea'], name: '오륙도 용왕참돔', en: 'Oryukdo dragon-king seabream', rarity: 5,
+    aspect: '용궁의 문지기: 비늘마다 금박을 두른 듯 빛나며, 그물도 바늘도 수없이 끊어냈다.',
+    len: [70, 120], k: 0.02, power: 2.0, speed: 1.6, stamina: 2.1, wary: 0.55,
+    hours: [[0, 24]], zone: 'far', minRod: 2, price: 30, jump: 0.15,
+    desc: '부산 오륙도 거센 물살 속에서만 목격된다는 거대한 참돔. 이마에 혹이 솟고 온몸이 붉은 금빛이다.',
+    shape: { h: 0.42, w: 0.15, a: 0.88, b: 0.55, ped: 0.2, tf: 0.18, asym: 0.12, tail: 'fork' },
+    colors: { back: '#b8303a', side: '#f0a060', belly: '#fff0d8', fin: '#f0b040' },
+    pattern: { type: 'spots', color: '#7ad8ff', density: 0.45 },
+    fins: { dorsal: [[0.25, 0.75, 0.15, 0.01, 0.6]], anal: [[0.62, 0.8, 0.11, 0.02, 0.5]] },
+    metallic: true,
+  },
+  {
+    id: 'dg_snakehead', locs: ['lake'], name: '수성못 흑룡가물치', en: 'Suseong black-dragon snakehead', rarity: 4,
+    aspect: '분지의 흑룡: 물풀 사이에서 번개처럼 솟구쳐 물새도 한입에 삼킨다는 소문이 있다.',
+    len: [80, 130], k: 0.010, power: 1.9, speed: 1.5, stamina: 1.9, wary: 0.35,
+    hours: [[0, 24]], zone: 'near', minRod: 2, price: 30, jump: 0.3,
+    desc: '대구 수성못과 신천에 산다는 칠흑 같은 가물치. 몸의 얼룩이 용의 비늘처럼 겹겹이 이어진다.',
+    shape: { h: 0.17, w: 0.13, a: 0.6, b: 0.45, ped: 0.3, tf: 0.13, asym: 0.0, tail: 'round' },
+    colors: { back: '#12140e', side: '#3a3c2c', belly: '#c8c0a0', fin: '#1a1c14' },
+    pattern: { type: 'blotch', color: '#000000', alpha: 0.85 },
+    fins: { dorsal: [[0.28, 0.98, 0.08, 0.0, 1.0]], anal: [[0.5, 0.98, 0.07, 0.0, 1.0]] },
+    swimEel: 0.4,
+  },
   // ======================================================== v1.9 추가 어종 (52종)
   // ---------------------------------------------------------------- 호수
   {

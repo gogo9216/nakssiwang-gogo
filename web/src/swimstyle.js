@@ -29,9 +29,9 @@ export const STYLES = {
 const BY_ID = {
   cruiser: ['tuna', 'yellowtail', 'spanish_mackerel', 'mackerel', 'horse_mackerel', 'salmon', 'seabass', 'mullet', 'culter', 'skygazer', 'sweetfish', 'lake_trout', 'trout', 'masu', 'brown_trout', 'char_dolly', 'char', 'whitefish', 'grayling', 'lenok', 'taimen', 'sturgeon', 'redfin', 'sp_unicorn'],
   darter: ['pale_chub', 'cg_chub', 'dark_chub', 'kumgang', 'amur_minnow', 'minnow', 'shiri', 'bitterling', 'moroko', 'halfbeak', 'stickleback', 'smelt', 'h_rainbow', 'barbel_chub'],
-  hover: ['crucian', 'gengoro', 'bluegill', 'filefish', 'blackbream', 'redbream', 'opaleye', 'beakfish', 'croaker', 'h_goldcarp'],
+  hover: ['crucian', 'gengoro', 'bluegill', 'filefish', 'blackbream', 'redbream', 'bs_bream', 'opaleye', 'beakfish', 'croaker', 'h_goldcarp'],
   grazer: ['carp', 'koi', 'mirror_carp', 'grass_carp', 'silver_carp', 'steed', 'h_vortexkoi'],
-  lurker: ['bass', 'mandarin', 'gold_mandarin', 'aucha', 'snakehead', 'pike', 'grouper', 'rockfish', 'darkbanded_rf', 'greenling', 'perch'],
+  lurker: ['bass', 'mandarin', 'gold_mandarin', 'aucha', 'snakehead', 'dg_snakehead', 'pike', 'grouper', 'rockfish', 'darkbanded_rf', 'greenling', 'perch'],
   bottom: ['catfish', 'yj_catfish', 'bagrid', 'torrent_cat', 'freckled_cat', 'burbot'],
   hopper: ['gudgeon', 'stone_gudgeon', 'sleeper', 'sculpin', 'goby', 'ice_goby'],
   flat: ['flounder', 'stone_flounder'],

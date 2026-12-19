@@ -41,7 +41,7 @@ const NOT_FOOD = {
   koi: '관상용 비단잉어', lenok: '천연기념물 보호종', gold_mandarin: '천연기념물 보호종', bitterling: '작은 보호 어종',
   shiri: '한국 고유종 · 놓아주기', torrent_cat: '한국 고유종 · 독가시', freckled_cat: '한국 고유종 · 독가시',
   sculpin: '멸종위기 보호종', kumgang: '멸종위기 보호종', stickleback: '보호 어종', taimen: '멸종위기 보호종',
-  cg_chub: '전설 물고기', yj_catfish: '전설 물고기',
+  cg_chub: '전설 물고기', yj_catfish: '전설 물고기', bs_bream: '전설 물고기', dg_snakehead: '전설 물고기',
 };
 
 /** cooking methods for a species ([] = not food) */

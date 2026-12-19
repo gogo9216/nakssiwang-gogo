@@ -3,7 +3,7 @@
 
 const HERB = new Set(['crucian', 'carp', 'gengoro', 'mirror_carp', 'grass_carp', 'koi', 'silver_carp', 'steed', 'bitterling', 'moroko', 'gudgeon', 'stone_gudgeon']);
 const INSECT = new Set(['masu', 'trout', 'lenok', 'char', 'brown_trout', 'char_dolly', 'grayling', 'taimen', 'lake_trout', 'whitefish', 'sweetfish', 'kumgang', 'shiri', 'dark_chub', 'pale_chub', 'minnow', 'amur_minnow', 'cg_chub', 'skygazer', 'bluegill', 'stickleback']);
-const PRED = new Set(['pike', 'catfish', 'snakehead', 'eel', 'salmon', 'trout', 'masu', 'lenok', 'char', 'taimen', 'lake_trout', 'brown_trout', 'tuna', 'yellowtail', 'spanish_mackerel', 'cutlass', 'culter', 'skygazer', 'burbot', 'yj_catfish', 'bass', 'mandarin', 'gold_mandarin', 'seabass', 'grouper', 'croaker', 'char_dolly', 'perch', 'rockfish', 'darkbanded_rf', 'aucha', 'snakehead', 'swamp_eel', 'sturgeon', 'flounder', 'bagrid']);
+const PRED = new Set(['pike', 'catfish', 'snakehead', 'eel', 'salmon', 'trout', 'masu', 'lenok', 'char', 'taimen', 'lake_trout', 'brown_trout', 'tuna', 'yellowtail', 'spanish_mackerel', 'cutlass', 'culter', 'skygazer', 'burbot', 'yj_catfish', 'dg_snakehead', 'bs_bream', 'bass', 'mandarin', 'gold_mandarin', 'seabass', 'grouper', 'croaker', 'char_dolly', 'perch', 'rockfish', 'darkbanded_rf', 'aucha', 'snakehead', 'swamp_eel', 'sturgeon', 'flounder', 'bagrid']);
 const BOTTOM = new Set(['catfish', 'yj_catfish', 'eel', 'swamp_eel', 'bagrid', 'burbot', 'sturgeon', 'loach', 'torrent_cat', 'freckled_cat', 'lamprey']);
 
 const isSea = (sp) => sp.locs.includes('sea');
