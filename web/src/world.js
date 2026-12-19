@@ -1091,6 +1091,7 @@ export class World {
     bucket.position.set(0.85, deckY + 0.03, -5.6);
     bucket.rotation.y = -0.6;
     group.add(bucket);
+    this.bucket = bucket;
 
     // lantern post
     const lpost = new THREE.Mesh(tintGeo(atlasUV(new THREE.CylinderGeometry(0.045, 0.055, 1.6, 8), r, 'v', 0.3), new THREE.Color(0.42, 0.33, 0.25)), darkWood);
@@ -1255,6 +1256,7 @@ export class World {
     bucket.position.set(0.75, deckY, -5.9);
     bucket.rotation.y = 1.1;
     this.scene.add(bucket);
+    this.bucket = bucket;
   }
 
   buildTetrapods() {

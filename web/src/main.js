@@ -69,6 +69,7 @@ if (Array.isArray(save.decorOn)) { if (!save.tankDecor || !save.tankDecor.some((
 if (!Array.isArray(save.tankDecor)) save.tankDecor = [[]];
 while (save.tankDecor.length < save.tanks.length) save.tankDecor.push([]);
 // save.decorOn: decorations of the tank on show (not stored, tankDecor is)
+if (!Array.isArray(save.catchLog)) save.catchLog = []; // every catch, newest last (shown in the bucket)
 if (!Array.isArray(save.tankPlantsOff)) save.tankPlantsOff = [];
 if (!Array.isArray(save.plantsOwned)) save.plantsOwned = [];
 while (save.tankPlantsOff.length < save.tanks.length) save.tankPlantsOff.push([]);
@@ -783,6 +784,8 @@ function startLanding() {
     best: !prev || isRecord || !prev.best ? rec : prev.best,
   };
   save.total++;
+  save.catchLog.push({ ...rec, fate: 'new' });
+  if (save.catchLog.length > BUCKET_MAX) save.catchLog.splice(0, save.catchLog.length - BUCKET_MAX);
   if (!inHidden()) spotHeatNow().pressure += 1;
   if (inHidden() && save.hidden) save.hidden.caught = (save.hidden.caught || 0) + 1;
   const xp = catchXP(sp, rec, isNew);
@@ -911,7 +914,9 @@ function showCard() {
       <button id="cardSell" class="d4btn gold">판매 <b>+${c.value.toLocaleString()}</b></button>
       <button id="cardKeep" class="d4btn" ${full && !(nextPrice && save.coins >= nextPrice) ? 'disabled' : ''}>${full ? (nextPrice ? `🐠 어항 가득 · 새 어항 사서 넣기 <small>💰 ${nextPrice.toLocaleString()}</small>` : '🐠 어항이 모두 가득 찼어요') : `🐠 어항${save.tanks.length > 1 ? ' ' + (ti + 1) : ''}에 넣기 <small>${save.tanks[ti].length}/${TANK_CAP}</small>`}</button>
     </div>`;
+  const logged = save.catchLog.findLast((e) => e.t === c.rec.t && e.id === c.rec.id);
   $('cardSell').onclick = () => {
+    if (logged) { logged.fate = 'sold'; logged.value = c.value; }
     save.coins += c.value;
     persist();
     sound.coin();
@@ -923,6 +928,7 @@ function showCard() {
     if (ti < 0) { buyTank(); ti = tankWithRoom(); }
     if (ti < 0) return;
     save.tanks[ti].push(c.rec);
+    if (logged) { logged.fate = 'tank'; logged.tank = ti + 1; }
     setTimeout(warmAquarium, 4000);
     persist();
     sound.plop(1);
@@ -937,6 +943,7 @@ function showCard() {
 
 function finishShowcase() {
   const ups = G.catchInfo && G.catchInfo.ups;
+  if (!save.bucketHinted && world.bucket) { save.bucketHinted = true; persist(); setTimeout(() => toast('🪣 발밑의 양동이를 누르면\n지금까지 잡은 물고기 목록을 볼 수 있어요', 3.2, 'tip'), ups ? 2600 : 600); }
   $('card').classList.remove('show');
   if (ups) setTimeout(() => showLevelUp(ups), 300);
   lfx.stop();
@@ -1572,6 +1579,94 @@ for (const b of document.querySelectorAll('#walkPad [data-k]')) {
   b.addEventListener('lostpointercapture', off);
 }
 
+// ------------------------------------------------------------------ the bucket: list of everything caught
+const BUCKET_MAX = 300;
+const bucketRay = new THREE.Raycaster();
+const bucketUI = { range: 'today' };
+function tapBucket(e) {
+  const b = world.bucket;
+  if (!b || G.panel !== null) return false;
+  const r = canvas.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  bucketRay.setFromCamera(ndc, camera);
+  let hit = bucketRay.intersectObject(b, true).length > 0;
+  if (!hit) {
+    // small target on a phone: also accept a tap close to it on screen
+    const c = V3().setFromMatrixPosition(b.matrixWorld); c.y += 0.18;
+    const toB = V3().copy(c).sub(camera.position);
+    if (toB.dot(new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion)) > 0 && toB.length() < 6) {
+      c.project(camera);
+      hit = Math.hypot((c.x - ndc.x) * r.width / 2, (c.y - ndc.y) * r.height / 2) < 46;
+    }
+  }
+  if (!hit) return false;
+  Haptics.tick();
+  sound.plop(0.6);
+  openPanel('panelBucket');
+  return true;
+}
+const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+function dayLabel(t) {
+  const k = dayKey(t), now = Date.now();
+  if (k === dayKey(now)) return '오늘';
+  if (k === dayKey(now - 864e5)) return '어제';
+  return new Date(t).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
+}
+function fishThumb(sp) {
+  if (!thumbs[sp.id]) thumbStep(sp);
+  return thumbs[sp.id] || PLACEHOLDER;
+}
+function renderBucket() {
+  const all = save.catchLog;
+  const today = all.filter((e) => dayKey(e.t) === dayKey(Date.now()));
+  const list = (bucketUI.range === 'today' ? today : all).slice().reverse();
+  const spOf = (e) => SPECIES.find((x) => x.id === e.id);
+  const sumW = list.reduce((a, e) => a + fishWeightG(spOf(e), e.len), 0);
+  const earned = list.reduce((a, e) => a + (e.fate === 'sold' ? e.value || 0 : 0), 0);
+  const big = list.reduce((m, e) => (!m || fishWeightG(spOf(e), e.len) > fishWeightG(spOf(m), m.len) ? e : m), null);
+  const kinds = new Set(list.map((e) => e.id)).size;
+  $('bucketSum').innerHTML = `<div class="bkStat"><b>${list.length}</b><small>마리</small></div>
+    <div class="bkStat"><b>${kinds}</b><small>종</small></div>
+    <div class="bkStat"><b>${fmtWeight(sumW)}</b><small>총 무게</small></div>
+    <div class="bkStat"><b>${earned.toLocaleString()}</b><small>판매 수익</small></div>
+    <div class="bkStat wide"><b style="color:${big ? RARITY[spOf(big).rarity].color : 'inherit'}">${big ? `${spOf(big).name} ${big.len.toFixed(1)}cm` : '—'}</b><small>최대어</small></div>`;
+  for (const b of document.querySelectorAll('#bucketTabs button')) b.classList.toggle('on', b.dataset.r === bucketUI.range);
+  $('bucketTabs').querySelector('[data-r="today"]').textContent = `오늘 ${today.length}`;
+  $('bucketTabs').querySelector('[data-r="all"]').textContent = `전체 ${all.length}`;
+  const d = $('bucketList');
+  d.innerHTML = '';
+  if (!list.length) {
+    d.innerHTML = `<div class="bkEmpty">🪣 ${bucketUI.range === 'today' ? '오늘은 아직 잡은 물고기가 없어요.<br>찌를 던져 첫 손맛을 느껴보세요!' : '아직 잡은 물고기가 없어요.'}</div>`;
+    return;
+  }
+  let lastDay = null;
+  for (const e of list) {
+    const sp = spOf(e);
+    if (!sp) continue;
+    const day = dayLabel(e.t);
+    if (day !== lastDay) {
+      lastDay = day;
+      const n = list.filter((x) => dayLabel(x.t) === day).length;
+      const h = document.createElement('div'); h.className = 'invSec'; h.textContent = `${day} · ${n}마리`; d.appendChild(h);
+    }
+    const r = RARITY[sp.rarity];
+    const loc = e.loc ? locationById(e.loc) : null;
+    const time = new Date(e.t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+    const fate = e.fate === 'sold' ? `<em class="bkFate sold">💰 판매 +${(e.value || 0).toLocaleString()}</em>`
+      : e.fate === 'tank' ? `<em class="bkFate tank">🐠 어항${e.tank ? ' ' + e.tank : ''}</em>` : '<em class="bkFate">🪣 보관</em>';
+    const el = document.createElement('button');
+    el.className = 'baitItem invFish bkRow' + (sp.special ? ' special' : '');
+    el.style.setProperty('--rc', r.color);
+    el.innerHTML = `<span class="fishPic"><img src="${fishThumb(sp)}" alt=""></span>
+      <span class="bn"><b style="color:${r.color}">${sp.name}${e.ancient ? ' ⚜' : ''}${e.legendPlace ? ' 📍' : ''}</b>
+      <small>${e.len.toFixed(1)}cm · ${fmtWeight(fishWeightG(sp, e.len))} · ${r.name}</small>
+      <small class="bkWhere">${loc ? `${loc.icon} ${loc.name}` : ''} · ${time}</small></span>${fate}`;
+    el.onclick = () => showTooltipModal(tooltipHTML(e, sp, { img: thumbOf(sp), badge: `🪣 ${day} ${time} · ${loc ? loc.name : ''}` }));
+    d.appendChild(el);
+  }
+}
+for (const b of document.querySelectorAll('#bucketTabs button')) b.addEventListener('click', () => { bucketUI.range = b.dataset.r; renderBucket(); sound.click(0.06, 1600); });
+
 // drag the 3D view to look around
 function recenterLook() { look.tYaw = 0; look.tPitch = 0; }
 canvas.addEventListener('pointerdown', (e) => {
@@ -1580,7 +1675,7 @@ canvas.addEventListener('pointerdown', (e) => {
   const now = performance.now();
   if (now - look.lastTap < 300) { recenterLook(); look.lastTap = 0; return; } // double tap: look back at the water
   look.lastTap = now;
-  look.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  look.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: now };
   canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -1592,7 +1687,12 @@ canvas.addEventListener('pointermove', (e) => {
   d.x = e.clientX; d.y = e.clientY;
 });
 const endLook = (e) => { if (look.drag && look.drag.id === e.pointerId) look.drag = null; };
-canvas.addEventListener('pointerup', endLook);
+canvas.addEventListener('pointerup', (e) => {
+  const d = look.drag;
+  // a short tap without dragging: did it land on the bucket?
+  if (d && d.id === e.pointerId && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 10 && performance.now() - d.t0 < 450 && tapBucket(e)) { look.lastTap = 0; }
+  endLook(e);
+});
 canvas.addEventListener('pointercancel', endLook);
 $('btnRecenter').addEventListener('click', () => { recenterLook(); Haptics.tick(); });
 
@@ -1645,6 +1745,7 @@ function openPanel(id) {
   if (id === 'panelSpot') renderSpots();
   if (id === 'panelChar') renderChar();
   if (id === 'panelLab') renderLab();
+  if (id === 'panelBucket') renderBucket();
   sound.click(0.08, 1800);
 }
 function closePanel() {
