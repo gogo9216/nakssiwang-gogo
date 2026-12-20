@@ -3059,7 +3059,7 @@ function closePanel() {
   const wasAqua = G.panel === 'panelAqua';
   G.panel = null;
   document.body.classList.remove('aquaOpen');
-  if (wasAqua) { applyPixelRatio(); sound.setBgMuted(false); }
+  if (wasAqua) { applyPixelRatio(); sound.setBgMuted(false); sound.setAqua(false); }
 }
 $('btnDex').addEventListener('click', () => openPanel('panelDex'));
 $('btnShop').addEventListener('click', () => openPanel('panelShop'));
@@ -5206,6 +5206,7 @@ function openAquarium() {
   $('panelAqua').classList.add('show');
   document.body.classList.add('aquaOpen');
   sound.setBgMuted(true); // the aquarium is a quiet room: no birds, waves, rain or engine
+  sound.setAqua(true);    // only its own gentle water and bubbles
   applyPixelRatio();
   aquarium.setFish(save.tank.map((r) => ({ sp: SPECIES.find((s) => s.id === r.id), len: r.len })));
   aquarium.setDecor(save.decorOn); aquarium.setPlants(save.plantsOff, save.tankIdx, save.plantsOwned);

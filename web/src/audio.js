@@ -234,6 +234,85 @@ export class Sound {
     setTimeout(() => { for (const n of nodes) { try { n.disconnect(); } catch (e) { /* gone */ } } }, (dur + 6) * 1000);
   }
 
+  /**
+   * the aquarium's own quiet water sound (v9.3): a low hum of water in the glass, the filter's
+   * outflow trickling at the surface, streams of tiny bubbles from the air stone and now and then a
+   * deeper glug. It plays on its own bus, not through the background mute.
+   */
+  setAqua(on) {
+    this.aquaWant = on;
+    if (!this.ctx) return;
+    const c = this.ctx, t = c.currentTime;
+    if (on) {
+      if (this.aqua) { const g = this.aqua.bus.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(1, t + 1.2); clearTimeout(this.aqua.kill); return; }
+      const bus = c.createGain();
+      bus.gain.setValueAtTime(0, t);
+      bus.gain.linearRampToValueAtTime(1, t + 1.6);
+      bus.connect(this.master);
+      const A = { bus, src: [], timer: null, kill: null, glugAt: t + 4 + Math.random() * 5, streamLeft: 0 };
+      const lfo = (rate, depth, param) => {
+        const o = c.createOscillator(); o.frequency.value = rate;
+        const g = c.createGain(); g.gain.value = depth;
+        o.connect(g).connect(param); o.start(); A.src.push(o);
+      };
+      const layer = (type, freq, Q, gain) => {
+        const n = this._noiseSrc();
+        const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = Q;
+        const g = c.createGain(); g.gain.value = gain;
+        n.connect(f).connect(g).connect(bus);
+        n.start(t, Math.random() * 1.5); A.src.push(n);
+        return { f, g };
+      };
+      // the water body: a soft low rumble that slowly breathes
+      const hum = layer('lowpass', 300, 0.6, 0.075);
+      lfo(0.07, 70, hum.f.frequency);
+      lfo(0.11, 0.02, hum.g.gain);
+      // the filter's outflow: a gentle trickle that swells and settles
+      const tr = layer('bandpass', 950, 0.9, 0.02);
+      lfo(0.17, 0.012, tr.g.gain);
+      lfo(0.05, 180, tr.f.frequency);
+      const sp = layer('highpass', 3200, 0.5, 0.004);
+      lfo(0.23, 0.003, sp.g.gain);
+      // bubbles: the classic bubble "plink", a sine whose pitch rises as it decays
+      const bubble = (when, f, vol, dur) => {
+        const o = c.createOscillator(); o.type = 'sine';
+        o.frequency.setValueAtTime(f, when);
+        o.frequency.exponentialRampToValueAtTime(f * (1.5 + Math.random() * 0.6), when + dur);
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.0001, when);
+        g.gain.exponentialRampToValueAtTime(vol, when + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+        const pan = c.createStereoPanner ? c.createStereoPanner() : null;
+        if (pan) { pan.pan.value = Math.random() * 1.2 - 0.6; o.connect(g).connect(pan).connect(bus); } else o.connect(g).connect(bus);
+        o.start(when); o.stop(when + dur + 0.02);
+      };
+      A.timer = setInterval(() => {
+        if (!this.ctx || this.ctx.state !== 'running') return;
+        const now = c.currentTime;
+        // the air stone sends up bubbles in little streams
+        if (A.streamLeft <= 0 && Math.random() < 0.18) A.streamLeft = 3 + (Math.random() * 7 | 0);
+        if (A.streamLeft > 0) {
+          A.streamLeft--;
+          bubble(now + Math.random() * 0.08, 900 + Math.random() * 900, 0.008 + Math.random() * 0.012, 0.03 + Math.random() * 0.04);
+        } else if (Math.random() < 0.12) bubble(now + Math.random() * 0.08, 700 + Math.random() * 1200, 0.006 + Math.random() * 0.008, 0.04);
+        // now and then a bigger bubble breaks the surface: a deeper glug
+        if (now > A.glugAt) {
+          A.glugAt = now + 6 + Math.random() * 9;
+          bubble(now, 260 + Math.random() * 140, 0.03, 0.12);
+          bubble(now + 0.09, 380 + Math.random() * 160, 0.018, 0.09);
+        }
+      }, 90);
+      this.aqua = A;
+    } else if (this.aqua) {
+      const A = this.aqua;
+      this.aqua = null;
+      const g = A.bus.gain;
+      g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + 0.6);
+      clearInterval(A.timer);
+      A.kill = setTimeout(() => { A.src.forEach((x) => { try { x.stop(); } catch (e) { /* stopped */ } }); A.bus.disconnect(); }, 800);
+    }
+  }
+
   _noiseSrc() {
     const s = this.ctx.createBufferSource();
     s.buffer = this.noise;
