@@ -609,7 +609,9 @@ export function buildYacht() {
       add(p);
     }
     // teak table on a chrome pedestal, with champagne in an ice bucket
-    add(box(M.teak, 0.7, 0.05, 1.7, -1.1, DECK + 0.7, 5.75));
+    // glossy white marble top on a dark walnut rim, so it stands out from the teak deck
+    add(box(M.walnut, 0.74, 0.045, 1.74, -1.1, DECK + 0.695, 5.75));
+    add(box(M.marble, 0.7, 0.02, 1.7, -1.1, DECK + 0.725, 5.75));
     add(box(M.chrome, 0.1, 0.68, 0.1, -1.1, DECK + 0.34, 5.75));
     const ice = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.22, 16, 1, true), M.chrome);
     ice.position.set(-1.1, DECK + 0.84, 5.4);
