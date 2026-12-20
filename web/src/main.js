@@ -5272,7 +5272,7 @@ window.__debug = {
   moveSpot: (id) => moveSpot(id),
   get spot() { return SPOT; },
   walk, startWalk, stopWalk, walkGround, walkTo,
-  teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
+  terrainHeight, teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
   avatar, renderer, scene, camera, sound, sim,
   colliders: () => [...world.colGrid.values()].flat(),
   G, input, world, save,

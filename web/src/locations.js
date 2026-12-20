@@ -37,9 +37,17 @@ export const LOCATIONS = [
     id: 'sea', name: '푸른 바다 방파제', icon: '🌊', price: 1500, water: 'sea',
     desc: '수평선이 펼쳐진 방파제. 고등어·우럭부터 바다의 탄환 참다랑어까지 노릴 수 있다.',
     card: 'linear-gradient(160deg,#4aa0d0,#1a5a9a 55%,#0a2448)',
-    basin: { cx: 0, cz: -520, rx: 520, rz: 520, depth: 14, shoreRise: 90, mtn: 400, mtnStart: 0.12, noise: 0.006 },
+    basin: { cx: 0, cz: -520, rx: 520, rz: 520, depth: 14, shoreRise: 90, mtn: 400, mtnStart: 0.12, noise: 0.006,
+      // islands out in the bay, to sail round on the yacht (x, z, radius, peak height, trees, noise seed)
+      islands: [
+        { x: -265, z: -335, r: 64, h: 30, trees: 45, s: 1.3 },
+        { x: 230, z: -575, r: 92, h: 44, trees: 70, s: 4.1 },
+        { x: -150, z: -770, r: 46, h: 15, trees: 30, s: 7.7 },
+        { x: 70, z: -410, r: 17, h: 24, trees: 0, s: 2.2, rock: true },   // a rocky stack
+        { x: 245, z: -855, r: 50, h: 32, trees: 30, s: 5.5 },
+      ] },
     palette: { deep: '#1e2a2a', mud: '#5a5440', sand: '#d2c29a', grass: '#5a7a38', grass2: '#7a8a40', rock: '#7a7670', snow: '#eef2f6', snowLine: 60 },
-    trees: { count: 260, pine: 0.75, autumn: 0.0, snowy: false },
+    trees: { count: 260, pine: 0.75, autumn: 0.0, snowy: false, ring: 280 },
     reeds: false, lilies: false, pier: 'concrete',
     waterTint: { deep: '#0a3a6e', shal: '#1d7aa0' }, calm: 1.7, fog: [140, 950], waterSize: 1500,
     spots: [

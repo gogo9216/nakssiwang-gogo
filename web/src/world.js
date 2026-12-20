@@ -53,7 +53,7 @@ function fbm(x, y, oct = 4) {
 
 // current basin (mutated when the location changes)
 export const LAKE = { cx: 0, cz: -52, rx: 72, rz: 52, depth: 6.8, shoreRise: 16, mtn: 70, mtnStart: 0.45, noise: 0.16, cliff: false };
-export function setBasin(b) { Object.assign(LAKE, { cliff: false }, b); }
+export function setBasin(b) { Object.assign(LAKE, { cliff: false, islands: null }, b); }
 export const CAMERA_POS = new THREE.Vector3(0, 2.25, -6.6);
 
 export function lakeE(x, z) {
@@ -61,11 +61,36 @@ export function lakeE(x, z) {
   return Math.sqrt(dx * dx + dz * dz) + (fbm(x * 0.025 + 3, z * 0.025 + 7, 3) - 0.5) * LAKE.noise;
 }
 
+/**
+ * one island out at sea: an irregular outline (its radius wanders round the coast), a sandy beach
+ * ring, hills with ridges and gullies rising to I.h, and an underwater shelf sloping down to the
+ * sea floor around it. -Infinity well away from it.
+ */
+function islandHeight(x, z, I) {
+  const dx = x - I.x, dz = z - I.z, dd = Math.hypot(dx, dz);
+  if (dd > I.r * 2.3) return -Infinity;
+  const ca = dd > 1e-6 ? dx / dd : 1, sa = dd > 1e-6 ? dz / dd : 0;
+  const rr = I.r * (0.72 + 0.56 * fbm(ca * 1.4 + I.s, sa * 1.4 - I.s * 1.7, 3));
+  const d = dd / rr;
+  if (d >= 1) return -0.35 - LAKE.depth * smoothstep(1, 1.9, d);
+  const t = 1 - d;
+  // part of the coast is a sandy beach, part a rock cliff dropping straight into the sea
+  const cliff = smoothstep(0.48, 0.62, fbm(ca * 1.1 + I.s * 5, sa * 1.1 - I.s, 2));
+  let h = -0.35 + smoothstep(0, 0.14, t) * 1.35 * (1 - cliff) + cliff * smoothstep(0, 0.06, t) * (3 + I.h * 0.22);
+  // hills: a broad rise with several summits, ridges and gullies running down to the shore
+  const hill = smoothstep(0.08, 0.8, t);
+  h += I.h * Math.pow(hill, 1.6) * (0.45 + 0.75 * fbm(x * 0.022 + I.s * 3, z * 0.022 - I.s, 4));
+  h += I.h * 0.5 * Math.pow(hill, 0.8) * (ridged(x * 0.035 + I.s, z * 0.035 - I.s * 2, 4) - 0.36);
+  return h;
+}
+
 export function terrainHeight(x, z) {
   const e = lakeE(x, z);
   if (e < 1) {
     const d = 1 - e * e;
-    return -0.35 - LAKE.depth * Math.pow(d, 0.65) + (fbm(x * 0.08, z * 0.08, 2) - 0.5) * 0.6;
+    let h = -0.35 - LAKE.depth * Math.pow(d, 0.65) + (fbm(x * 0.08, z * 0.08, 2) - 0.5) * 0.6;
+    if (LAKE.islands) for (const I of LAKE.islands) h = Math.max(h, islandHeight(x, z, I));
+    return h;
   }
   const r = e - 1;
   let h = -0.35 + Math.min(r * LAKE.shoreRise, 2.6) + fbm(x * 0.02, z * 0.02, 4) * 5 * Math.min(r * 3, 1);
@@ -525,10 +550,23 @@ export class World {
 
   // --------------------------------------------------------- terrain
   buildTerrain() {
-    const seg = this.quality > 0.7 ? 230 : 170;
-    const geo = new THREE.PlaneGeometry(760, 760, seg, seg);
-    geo.rotateX(-Math.PI / 2);
-    geo.translate(0, 0, -60);
+    const wide = LAKE.rx > 300; // the open sea: land all round a bay a kilometre across, islands in it
+    const seg = wide ? (this.quality > 0.7 ? 300 : 220) : this.quality > 0.7 ? 230 : 170;
+    let geo;
+    if (!wide) {
+      geo = new THREE.PlaneGeometry(760, 760, seg, seg);
+      geo.rotateX(-Math.PI / 2);
+      geo.translate(0, 0, -60);
+    } else {
+      // one seamless grid, fine (about 4 m) round the breakwater and the yacht's mooring and
+      // coarser out over the bay and the far mountains: x = k u + a u^2 + b u^3 on each axis
+      geo = new THREE.PlaneGeometry(2, 2, seg, seg);
+      geo.rotateX(-Math.PI / 2);
+      const k = (this.quality > 0.7 ? 4 : 4.5) * seg / 2;
+      const warp = (u, c, lo, hi) => { const a = (hi - lo) / 2, b = (hi + lo) / 2 - k; return c + k * u + a * u * u + b * u * u * u; };
+      const gp = geo.attributes.position;
+      for (let i = 0; i < gp.count; i++) gp.setXYZ(i, warp(gp.getX(i), 0, 1000, 1000), 0, warp(gp.getZ(i), -60, 1390, 610));
+    }
     const p = geo.attributes.position;
     const colors = new Float32Array(p.count * 3);
     const mtnA = new Float32Array(p.count * 2); // rock, snow cover: which detail texture the shader lays on
@@ -562,6 +600,8 @@ export class World {
         let rk = smoothstep(RS[0], RS[1], steep + (mid - 0.5) * 0.35) * smoothstep(3, 9, h);
         rk = Math.max(rk, smoothstep(tl - 10, tl + 10, h + (big - 0.5) * 26));
         rk = Math.min(1, rk + smoothstep(0.62, 0.72, mid) * smoothstep(5, 12, h) * 0.8);
+        // bare rock islands (sea stacks): rock right down to the waterline
+        if (LAKE.islands) for (const I of LAKE.islands) if (I.rock && Math.hypot(x - I.x, z - I.z) < I.r * 1.6) rk = Math.max(rk, smoothstep(0.8, 2.5, h) * (0.75 + 0.25 * mid));
         // rock itself varies: darker gullies, lighter scree, faint strata
         tmp.copy(rock).lerp(rockD, smoothstep(0.35, 0.65, mid) * 0.8).lerp(scree, smoothstep(0.6, 0.8, big) * 0.6);
         tmp.multiplyScalar(0.9 + 0.12 * Math.sin(h * 0.45 + big * 9 + mid * 4));
@@ -707,6 +747,24 @@ export class World {
     this.depthTex.magFilter = THREE.LinearFilter;
     this.depthTex.minFilter = THREE.LinearFilter;
     this.depthTex.needsUpdate = true;
+    // out on the open sea a coarse second map covers the whole bay (shallows and surf round the islands)
+    let rect2 = [dcx - span / 2, dcz - span / 2, span, span];
+    this.depthTex2 = this.depthTex;
+    if (LAKE.islands) {
+      const N2 = 256, cz2 = -ws / 2 + 200;
+      const d2 = new Uint8Array(N2 * N2 * 4);
+      for (let j = 0; j < N2; j++) {
+        for (let i = 0; i < N2; i++) {
+          const x = (i / (N2 - 1) - 0.5) * ws, z = cz2 + (j / (N2 - 1) - 0.5) * ws;
+          const k = (j * N2 + i) * 4;
+          d2[k] = Math.round(Math.min(12, Math.max(0, -terrainHeight(x, z))) / 12 * 255); d2[k + 3] = 255;
+        }
+      }
+      this.depthTex2 = new THREE.DataTexture(d2, N2, N2, THREE.RGBAFormat);
+      this.depthTex2.magFilter = this.depthTex2.minFilter = THREE.LinearFilter;
+      this.depthTex2.needsUpdate = true;
+      rect2 = [-ws / 2, cz2 - ws / 2, ws, ws];
+    }
 
     if (this.Q.refl > 0) {
       // 8-bit, multisampled target: the low-resolution reflection otherwise showed hard pixel steps
@@ -731,6 +789,8 @@ export class World {
       uDay: { value: 1 },
       uDepthTex: { value: this.depthTex },
       uDepthRect: { value: new THREE.Vector4(dcx - span / 2, dcz - span / 2, span, span) },
+      uDepthTex2: { value: this.depthTex2 },
+      uDepthRect2: { value: new THREE.Vector4(...rect2) },
       // rowboat footprints (centre x, z, sin yaw, cos yaw): water is cut out inside the hull
       uBoats: { value: [new THREE.Vector4(1e5, 1e5, 0, 1), new THREE.Vector4(1e5, 1e5, 0, 1)] },
       tReflect: { value: this.reflRT ? this.reflRT.texture : null },
@@ -755,7 +815,7 @@ export class World {
         }`,
       fragmentShader: `uniform float uTime; uniform float uCalm; uniform vec3 uSunDir; uniform vec3 uSunColor; uniform vec3 uTop; uniform vec3 uHor;
         uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uFogColor; uniform float uFogNear; uniform float uFogFar; uniform float uSpec; uniform float uDay;
-        uniform sampler2D uDepthTex; uniform vec4 uDepthRect; uniform sampler2D tReflect; uniform float uUseRefl; uniform sampler2D uRip; uniform vec4 uBoats[2]; uniform float uRain;
+        uniform sampler2D uDepthTex; uniform vec4 uDepthRect; uniform sampler2D uDepthTex2; uniform vec4 uDepthRect2; uniform sampler2D tReflect; uniform float uUseRefl; uniform sampler2D uRip; uniform vec4 uBoats[2]; uniform float uRain;
         bool inBoat(vec2 p) {
           for (int i = 0; i < 2; i++) {
             vec4 b = uBoats[i];
@@ -821,7 +881,10 @@ export class World {
           }
 
           vec2 duv = (vWorld.xz - uDepthRect.xy) / uDepthRect.zw;
-          float depth = (duv.x < 0.0 || duv.x > 1.0 || duv.y < 0.0 || duv.y > 1.0) ? 12.0 : texture2D(uDepthTex, duv).r * 12.0;
+          vec2 duv2 = (vWorld.xz - uDepthRect2.xy) / uDepthRect2.zw;
+          float depth = (duv.x < 0.0 || duv.x > 1.0 || duv.y < 0.0 || duv.y > 1.0)
+            ? ((duv2.x < 0.0 || duv2.x > 1.0 || duv2.y < 0.0 || duv2.y > 1.0) ? 12.0 : texture2D(uDepthTex2, duv2).r * 12.0)
+            : texture2D(uDepthTex, duv).r * 12.0;
           float shallow = exp(-depth * 0.5);
           vec3 water = mix(uDeep, uShallow, shallow * 0.8 + 0.2 * exp(-dist / 40.0));
           // light scattering inside the water when looking through wave crests
@@ -854,7 +917,12 @@ export class World {
   buildTrees() {
     // 3D trees: bark-textured trunks and textured foliage cards, a few shape variants each, instanced
     const T = this.loc.trees;
-    const count = Math.round(T.count * this.quality);
+    const count0 = Math.round(T.count * this.quality);
+    // out at sea also: wooded islands, and forest along the whole coast of the bay
+    const isl = LAKE.islands || [];
+    const islN = isl.map((I) => Math.round((I.trees || 0) * this.quality));
+    const ringN = Math.round((T.ring || 0) * this.quality);
+    const count = count0 + islN.reduce((a, b) => a + b, 0) + ringN;
     const simple = this.Q.refl < 0.5, lite = this.Q.refl === 0;
     const VAR = 3;
     const pineV = cached('pineGeo' + lite, () => Array.from({ length: VAR }, (_, i) => coniferGeometry(i + 1, lite)));
@@ -866,19 +934,14 @@ export class World {
     const pines = mkSet(pineV, pm), leafs = mkSet(leafV, lm);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3();
     const col = new THREE.Color(), bcol = new THREE.Color();
-    let placed = 0, tries = 0, ip = 0, il = 0;
-    while (placed < count && tries < count * 20) {
-      tries++;
-      const ang = Math.random() * Math.PI * 2;
-      const rad = 14 + Math.pow(Math.random(), 0.8) * 280;
-      const x = HOME_POS.x + Math.cos(ang) * rad * 1.2;
-      const z = HOME_POS.z - 50 + Math.sin(ang) * rad;
+    let placed = 0, ip = 0, il = 0;
+    const plant = (x, z, far) => {
       const h = terrainHeight(x, z);
-      if (h < 0.9 || h > 34) continue;
-      if (Math.abs(x) < 7 && z > -8 && z < 30) continue; // keep pier and path clear
-      if (Math.hypot(x - HOME_POS.x, z - HOME_POS.z) < 14) continue;
-      if (this.nearSpot(x, z, 7)) continue;
-      const sc = 0.7 + Math.random() * 0.9;
+      if (h < (far ? 1.2 : 0.9) || h > 34) return false;
+      if (Math.abs(x) < 7 && z > -8 && z < 30) return false; // keep pier and path clear
+      if (Math.hypot(x - HOME_POS.x, z - HOME_POS.z) < 14) return false;
+      if (this.nearSpot(x, z, 7)) return false;
+      const sc = (0.7 + Math.random() * 0.9) * (far ? 1.15 : 1);
       q.setFromAxisAngle(v.set(0, 1, 0), Math.random() * 6.28);
       s.set(sc, sc * (0.85 + Math.random() * 0.4), sc);
       m.compose(v.set(x, h, z), q, s);
@@ -898,7 +961,22 @@ export class World {
       set.bark.setMatrixAt(set.n, m); set.bark.setColorAt(set.n, bcol);
       set.leaves.setMatrixAt(set.n, m); set.leaves.setColorAt(set.n, col);
       set.n++; placed++;
-    }
+      return true;
+    };
+    const scatter = (n, sample) => { let k = 0, tries = 0; while (k < n && tries++ < n * 20) { const [x, z, far] = sample(); if (plant(x, z, far)) k++; } };
+    scatter(count0, () => {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 14 + Math.pow(Math.random(), 0.8) * 280;
+      return [HOME_POS.x + Math.cos(ang) * rad * 1.2, HOME_POS.z - 50 + Math.sin(ang) * rad, false];
+    });
+    isl.forEach((I, i) => scatter(islN[i], () => {
+      const ang = Math.random() * Math.PI * 2, rad = Math.sqrt(Math.random()) * I.r;
+      return [I.x + Math.cos(ang) * rad, I.z + Math.sin(ang) * rad, true];
+    }));
+    scatter(ringN, () => {
+      const ang = Math.random() * Math.PI * 2, e = 1.02 + Math.random() * 0.32;
+      return [LAKE.cx + Math.cos(ang) * LAKE.rx * e, LAKE.cz + Math.sin(ang) * LAKE.rz * e, true];
+    });
     for (const set of [...pines, ...leafs]) {
       for (const mm of [set.bark, set.leaves]) {
         mm.count = set.n;
