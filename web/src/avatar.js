@@ -319,6 +319,7 @@ export class Avatar {
 
   /** draw the body for real (reflection pass) or only into the shadow map (first-person pass) */
   setReflect(on, noHead = false) {
+    this.reflectState = [on, noHead];
     for (const m of this.meshes) m.material = on ? m.userData.mat : this.hiddenMat;
     // noHead: seen from inside its own head (lying in bed): the head shrinks away to nothing
     this.noHead = on && noHead;
@@ -360,9 +361,12 @@ export class Avatar {
     const raise = o.raise || 0.5;
     this.torso.rotation.set(-raise + br * 0.01, 0, 0);
     // eyes follow the view; turning the head on the pillow
-    const yaw = Math.max(-1.2, Math.min(1.2, o.lookYaw || 0));
-    this.head.rotation.set(Math.max(-1.05, Math.min(0.7, (o.lookPitch || 0) - Math.PI / 2 + raise)), yaw, 0, 'YXZ');
-    for (const e of this.eyes) { e.rotation.set(0, e.position.x > 0 ? 0.06 : -0.06, 0); }
+    // (seen from outside, on a sunbed: the head lies back on the pillow and looks about by itself)
+    let lYaw = o.lookYaw || 0, lPitch = o.lookPitch || 0;
+    if (o.freeHead) { this.gazeTick(dt, o, false); lYaw = this.gaze.yaw * 0.7; lPitch = 1.3 + this.gaze.pitch; }
+    else for (const e of this.eyes) { e.rotation.set(0, e.position.x > 0 ? 0.06 : -0.06, 0); }
+    const yaw = Math.max(-1.2, Math.min(1.2, lYaw));
+    this.head.rotation.set(Math.max(-1.05, Math.min(0.7, lPitch - Math.PI / 2 + raise)), yaw, 0, 'YXZ');
     // one hand resting on the belly, the other beside the body
     const [left, right] = this.arms;
     for (const A of this.arms) A.shoulder.position.y = A.sy0 + br * 0.003;
@@ -373,11 +377,13 @@ export class Avatar {
     this.curlHand(right, 0.45, dt);
     this.curlHand(left, 0.6, dt);
     // blinking, or shut while asleep
-    const Bl = this.blink;
-    Bl.t -= dt;
-    if (Bl.t <= 0 && Bl.ph <= 0) { Bl.ph = 1; Bl.t = 2 + Math.random() * 4; }
-    if (Bl.ph > 0) Bl.ph = Math.max(0, Bl.ph - dt * 7);
-    this.setLids(o.eyesClosed ? 1 : Bl.ph > 0 ? Math.sin(Bl.ph * Math.PI) : 0);
+    if (!o.freeHead) {
+      const Bl = this.blink;
+      Bl.t -= dt;
+      if (Bl.t <= 0 && Bl.ph <= 0) { Bl.ph = 1; Bl.t = 2 + Math.random() * 4; }
+      if (Bl.ph > 0) Bl.ph = Math.max(0, Bl.ph - dt * 7);
+      this.setLids(o.eyesClosed ? 1 : Bl.ph > 0 ? Math.sin(Bl.ph * Math.PI) : 0);
+    }
     // put the hips on the anchor
     this.root.position.set(0, 0, 0);
     this.root.updateMatrixWorld(true);
@@ -433,12 +439,83 @@ export class Avatar {
   }
 
   /**
+   * idle life of the face: when nobody steers the head (o.freeHead) the eyes wander (a look about,
+   * down, ahead, now and then straight into the camera when it is in front, o.camRel); the eyes jump
+   * first and this.gaze.yaw / pitch follow smoothly for the head; blinking every few seconds
+   */
+  gazeTick(dt, o, walkingNow) {
+    const G = this.gaze;
+    if (o.freeHead) {
+      const camFront = o.camRel !== null && o.camRel !== undefined && Math.abs(o.camRel) < 1.1;
+      if (camFront && !G.camFront) G.next = Math.min(G.next, 0.4);
+      G.camFront = camFront;
+      G.next -= dt;
+      if (G.next <= 0) {
+        const r1 = Math.random(), r2 = Math.random();
+        if (walkingNow) { G.tYaw = (r1 - 0.5) * 0.5; G.tPitch = -0.12 + (r2 - 0.5) * 0.15; G.next = 1.5 + Math.random() * 2; }
+        else if (camFront && r1 < 0.55) { G.tYaw = o.camRel; G.tPitch = -0.02; G.next = 2 + Math.random() * 2.5; }
+        else if (r1 < 0.35) { G.tYaw = 0; G.tPitch = -0.05; G.next = 1.5 + Math.random() * 2.5; }
+        else { G.tYaw = (r2 - 0.5) * 1.6; G.tPitch = -0.25 + Math.random() * 0.35; G.next = 1.2 + Math.random() * 3; }
+      }
+    } else { G.tYaw = 0; G.tPitch = 0; }
+    G.yaw += (G.tYaw - G.yaw) * Math.min(1, dt * 3);
+    G.pitch += (G.tPitch - G.pitch) * Math.min(1, dt * 3);
+    for (const e of this.eyes) { e.rotation.y = (e.position.x > 0 ? 0.06 : -0.06) + Math.max(-0.5, Math.min(0.5, (G.tYaw - G.yaw) * 0.6)); e.rotation.x = -(G.tPitch - G.pitch) * 0.5; }
+    const Bl = this.blink;
+    Bl.t -= dt;
+    if (Bl.t <= 0 && Bl.ph <= 0) { Bl.ph = 1; Bl.t = 2 + Math.random() * 4; if (Math.random() < 0.15) Bl.t = 0.35; }
+    if (Bl.ph > 0) Bl.ph = Math.max(0, Bl.ph - dt * 7);
+    this.setLids(o.eyesClosed ? 1 : Bl.ph > 0 ? Math.sin(Bl.ph * Math.PI) : 0);
+  }
+
+  /**
+   * Sitting on a sofa or a chair: o.anchor is the world point of the hips, o.yaw the way the body
+   * faces (camera-yaw convention), o.recline how far the back leans into the backrest. Hands rest on
+   * the thighs, the head looks about by itself (o.freeHead, o.camRel). Leaves the eye in this.eyeWorld.
+   */
+  sit(dt, o) {
+    const br = Math.sin(this.t * 1.5);
+    this.root.rotation.set(0, o.yaw, 0, 'YXZ');
+    this.pelvis.position.copy(this.hipBase);
+    this.pelvis.rotation.set(-0.12, 0, 0);
+    // thighs level on the seat, knees bent over its front edge, feet flat, knees a little apart
+    for (const L of this.legs) {
+      L.thigh.rotation.set(1.5, L.s * 0.1, -L.s * 0.12);
+      L.shin.rotation.x = -1.4;
+      L.ankle.rotation.set(-0.08, 0, L.s * 0.1);
+    }
+    const rec = o.recline ?? 0.2;
+    this.torso.rotation.set(rec + br * 0.01, 0, 0);
+    this.gazeTick(dt, o, false);
+    const G = this.gaze;
+    this.head.rotation.set(Math.max(-0.9, Math.min(0.7, G.pitch - rec * 0.85 + 0.05)), Math.max(-1.2, Math.min(1.2, G.yaw)), Math.sin(this.t * 0.37) * 0.03, 'YXZ');
+    for (const A of this.arms) A.shoulder.position.y = A.sy0 + br * 0.003;
+    // hips on the seat
+    this.root.position.set(0, 0, 0);
+    this.root.updateMatrixWorld(true);
+    this.pelvis.getWorldPosition(_v);
+    this.root.position.set(o.anchor.x - _v.x, o.anchor.y - _v.y, o.anchor.z - _v.z);
+    this.root.updateMatrixWorld(true);
+    // hands laid on the thighs, elbows relaxed out and back
+    for (const A of this.arms) {
+      const L = this.legs.find((l) => l.s === A.s);
+      this.reach(A, L.thigh.localToWorld(_f.set(A.s * 0.02, -0.3, -0.085)), new THREE.Vector3(A.s * 0.5, -0.2, 0.8));
+      A.hand.rotation.set(0.25, 0, 0);
+      this.curlHand(A, 0.55, dt);
+    }
+    this.eyePoint();
+    this.walkAmp = 0;
+    this.bodyYaw = null;
+  }
+
+  /**
    * o: { eye (camera position), yaw (body heading), headYaw, headPitch, eyeH, seated,
    *      walkPhase, walking (0..1), roll, pitch, grip (world point of the rod handle) }
    */
   update(dt, o) {
     this.t += dt;
     if (o.lying) { this.lie(dt, o); return; }
+    if (o.sitting) { this.sit(dt, o); return; }
     this.root.rotation.order = 'YXZ';
     // the body turns smoothly toward the heading (a person cannot snap round); turning on the spot
     // makes it shuffle its feet
@@ -505,35 +582,11 @@ export class Avatar {
     const nod = o.seated ? 0 : Math.sin(ph * 2) * 0.02 * a;
     // when nobody steers the head (seen from outside) the angler glances about by themself: a look out
     // to sea, down at the deck, back ahead; while walking mostly ahead along the way
+    this.gazeTick(dt, o, a > 0.3);
     const G = this.gaze;
-    if (o.freeHead) {
-      const camFront = o.camRel !== null && o.camRel !== undefined && Math.abs(o.camRel) < 1.1;
-      if (camFront && !G.camFront) G.next = Math.min(G.next, 0.4);
-      G.camFront = camFront;
-      G.next -= dt;
-      if (G.next <= 0) {
-        const walkingNow = a > 0.3;
-        const r1 = Math.random(), r2 = Math.random();
-        if (walkingNow) { G.tYaw = (r1 - 0.5) * 0.5; G.tPitch = -0.12 + (r2 - 0.5) * 0.15; G.next = 1.5 + Math.random() * 2; }
-        // the camera is out in front: now and then look straight into it
-        else if (camFront && r1 < 0.55) { G.tYaw = o.camRel; G.tPitch = -0.02; G.next = 2 + Math.random() * 2.5; }
-        else if (r1 < 0.35) { G.tYaw = 0; G.tPitch = -0.05; G.next = 1.5 + Math.random() * 2.5; }
-        else { G.tYaw = (r2 - 0.5) * 1.6; G.tPitch = -0.25 + Math.random() * 0.35; G.next = 1.2 + Math.random() * 3; }
-      }
-    } else { G.tYaw = 0; G.tPitch = 0; }
-    // the eyes jump first, the head follows smoothly
-    G.yaw += (G.tYaw - G.yaw) * Math.min(1, dt * 3);
-    G.pitch += (G.tPitch - G.pitch) * Math.min(1, dt * 3);
     const hYaw = wrap(o.headYaw || 0) + steady + wrap(o.yaw - yaw) + G.yaw;
     this.head.rotation.set(Math.max(-0.9, Math.min(0.7, (o.headPitch || 0) + G.pitch - this.torso.rotation.x * 0.8 + nod)),
       Math.max(-1.2, Math.min(1.2, hYaw)), -this.torso.rotation.z - this.pelvis.rotation.z + Math.sin(this.t * 0.37) * 0.03 * (1 - a), 'YXZ');
-    for (const e of this.eyes) { e.rotation.y = (e.position.x > 0 ? 0.06 : -0.06) + Math.max(-0.5, Math.min(0.5, (G.tYaw - G.yaw) * 0.6)); e.rotation.x = -(G.tPitch - G.pitch) * 0.5; }
-    // blink every few seconds (sometimes twice), and when the gaze jumps far
-    const Bl = this.blink;
-    Bl.t -= dt;
-    if (Bl.t <= 0 && Bl.ph <= 0) { Bl.ph = 1; Bl.t = 2 + Math.random() * 4; if (Math.random() < 0.15) Bl.t = 0.35; }
-    if (Bl.ph > 0) Bl.ph = Math.max(0, Bl.ph - dt * 7);
-    this.setLids(Bl.ph > 0 ? Math.sin(Bl.ph * Math.PI) : 0);
     // breathing lifts the shoulders a little
     const br = Math.sin(this.t * 1.7);
     for (const A of this.arms) A.shoulder.position.y = A.sy0 + br * 0.004 * (1 - a) + (o.seated ? 0 : Math.abs(Math.sin(ph)) * 0.006 * a);

@@ -2,6 +2,7 @@
 // deck at y = DECK, waterline at y = 0. It has a teak deck, a cabin with a salon and a master
 // bedroom, sunpads on the bow and a cockpit at the stern; the angler can walk around it.
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 
 export const DECK = 1.55;
 const ROOF = DECK + 2.15;
@@ -17,6 +18,16 @@ const PART_Z = -0.7; // wall between the bedroom (forward) and the salon (aft)
 export const BATH = { x0: 0.6, x1: CAB.x, z0: PART_Z, z1: 1.25, door0: 0.3, door1: 1.0 };
 /** standing under the rain shower (local frame) */
 export function inShower(x, z) { return x > 0.8 && x < 1.4 && z > -0.5 && z < 0.22; }
+
+/**
+ * places to sit or lie (local frame): x, z, y = where the hips go; dir = the way the body faces
+ * (sitting) or the feet point (lying); r = how close the angler must stand to use it
+ */
+export const SEATS = [
+  ...[0.45, 1.45, 2.45].map((z) => ({ kind: 'sit', name: '소파', x: -1.36, z, y: DECK + 0.39, dir: [1, 0], r: 1.25, recline: 0.22 })),
+  ...[5.0, 5.95, 6.9].map((z) => ({ kind: 'sit', name: '선미 소파', x: -2.08, z, y: DECK + 0.58, dir: [1, 0], r: 1.25, recline: 0.26 })),
+  ...[-1, 1].map((s) => ({ kind: 'lie', name: '선베드', x: s * 0.62, z: -5.65, y: DECK + 0.5, dir: [0, -1], r: 1.5, raise: 0.36 })),
+];
 
 /** deck height at local z: flat aft, sweeping up toward the bow (sheer) */
 export function yachtDeckY(z) { return DECK + 0.45 * Math.max(0, (-z - 4.6) / 4.8) ** 2; }
@@ -782,7 +793,8 @@ function buildShowerRoom(G, M, add) {
   add(box(tile, xl - 0.04, h, 0.02, xc, D + h / 2, B.z0 + 0.05));
   add(box(tile, 0.02, h, zl - 0.1, B.x1 - 0.06, D + h / 2, zc));
   const frost = new THREE.MeshPhysicalMaterial({ color: '#eef3f6', roughness: 0.55, transmission: 0, transparent: true, opacity: 0.85 });
-  add(box(frost, 0.02, 1.0, zl - 0.1, B.x1 - 0.075, D + 1.45, zc));
+  // frosted porthole window over the shower only (the vanity wall keeps the mirror)
+  add(box(frost, 0.02, 1.0, 0.25 - B.z0 - 0.05, B.x1 - 0.075, D + 1.45, (0.25 + B.z0 + 0.05) / 2));
   // floor: stone with a teak grate in the shower
   add(box(tile, xl - 0.04, 0.02, zl - 0.06, xc, D + 0.012, zc));
   for (let i = 0; i < 7; i++) add(box(M.teak, 0.06, 0.03, 0.8, 0.86 + i * 0.1, D + 0.03, -0.25));
@@ -824,11 +836,22 @@ function buildShowerRoom(G, M, add) {
   const spout = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.01, 6, 12, Math.PI), M.chrome);
   spout.position.set(1.52, D + 0.95, 0.8); spout.rotation.y = Math.PI / 2;
   add(spout);
-  const mirror = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.8), new THREE.MeshStandardMaterial({ color: '#d8e0e6', metalness: 1, roughness: 0.03 }));
-  mirror.position.set(B.x1 - 0.085, D + 1.5, 0.83); mirror.rotation.y = -Math.PI / 2;
+  // a real mirror: the room (and whoever stands at the basin) rendered from the mirrored eye. It is
+  // only re-rendered while someone is close enough to look into it (main.js decides, see userData)
+  const mirror = new Reflector(new THREE.PlaneGeometry(0.6, 0.8), { textureWidth: 384, textureHeight: 512, color: 0xd8dcdc, multisample: 0 });
+  mirror.position.set(B.x1 - 0.095, D + 1.5, 0.83); mirror.rotation.y = -Math.PI / 2;
+  mirror.userData.isMirror = true;
+  const reflect = mirror.onBeforeRender;
+  mirror.userData.live = () => true;
+  mirror.onBeforeRender = function (renderer, scene, camera) {
+    if (!mirror.userData.live(camera)) return;
+    mirror.userData.before?.();
+    reflect.call(this, renderer, scene, camera);
+    mirror.userData.after?.();
+  };
   add(mirror);
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.86), M.led);
-  glow.position.set(B.x1 - 0.08, D + 1.5, 0.83); glow.rotation.y = -Math.PI / 2;
+  glow.position.set(B.x1 - 0.088, D + 1.5, 0.83); glow.rotation.y = -Math.PI / 2;
   add(glow);
   const towel = new THREE.MeshStandardMaterial({ color: '#f6f3ec', roughness: 1 });
   add(box(towel, 0.05, 0.5, 0.36, B.x0 + 0.05, D + 1.25, 0.15));

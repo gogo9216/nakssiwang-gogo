@@ -26,7 +26,7 @@ import { WEATHERS, weatherAt, wxSlot, WX_SLOT_MS } from './weather.js';
 import { TRADE_BAITS, SELL_RATE, TICKS_PER_DAY, tickIndex, tickLabel, msToNextTick, priceOn, sellValue, eventOn, history, changePct, rumor } from './market.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
 import { findPath, nearestWalkable } from './yachtpath.js';
-import { yachtFloor, inShower, atLadder, HELM, buildWake, yachtDeckY, YACHT_STATIONS, DECK as YACHT_DECK } from './yacht.js';
+import { yachtFloor, inShower, atLadder, HELM, buildWake, yachtDeckY, YACHT_STATIONS, SEATS, DECK as YACHT_DECK } from './yacht.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
 const $ = (id) => document.getElementById(id);
@@ -332,6 +332,47 @@ function getUp() {
   setState('walk');
   Haptics.tick();
 }
+// ----------------------------------------------------------- sofas and sunbeds on the yacht
+const seat = { cur: null, from: null };
+/** the seat the angler is standing by, if any (the nearest one in reach) */
+function nearSeat() {
+  if (G.state !== 'walk' || !onYacht() || !world.yachtSpot || shower.on) return null;
+  const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
+  let best = null, bd = 1e9;
+  for (const S of SEATS) {
+    const d = Math.hypot(lx - S.x, lz - S.z);
+    if (d < S.r && d < bd) { bd = d; best = S; }
+  }
+  return best;
+}
+/** the heading of a local direction, in the camera's yaw convention */
+const seatYaw = (S) => world.yachtSpot.yaw + Math.atan2(S.dir[0], S.dir[1]);
+function sitDown() {
+  const S = nearSeat();
+  if (!S) return;
+  seat.cur = S;
+  seat.from = { x: CAMERA_POS.x, z: CAMERA_POS.z, yaw: SPOT.yaw, ground: SPOT.ground };
+  clearPath();
+  for (const k in walk.keys) walk.keys[k] = 0;
+  walk.speed = 0;
+  walk.face = seatYaw(S); // (lying: the feet's way, so the "front" camera stands at the feet looking up the body)
+  // the camera swings round to look at the angler from the front
+  look.tYaw = look.yaw + wrapA(wrapA(walk.face + Math.PI) - (SPOT.yaw + look.yaw));
+  look.tPitch = S.kind === 'lie' ? -0.35 : -0.08;
+  tp.zoom = S.kind === 'lie' ? 2.6 : 2.2;
+  setState('seat');
+  sound.plop(0.3);
+  Haptics.pattern([[14, 40]]);
+}
+function standUp() {
+  if (G.state !== 'seat') return;
+  const f = seat.from;
+  if (f) { CAMERA_POS.set(f.x, f.ground + EYE, f.z); SPOT.ground = f.ground; }
+  seat.cur = null;
+  setState('walk');
+  Haptics.tick();
+}
+
 // ----------------------------------------------------------- the yacht's shower
 const FRESH_MS = 15 * 60 * 1000;
 const FRESH_BITE = 0.8;
@@ -800,6 +841,9 @@ function updateWalk(dt) {
   SPOT.pos.copy(CAMERA_POS);
   SPOT.base.set(CAMERA_POS.x, SPOT.ground, CAMERA_POS.z);
   document.body.classList.toggle('nearBed', nearBed());
+  const ns = nearSeat();
+  document.body.classList.toggle('nearSeat', !!ns);
+  document.body.classList.toggle('nearSunbed', !!ns && ns.kind === 'lie');
   document.body.classList.toggle('atShower', atShower());
   document.body.classList.toggle('atHelm', atHelm());
   walk.defT -= dt;
@@ -850,13 +894,13 @@ applySettings();
 const cam = { yaw: 0, pitch: -0.1, tYaw: 0, tPitch: -0.1, shake: 0 };
 // free look: the player can drag the screen to look around the scenery while nothing urgent happens
 const look = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, drag: null, lastTap: 0 };
-const LOOK_FREE = new Set(['ready', 'walk', 'bed', 'drive', 'waiting', 'approach', 'retrieve']);
+const LOOK_FREE = new Set(['ready', 'walk', 'bed', 'seat', 'drive', 'waiting', 'approach', 'retrieve']);
 const baseQuat = new THREE.Quaternion();
 // ------------------------------------------------- third-person view while walking around the yacht
 // The camera follows behind the angler's shoulder (like an open-world game); dragging orbits it and
 // the angler walks where the camera looks. It is pulled in when a wall or the roof is in the way.
 const tp = { blend: 0, dist: 2.6, zoom: 2.4, head: new THREE.Vector3(), cols: null, colsOf: null };
-const tpView = () => G.state === 'walk' && onYacht();
+const tpView = () => (G.state === 'walk' || G.state === 'seat') && onYacht();
 const tpRay = new THREE.Raycaster();
 function tpColliders() {
   const y = world.yachtSpot && world.yachtSpot.prop;
@@ -1547,6 +1591,16 @@ function update(dt) {
       break;
     }
 
+    case 'seat': {
+      cam.tYaw = 0;
+      cam.tPitch = -0.06;
+      const S = seat.cur;
+      if (S) prompt(S.kind === 'lie'
+        ? `☀️ 선베드에 누웠어요 · 파도 소리를 들으며 쉬어 보세요<br><small>드래그로 카메라 돌리기 · 두 손가락으로 확대 · <b>🚶 일어나기</b>로 다시 걸어요</small>`
+        : `🛋️ ${S.name}에 앉았어요 · 드래그로 카메라 돌리기<br><small><b>🙂 얼굴 보기</b>로 내 얼굴 · <b>🚶 일어나기</b>로 다시 걸어요</small>`);
+      break;
+    }
+
     case 'walk': {
       cam.tYaw = 0;
       cam.tPitch = -0.06;
@@ -1555,6 +1609,9 @@ function update(dt) {
       if (shower.on) prompt(`🚿 쏴아아… 따뜻한 물줄기가 쏟아져요`);
       else if (atHelm()) prompt(`🪜 플라이브리지 사다리예요 · <b>🛥️ 운전석으로</b>를 눌러 직접 요트를 몰아 보세요<br><small>먼바다 어디든 가서 정박하고 낚시할 수 있어요</small>`);
       else if (atShower()) prompt(`🚿 샤워실이에요 · <b>🚿 샤워하기</b>를 눌러 보세요<br><small>씻고 나면 ${FRESH_MS / 60000}분 동안 입질이 더 빨리 와요</small>`);
+      else if (nearSeat()) prompt(nearSeat().kind === 'lie'
+        ? `☀️ 선베드예요 · <b>☀️ 선베드에 눕기</b>를 눌러 햇볕을 쬐어 보세요`
+        : `🛋️ ${nearSeat().name}예요 · <b>🪑 앉기</b>를 눌러 앉아 보세요`);
       else if (nearBed()) prompt(`🛏️ 침대 옆이에요 · <b>🛏️ 침대에 눕기</b>를 눌러 누워 보세요<br><small>누워서 <b>😴 잠자기</b>를 하면 개운해져서 한동안 경험치가 더 올라요</small>`);
       else if (onYacht()) prompt(`👆 가고 싶은 곳을 <b>터치</b>하면 걸어가요 · 드래그로 카메라 돌리기 · 두 손가락으로 확대<br><small>멀리 누르면 뛰어가요 · <b>🙂 얼굴 보기</b>로 내 얼굴 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
       else prompt(`🚶 <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>계속 누르면 뛰어요 · 물가에서 발밑을 내려다보면 물에 비친 내 모습 · 마음에 드는 곳에서 <b>여기서 낚시</b></small>`);
@@ -2032,7 +2089,7 @@ function updateRodAndLine(dt) {
     ['ready', 'walk', 'charging', 'casting', 'retrieve'].includes(st) && bobber.group.visible && !(st === 'casting' && G.bobberPos.y < 0.05));
 
   const bendTarget = end;
-  const stowed = (st === 'walk' && onYacht()) || st === 'bed' || st === 'drive'; // the rod stays in the holder while touring the yacht
+  const stowed = (st === 'walk' && onYacht()) || st === 'bed' || st === 'seat' || st === 'drive'; // the rod stays in the holder while touring the yacht
   if (stowed) { bobber.group.visible = false; baitRig.update(G.bobberPos, 0, false); }
   const rodVisible = st !== 'showcase' && !stowed;
   rod.blank.visible = rod.handle.visible = rod.reel.visible = rodVisible;
@@ -2056,6 +2113,22 @@ function updateAvatar(dt, rodDir, rodVisible) {
       lookYaw: cam.yaw + look.yaw, lookPitch: camera.rotation.x, eyesClosed: bed.sleeping });
     const e = avatar.eyeWorld;
     CAMERA_POS.set(e.x, e.y - bob.y, e.z);
+    avatar.root.visible = true;
+    world.followShadow(ax, az);
+    return;
+  }
+  if (G.state === 'seat' && world.yachtSpot && seat.cur) {
+    // sitting on a sofa or lying on a sunbed, seen from outside; the camera orbits round the head
+    const S = seat.cur, ys = world.yachtSpot;
+    const [ax, az] = yachtWorld(S.x, S.z);
+    G.camRel = wrapA(Math.atan2(-(camera.position.x - CAMERA_POS.x), -(camera.position.z - CAMERA_POS.z)) - walk.face);
+    document.body.classList.toggle('facing', S.kind === 'sit' && Math.abs(G.camRel) < 1.2);
+    const anchor = V3().set(ax, S.y + bob.y, az);
+    if (S.kind === 'lie') avatar.update(dt, { lying: true, anchor, yaw: seatYaw(S), raise: S.raise, freeHead: true, camRel: null });
+    else avatar.update(dt, { sitting: true, anchor, yaw: seatYaw(S), recline: S.recline, freeHead: true, camRel: G.camRel });
+    const e = avatar.eyeWorld;
+    CAMERA_POS.set(e.x, e.y - bob.y, e.z);
+    SPOT.pos.copy(CAMERA_POS);
     avatar.root.visible = true;
     world.followShadow(ax, az);
     return;
@@ -2191,6 +2264,7 @@ function faceView() {
   Haptics.tick();
 }
 $('btnFace').addEventListener('click', faceView);
+$('btnSeat').addEventListener('click', () => { if (G.state === 'seat') standUp(); else sitDown(); });
 canvas.addEventListener('wheel', (e) => { if (tpView()) { tp.zoom = clamp(tp.zoom * (e.deltaY > 0 ? 1.1 : 0.9), 0.9, 4.5); e.preventDefault(); } }, { passive: false });
 $('btnHelm').addEventListener('click', () => startDrive());
 $('btnBed').addEventListener('click', () => { if (G.state === 'bed') getUp(); else lieDown(); });
@@ -2332,26 +2406,11 @@ function refreshBucketFish() {
     bucketFish.push(f);
   });
 }
-// ---- making the bucket look tappable: a glowing ring on the deck and a floating tag above it
+// ---- making the bucket look tappable: a floating tag above it
 let bucketRing = null, gearRing = null;
-function glowRing(obj, size) {
-  if (!obj) return null;
-  if (obj.userData.ring) return obj.userData.ring;
-  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
-  const g = c.getContext('2d');
-  const grd = g.createRadialGradient(64, 64, 34, 64, 64, 62);
-  grd.addColorStop(0, 'rgba(255,215,122,0)'); grd.addColorStop(0.35, 'rgba(255,215,122,1)'); grd.addColorStop(0.55, 'rgba(255,200,90,.45)'); grd.addColorStop(1, 'rgba(255,200,90,0)');
-  g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
-  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const ring = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012; ring.renderOrder = 2;
-  obj.add(ring);
-  obj.userData.ring = ring;
-  return ring;
-}
 function addBucketRing() {
-  bucketRing = glowRing(world.bucket, 0.62);
-  gearRing = glowRing(world.gearBox, 0.95);
+  // (the glowing rings on the deck are gone: the floating tags above say they can be tapped)
+  bucketRing = gearRing = null;
 }
 const bucketTag = $('bucketTag');
 bucketTag.addEventListener('click', () => { if (G.panel === null) { Haptics.tick(); sound.plop(0.6); openPanel('panelBucket'); } });
@@ -5224,6 +5283,7 @@ function frame(now) {
       else if (++shadowN >= 3 || panelDrawn !== covered) { shadowN = 0; renderer.shadowMap.needsUpdate = true; }
       if (sim.holding) sim.render(renderer, scene, camera);
       else {
+        hookMirror();
         world.prerender(renderer, camera, (on) => { avatar.setReflect(on); if (fwx.n) fwx.points.visible = fwx.refl.visible = !on; });
         avatar.setReflect(G.state === 'drive' || G.state === 'bed' || (tp.blend > 0 && camera.position.distanceTo(tp.head) > 0.7), G.state === 'bed'); // third person: the body is seen for real; in bed the body but not the head
         if (!(sim.active && !covered && sim.render(renderer, scene, camera))) renderer.render(scene, camera);
@@ -5233,6 +5293,23 @@ function frame(now) {
     updateBaitShot();
   }
   watchFps(dt);
+}
+
+// the bathroom mirror on the yacht: re-rendered only while the camera is close in front of it, and it
+// shows the angler in full (head and all) even when the camera is too close for the body to be drawn
+let mirrorOf = null;
+const _mirP = new THREE.Vector3();
+function hookMirror() {
+  const y = world.yachtSpot && world.yachtSpot.prop;
+  if (!y || mirrorOf === y) return;
+  mirrorOf = y;
+  y.traverse((o) => {
+    if (!o.userData.isMirror) return;
+    let saved = null;
+    o.userData.live = (cam) => G.state !== 'drive' && onYacht() && o.getWorldPosition(_mirP).distanceTo(cam.position) < 3.2;
+    o.userData.before = () => { saved = avatar.reflectState.slice(); avatar.setReflect(true, false); };
+    o.userData.after = () => { if (saved) avatar.setReflect(...saved); };
+  });
 }
 
 // drop the graphics quality one step if the phone cannot keep up
@@ -5271,7 +5348,7 @@ window.__debug = {
   look,
   moveSpot: (id) => moveSpot(id),
   get spot() { return SPOT; },
-  walk, startWalk, stopWalk, walkGround, walkTo,
+  walk, startWalk, stopWalk, walkGround, walkTo, sitDown, standUp, seat, nearSeat,
   terrainHeight, teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
   avatar, renderer, scene, camera, sound, sim,
   colliders: () => [...world.colGrid.values()].flat(),
