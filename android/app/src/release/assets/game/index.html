@@ -380,6 +380,10 @@
   .shopItem { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; background: rgba(255,255,255,.06); margin-bottom: 8px; }
   .shopItem.equipped { outline: 2px solid #4cd964; }
   .rodSwatch { width: 12px; height: 54px; border-radius: 6px; }
+  .outfitSw { flex: none; width: 46px; height: 46px; border-radius: 12px; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,.35); box-shadow: inset 0 0 0 2px rgba(0,0,0,.15); }
+  .outfitSw span { font-size: 22px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+  .invOutfit .outfitSw { width: 40px; height: 40px; margin: 0 10px 0 4px; }
+  .invOutfit .eqMark { white-space: nowrap; }
   .shopItem .si { flex: 1; font-size: 14px; line-height: 1.45; }
   .shopItem button { min-width: 100px; padding: 10px; border-radius: 10px; border: none; font-weight: 800; font-size: 15px; background: #ffc23a; color: #3a2000; cursor: pointer; }
   .shopItem button:disabled { background: #555; color: #aaa; }
@@ -698,7 +702,7 @@
   #btnRecenter.show { display: block; }
   body.aquaOpen #btnRecenter { display: none !important; }
   #btnWalk { position: fixed; left: max(70px, calc(env(safe-area-inset-left) + 70px)); bottom: max(98px, calc(env(safe-area-inset-bottom) + 98px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(255,255,255,.3); }
-  body[data-state="ready"] #btnWalk { display: none; } /* walking is switched off */
+  body[data-state="ready"] #btnWalk { display: block; background: linear-gradient(135deg, rgba(30,60,110,.75), rgba(20,35,70,.75)); border-color: rgba(230,200,120,.6); }
   #btnBed { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(230,200,120,.6); background: linear-gradient(135deg, rgba(60,40,90,.8), rgba(25,30,70,.8)); }
   body.nearBed[data-state="walk"] #btnBed { display: block; }
   #btnSeat { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(230,200,120,.6); background: linear-gradient(135deg, rgba(110,70,40,.82), rgba(60,35,20,.82)); }
@@ -711,7 +715,7 @@
   #btnShower { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(160,220,255,.7); background: linear-gradient(135deg, rgba(40,110,160,.8), rgba(20,50,90,.8)); }
   body.atShower[data-state="walk"] #btnShower { display: block; }
   #btnFace { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(255,255,255,.35); }
-  body.onYacht[data-state="walk"] #btnFace { display: block; }
+  body[data-state="walk"] #btnFace { display: block; }
   body.facing #prompt { opacity: 0; }
   #btnHelm { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(230,200,120,.7); background: linear-gradient(135deg, rgba(30,60,110,.85), rgba(15,30,60,.85)); }
   body.atHelm[data-state="walk"] #btnHelm { display: block; }

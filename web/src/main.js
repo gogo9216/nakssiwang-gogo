@@ -26,6 +26,7 @@ import { WEATHERS, weatherAt, wxSlot, WX_SLOT_MS } from './weather.js';
 import { TRADE_BAITS, SELL_RATE, TICKS_PER_DAY, tickIndex, tickLabel, msToNextTick, priceOn, sellValue, eventOn, history, changePct, rumor } from './market.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
 import { findPath, nearestWalkable } from './yachtpath.js';
+import { OUTFITS, outfitById, dress, outfitSwatch } from './outfits.js';
 import { yachtFloor, inShower, atLadder, HELM, buildWake, yachtDeckY, YACHT_STATIONS, SEATS, DECK as YACHT_DECK } from './yacht.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
@@ -83,6 +84,10 @@ if (!save.cookIng || typeof save.cookIng !== 'object') save.cookIng = {};
 if (!save.fw || typeof save.fw !== 'object') save.fw = { one: 0, show: 0 }; // fireworks kits
 if (typeof save.fwAngle !== 'number') save.fwAngle = 35; // launch elevation the angler chose (degrees)
 if (!Array.isArray(save.dishes)) save.dishes = [];
+// clothes (v8.9)
+if (!Array.isArray(save.outfits)) save.outfits = ['basic'];
+if (!save.outfits.includes('basic')) save.outfits.unshift('basic');
+if (!save.outfits.includes(save.outfit)) save.outfit = 'basic';
 // beginner missions: all open at once (v6.2); v6.1 kept one at a time in save.mission = { i, n }
 if (!save.missions || typeof save.missions !== 'object') {
   save.missions = {};
@@ -296,7 +301,7 @@ function yachtStation(st) {
 function syncYacht() {
   if (world.yachtSpot) world.yachtSpot.prop.visible = ownsYacht();
   document.body.classList.toggle('onYacht', onYacht());
-  $('btnWalk').textContent = onYacht() ? '🚶 요트 둘러보기' : '🚶 걷기';
+  $('btnWalk').textContent = onYacht() ? '🚶 요트 둘러보기' : '🚶 둘러보기';
 }
 // ----------------------------------------------------------- the yacht's bed: lie down and sleep
 const RESTED_MS = 15 * 60 * 1000;
@@ -631,9 +636,55 @@ const tapMark = new THREE.Group();
 }
 const seen = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
 function clearPath() { walk.path = null; walk.stuckT = 0; walk.goal = null; }
+// local walking frame: deck coordinates on the yacht, plain world x/z on land
+const toLocal = (x, z) => onYacht() ? yachtLocal(x, z) : [x, z];
+const toWorld = (x, z) => onYacht() ? yachtWorld(x, z) : [x, z];
+/** ground the angler could stand on, or the water surface / bed, under (x, z) on land */
+function landSurface(x, z) { const g = walkGround(x, z); return g ?? Math.max(terrainHeight(x, z), 0); }
+/** land tap: march along the ray to where it meets the ground, the pier or the water */
+function tapLand() {
+  const o = tapRay.ray.origin, d = tapRay.ray.direction;
+  let prevT = 0;
+  for (let t = 0.4; t < 70; t += t < 12 ? 0.15 : 0.4) {
+    const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
+    if (y <= landSurface(x, z)) {
+      // refine between the last two samples
+      let a = prevT, b = t;
+      for (let i = 0; i < 8; i++) { const m = (a + b) / 2; if (o.y + d.y * m <= landSurface(o.x + d.x * m, o.z + d.z * m)) b = m; else a = m; }
+      return [o.x + d.x * b, o.z + d.z * b];
+    }
+    prevT = t;
+  }
+  return null;
+}
+/** nearest point the angler can stand on, searching rings round (x, z) on land */
+function nearestLand(x, z, R) {
+  if (walkGround(x, z) !== null) return [x, z];
+  for (let r = 0.4; r <= R; r += 0.4) {
+    let best = null, bd = 1e9;
+    for (let i = 0; i < 16; i++) {
+      const a = i / 16 * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (walkGround(px, pz) === null) continue;
+      const dd = (px - CAMERA_POS.x) ** 2 + (pz - CAMERA_POS.z) ** 2;
+      if (dd < bd) { bd = dd; best = [px, pz]; }
+    }
+    if (best) return best;
+  }
+  return null;
+}
 function tapMove(e) {
-  if (!onYacht() || !world.yachtSpot || shower.on) return false;
+  if (shower.on) return false;
   if (G.state !== 'walk' && G.state !== 'ready') return false;
+  if (!onYacht()) {
+    if (G.state === 'ready' || (SPOT.def.kind === 'boat' || SPOT.def.kind === 'ice')) return false; // on land, taps walk only in tour mode
+    const r = canvas.getBoundingClientRect();
+    tapRay.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    const p = tapLand();
+    const goal = p && nearestLand(p[0], p[1], 3);
+    if (!goal) { toast('거기는 갈 수 없어요', 1.2, 'bad'); return true; }
+    return walkTo(goal);
+  }
+  if (!world.yachtSpot) return false;
   const r = canvas.getBoundingClientRect();
   tapRay.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
   tapRay.far = 80;
@@ -650,25 +701,26 @@ function tapMove(e) {
 }
 /** walk on the yacht to the local deck point goal = [x, z] */
 function walkTo(goal) {
-  const [sx, sz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
-  const path = findPath(sx, sz, goal[0], goal[1]);
+  const [sx, sz] = toLocal(CAMERA_POS.x, CAMERA_POS.z);
+  // on land the angler heads straight for the spot and slides round trees and rocks on the way
+  const path = onYacht() ? findPath(sx, sz, goal[0], goal[1]) : [goal];
   if (!path) { toast('거기는 갈 수 없어요', 1.2, 'bad'); return true; }
   walk.path = path; walk.pathI = 0; walk.stuckT = 0; walk.goal = goal; walk.replans = 0; walk.best = 1e9; walk.noProg = 0;
   if (walk.face === null) walk.face = SPOT.yaw;
-  walk.mark = { lx: goal[0], lz: goal[1], y: yachtFloor(goal[0], goal[1]) ?? YACHT_DECK, t: 0 };
+  walk.mark = { lx: goal[0], lz: goal[1], y: onYacht() ? (yachtFloor(goal[0], goal[1]) ?? YACHT_DECK) : (walkGround(goal[0], goal[1]) ?? 0), t: 0 };
   walk.markA = 1;
   if (!tapMark.parent) scene.add(tapMark);
   Haptics.tick();
   return true;
 }
 function updateTapMark(dt) {
-  const m = walk.mark, show = m && G.state === 'walk' && onYacht();
+  const m = walk.mark, show = m && G.state === 'walk';
   walk.markA = show ? (walk.path ? Math.min(1, walk.markA + dt * 6) : Math.max(0, walk.markA - dt * 2.5)) : 0;
   tapMark.visible = walk.markA > 0.01;
   if (!tapMark.visible) return;
   m.t += dt;
-  const [x, z] = yachtWorld(m.lx, m.lz);
-  tapMark.position.set(x, m.y + 0.035 + yachtDeckLift(x, z), z);
+  const [x, z] = toWorld(m.lx, m.lz);
+  tapMark.position.set(x, m.y + 0.035 + (onYacht() ? yachtDeckLift(x, z) : 0), z);
   tapMark.scale.setScalar(1 + 0.18 * Math.sin(m.t * 6) * (walk.path ? 1 : 0) + (1 - walk.markA) * 0.6);
   tapMark.userData.mat.opacity = 0.85 * walk.markA;
 }
@@ -680,7 +732,7 @@ function waterAhead(yaw) {
   return false;
 }
 // walking around freely is switched off: the angler moves only between the fixed fishing points
-const WALK_ENABLED = false;
+const WALK_ENABLED = true;
 function startWalk() {
   if (G.state !== 'ready') return;
   if (onYacht()) {
@@ -695,6 +747,9 @@ function startWalk() {
   if (SPOT.def.kind === 'boat' || SPOT.def.kind === 'ice') { toast('여기서는 걸을 수 없어요 · 📍로 물가로 돌아가세요', 2, 'bad'); return; }
   if (!SPOT.free) SPOT = freeSpot(CAMERA_POS.x, CAMERA_POS.z, SPOT.yaw);
   walk.speed = 0;
+  foldLook();
+  clearPath(); walk.face = SPOT.yaw;
+  tp.zoom = 2.6;
   setState('walk');
   Haptics.tick();
 }
@@ -719,7 +774,17 @@ function stopWalk() {
     toast(`🛥️ 요트 ${best.name}에서 낚시 시작`, 1.6);
     return;
   }
-  if (!waterAhead(SPOT.yaw)) { toast('앞쪽에 물이 없어요 · 물을 바라보고 다시 눌러 주세요', 2, 'bad'); return; }
+  // fish the way the angler faces; if that's dry land, turn to the nearest water
+  let fy = walk.face ?? SPOT.yaw;
+  if (!waterAhead(fy)) {
+    let best = null;
+    for (let i = 1; i <= 12 && best === null; i++) for (const s of [1, -1]) { const a = wrapA(fy + s * i * Math.PI / 12); if (waterAhead(a)) { best = a; break; } }
+    if (best === null) { toast('근처에 물이 없어요 · 물가로 가서 다시 눌러 주세요', 2, 'bad'); return; }
+    fy = best;
+  }
+  clearPath(); walk.face = null;
+  SPOT.yaw = fy;
+  look.tYaw = look.yaw = 0; look.tPitch = look.pitch = 0;
   const d = namedSpotAt(CAMERA_POS.x, CAMERA_POS.z);
   SPOT.def = d;
   save.walkPos[save.loc] = { x: CAMERA_POS.x, z: CAMERA_POS.z, yaw: SPOT.yaw };
@@ -756,8 +821,8 @@ function updateWalk(dt) {
   if (keyMove) { clearPath(); walk.face = null; } // the keys take over (keyboard)
   // following a tapped path: head for the next corner, easing to a stop at the end
   let pathOn = false, remain = 0, turnK = 1;
-  if (walk.path && onYacht()) {
-    const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
+  if (walk.path) {
+    const [lx, lz] = toLocal(CAMERA_POS.x, CAMERA_POS.z);
     const P = walk.path;
     while (walk.pathI < P.length && Math.hypot(P[walk.pathI][0] - lx, P[walk.pathI][1] - lz) < (walk.pathI < P.length - 1 ? 0.15 : 0.07)) walk.pathI++;
     if (walk.pathI >= P.length) clearPath();
@@ -765,7 +830,7 @@ function updateWalk(dt) {
       const wp = P[walk.pathI];
       remain = Math.hypot(wp[0] - lx, wp[1] - lz);
       for (let i = walk.pathI + 1; i < P.length; i++) remain += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
-      const [wx, wz] = yachtWorld(wp[0], wp[1]);
+      const [wx, wz] = toWorld(wp[0], wp[1]);
       const want = Math.atan2(-(wx - CAMERA_POS.x), -(wz - CAMERA_POS.z));
       const d = wrapA(want - walk.face);
       // a person turns their body toward where they are going, slowing for sharp turns
@@ -823,8 +888,8 @@ function updateWalk(dt) {
       walk.stuckT = moved ? Math.max(0, walk.stuckT - dt) : walk.stuckT + dt;
       if (remain < walk.best - 0.03) { walk.best = remain; walk.noProg = 0; } else walk.noProg += dt;
       if (walk.stuckT > 0.25 || walk.noProg > 0.6) {
-        const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
-        const np = walk.replans++ < 5 && walk.goal ? findPath(lx, lz, walk.goal[0], walk.goal[1]) : null;
+        const [lx, lz] = toLocal(CAMERA_POS.x, CAMERA_POS.z);
+        const np = onYacht() && walk.replans++ < 5 && walk.goal ? findPath(lx, lz, walk.goal[0], walk.goal[1]) : null;
         if (np) { walk.path = np; walk.pathI = 0; walk.stuckT = 0; walk.noProg = 0; walk.best = 1e9; }
         else clearPath();
       }
@@ -860,6 +925,7 @@ scene.add(fill, fill.target);
 world.setHour(useRealTime() ? realHour() : save.hour);
 const rod = new Rod(scene);
 const avatar = new Avatar(scene);
+if (save.outfit !== 'basic') setTimeout(() => dress(avatar, outfitById(save.outfit)), 1500); // dyed once the start-up rush is over
 const bobber = new Bobber(scene);
 // hook and bait under the bobber, seen while the line is out of the water
 const baitRig = new BaitRig(scene, () => createFish(SPECIES.find((s) => s.id === 'loach'), 8));
@@ -900,7 +966,7 @@ const baseQuat = new THREE.Quaternion();
 // The camera follows behind the angler's shoulder (like an open-world game); dragging orbits it and
 // the angler walks where the camera looks. It is pulled in when a wall or the roof is in the way.
 const tp = { blend: 0, dist: 2.6, zoom: 2.4, head: new THREE.Vector3(), cols: null, colsOf: null };
-const tpView = () => (G.state === 'walk' || G.state === 'seat') && onYacht();
+const tpView = () => G.state === 'walk' || (G.state === 'seat' && onYacht());
 const tpRay = new THREE.Raycaster();
 function tpColliders() {
   const y = world.yachtSpot && world.yachtSpot.prop;
@@ -939,6 +1005,13 @@ function thirdPerson(dt, bob) {
   tpRay.far = d + 0.3;
   const hit = tpRay.intersectObjects(tpColliders(), false)[0];
   if (hit) d = Math.max(0.35, hit.distance - 0.22);
+  if (!onYacht()) {
+    // on land: hills, banks and the water surface stop the camera
+    for (let s = 0.3; s < d; s += 0.2) {
+      const x = _tpA.x + _tpD.x * s, y = _tpA.y + _tpD.y * s, z = _tpA.z + _tpD.z * s;
+      if (y < Math.max(terrainHeight(x, z), 0.05) + 0.25) { d = Math.max(0.35, s - 0.25); break; }
+    }
+  }
   // pull in at once, ease back out
   tp.dist = d < tp.dist ? d : tp.dist + (d - tp.dist) * Math.min(1, dt * 2.5);
   _tpB.copy(_tpA).addScaledVector(_tpD, tp.dist);
@@ -1614,7 +1687,7 @@ function update(dt) {
         : `🛋️ ${nearSeat().name}예요 · <b>🪑 앉기</b>를 눌러 앉아 보세요`);
       else if (nearBed()) prompt(`🛏️ 침대 옆이에요 · <b>🛏️ 침대에 눕기</b>를 눌러 누워 보세요<br><small>누워서 <b>😴 잠자기</b>를 하면 개운해져서 한동안 경험치가 더 올라요</small>`);
       else if (onYacht()) prompt(`👆 가고 싶은 곳을 <b>터치</b>하면 걸어가요 · 드래그로 카메라 돌리기 · 두 손가락으로 확대<br><small>멀리 누르면 뛰어가요 · <b>🙂 얼굴 보기</b>로 내 얼굴 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
-      else prompt(`🚶 <b>▲▼</b> 앞뒤 · <b>◀▶</b> 옆걸음 · <b>↺↻</b> 돌기 · 드래그로 둘러보기<br><small>계속 누르면 뛰어요 · 물가에서 발밑을 내려다보면 물에 비친 내 모습 · 마음에 드는 곳에서 <b>여기서 낚시</b></small>`);
+      else prompt(`👆 가고 싶은 곳을 <b>터치</b>하면 걸어가요 · 드래그로 카메라 돌리기 · 두 손가락으로 확대<br><small>멀리 누르면 뛰어가요 · <b>🙂 얼굴 보기</b>로 내 얼굴 · 마음에 드는 물가에서 <b>여기서 낚시</b></small>`);
       break;
     }
 
@@ -2089,7 +2162,7 @@ function updateRodAndLine(dt) {
     ['ready', 'walk', 'charging', 'casting', 'retrieve'].includes(st) && bobber.group.visible && !(st === 'casting' && G.bobberPos.y < 0.05));
 
   const bendTarget = end;
-  const stowed = (st === 'walk' && onYacht()) || st === 'bed' || st === 'seat' || st === 'drive'; // the rod stays in the holder while touring the yacht
+  const stowed = st === 'walk' || st === 'bed' || st === 'seat' || st === 'drive'; // the rod stays in the holder while touring the yacht
   if (stowed) { bobber.group.visible = false; baitRig.update(G.bobberPos, 0, false); }
   const rodVisible = st !== 'showcase' && !stowed;
   rod.blank.visible = rod.handle.visible = rod.reel.visible = rodVisible;
@@ -2574,7 +2647,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (pinch.pts.size > 1) return;
   if (G.panel !== null || !LOOK_FREE.has(G.state)) return;
   const now = performance.now();
-  if (now - look.lastTap < 300 && !onYacht()) { recenterLook(); look.lastTap = 0; return; } // double tap: look back at the water
+  if (now - look.lastTap < 300 && !onYacht() && !tpView()) { recenterLook(); look.lastTap = 0; return; } // double tap: look back at the water
   look.lastTap = now;
   look.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: now };
   canvas.setPointerCapture(e.pointerId);
@@ -3116,6 +3189,49 @@ function equipRod(id) {
   if ($('invDrawer').classList.contains('show')) renderInventory();
   if (G.panel === 'panelShop') renderShop();
 }
+// ---------------------------------------------------------------- clothes (v8.9)
+function wearOutfit(id) {
+  if (save.outfit === id || !save.outfits.includes(id)) return;
+  const o = outfitById(id);
+  save.outfit = id;
+  persist();
+  dress(avatar, o);
+  sound.click(); Haptics.tick();
+  const tour = G.state === 'walk' || G.state === 'seat';
+  toast(`${o.icon} ${o.name}(으)로 갈아입었어요${tour ? '' : ' · 🚶 둘러보기로 확인'}`, 2.4, 'good');
+  if ($('invDrawer').classList.contains('show')) renderInventory();
+  if (G.panel === 'panelShop') renderShop();
+}
+function shopOutfitSection(list) {
+  const h = document.createElement('h3');
+  h.className = 'shopHead'; h.id = 'shopOutfitHead';
+  h.innerHTML = `👕 옷 (${OUTFITS.length}벌) <small style="font-weight:400;opacity:.7;font-size:12px">· 산 옷은 🎒 인벤토리에서 갈아입어요</small>`;
+  list.appendChild(h);
+  for (const o of OUTFITS) {
+    const owned = save.outfits.includes(o.id), on = save.outfit === o.id;
+    const lvOk = save.char.level >= (o.lv || 1);
+    const el = document.createElement('div');
+    el.className = 'shopItem decorItem outfitItem' + (on ? ' equipped' : '');
+    el.innerHTML = `<div class="outfitSw" style="${outfitSwatch(o)}"><span>${o.icon}</span></div>
+      <div class="si"><b>${o.name}</b>${o.lv ? ` <small class="tag ${lvOk ? '' : 'lvLock'}">${lvOk ? '' : '🔒 '}Lv.${o.lv}</small>` : ''}<br><small>${o.desc}</small></div>`;
+    const btn = document.createElement('button');
+    if (on) { btn.textContent = '입는 중'; btn.disabled = true; }
+    else if (owned) { btn.textContent = '갈아입기'; btn.onclick = () => wearOutfit(o.id); }
+    else {
+      btn.textContent = lvOk ? `💰 ${o.price.toLocaleString()}` : `🔒 Lv.${o.lv} 필요`;
+      btn.disabled = !lvOk || save.coins < o.price;
+      btn.onclick = () => {
+        if (save.coins < o.price || !lvOk) return;
+        save.coins -= o.price; save.outfits.push(o.id);
+        updateHud(true); sound.coin(); Haptics.catch();
+        wearOutfit(o.id);
+        renderShop();
+      };
+    }
+    el.appendChild(btn);
+    list.appendChild(el);
+  }
+}
 function updateInvBtn() {
   const r = RODS[save.rod];
   $('invRodSw').style.background = r.color;
@@ -3141,6 +3257,20 @@ function renderInventory() {
     const sp = rodSellPrice(r);
     d.appendChild(invLine(el, [sellButton(r.id === 0 ? '기본 장비' : save.rod === r.id ? '장착 중' : `판매<small>+${sp.toLocaleString()}</small>`, r.id === 0 || save.rod === r.id, true, () => {
       save.owned = save.owned.filter((x) => x !== r.id); sellDone(sp, `🎣 ${r.name}`);
+    })]));
+  }
+  const outs = OUTFITS.filter((o) => save.outfits.includes(o.id));
+  hd(`👕 옷 ${outs.length}/${OUTFITS.length}`);
+  for (const o of outs) {
+    const el = document.createElement('button');
+    el.className = 'baitItem invOutfit' + (save.outfit === o.id ? ' on' : '');
+    el.innerHTML = `<span class="outfitSw" style="${outfitSwatch(o)}"><span>${o.icon}</span></span>
+      <span class="bn"><b>${o.name}</b><small>${o.desc.split(' · ')[0]}</small></span>
+      <span class="eqMark">${save.outfit === o.id ? '입는 중' : '입기'}</span>`;
+    el.onclick = () => wearOutfit(o.id);
+    const sp = Math.floor(o.price * 0.4);
+    d.appendChild(invLine(el, [sellButton(o.id === 'basic' ? '기본 옷' : save.outfit === o.id ? '입는 중' : `판매<small>+${sp.toLocaleString()}</small>`, o.id === 'basic' || save.outfit === o.id, true, () => {
+      save.outfits = save.outfits.filter((x) => x !== o.id); sellDone(sp, `👕 ${o.name}`);
     })]));
   }
   hd('🪱 미끼');
@@ -5001,6 +5131,7 @@ function renderShop() {
     el.appendChild(box);
     list.appendChild(el);
   }
+  shopOutfitSection(list);
   shopCookSection(list);
   shopFireworksSection(list);
   const h = document.createElement('h3');
@@ -5350,7 +5481,7 @@ window.__debug = {
   get spot() { return SPOT; },
   walk, startWalk, stopWalk, walkGround, walkTo, sitDown, standUp, seat, nearSeat,
   terrainHeight, teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
-  avatar, renderer, scene, camera, sound, sim,
+  avatar, renderer, scene, camera, sound, sim, wearOutfit, dress: (id) => dress(avatar, outfitById(id)),
   colliders: () => [...world.colGrid.values()].flat(),
   G, input, world, save,
   pacing: () => ({ waits: Array.from({ length: 4000 }, biteWait), heat: spotHeatNow(), key: spotKey() }),

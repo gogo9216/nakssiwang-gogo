@@ -228,7 +228,8 @@ export class Avatar {
     };
     skinned(HUMAN.body, mat.body);
     skinned(HUMAN.boots, mat.body);
-    skinned(HUMAN.vest, mat.vest);
+    this.vestMesh = skinned(HUMAN.vest, mat.vest);
+    this.mat = mat; // outfits swap the textures (outfits.js)
     // the animation's zero pose
     const B = {};
     N.forEach((nd, i) => {
