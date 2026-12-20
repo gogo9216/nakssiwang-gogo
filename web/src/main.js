@@ -438,6 +438,12 @@ const KNOT = 1.944;
 /** up on the flybridge, at the wheel */
 const atHelm = () => G.state === 'walk' && onYacht() && !!world.yachtSpot && walk.level === 1 && atWheel(...yachtLocal(CAMERA_POS.x, CAMERA_POS.z));
 /** at the foot of the ladder (deck) or at its head (flybridge): 'up' / 'down' / null */
+/** within reach of the foot (up) or the head (down) of the ladder on the current level */
+function nearAccess(dir) {
+  if (!onYacht() || !world.yachtSpot || walk.level !== (dir === 'up' ? 0 : 1)) return false;
+  const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z), a = dir === 'up' ? LADDER.foot : LADDER.land;
+  return ladderHere() === dir || Math.hypot(lx - a[0], lz - a[1]) < 1.0;
+}
 function ladderHere() {
   if (G.state !== 'walk' || !onYacht() || !world.yachtSpot || shower.on) return null;
   const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
@@ -507,14 +513,16 @@ function stopDrive() {
 // ----------------------------------------------------------- the flybridge ladder (v9.4)
 // The angler climbs the ladder hand over hand: feet on the rungs, hands on the two rails, facing the
 // ladder; at the top they step through the gap in the rail onto the flybridge (and the other way down).
-const climb = { dir: 'up', u: 0, T: 3.2, face: 0, phase: 0, legs: 0, then: null, foot: [0, 0, 0] };
+const climb = { dir: 'up', u: 0, T: 3.2, face: 0, phase: 0, legs: 0, then: null, foot: [0, 0, 0], from: null };
 const rungZ = (h) => LADDER.b[1] + (LADDER.t[1] - LADDER.b[1]) * (h - LADDER.b[0]) / (LADDER.t[0] - LADDER.b[0]);
 const CLIMB_A = 0.12, CLIMB_B = 0.84; // the parts of the climb spent stepping onto / off the ladder
 /** where the feet are at u (0 = at the foot of the ladder on deck, 1 = on the flybridge landing): [x, y, z, onRungs] */
 function climbFeet(u) {
   const back = (h) => rungZ(h) + 0.3; // the body hangs a little behind the rungs
-  if (u < CLIMB_A) { const k = u / CLIMB_A; return [LADDER.x, YACHT_DECK, LADDER.foot[1] + (back(YACHT_DECK) - LADDER.foot[1]) * k, 0]; }
-  if (u > CLIMB_B) { const k = (u - CLIMB_B) / (1 - CLIMB_B); return [LADDER.x, FLY_Y, back(FLY_Y) + (LADDER.land[1] - back(FLY_Y)) * k, 0]; }
+  // stepping on starts (and stepping off ends) where the angler actually stood, not exactly on the mark
+  const f0 = climb.dir === 'up' && climb.from ? climb.from : LADDER.foot, f1 = climb.dir === 'down' && climb.from ? climb.from : LADDER.land;
+  if (u < CLIMB_A) { const k = u / CLIMB_A; return [f0[0] + (LADDER.x - f0[0]) * k, YACHT_DECK, f0[1] + (back(YACHT_DECK) - f0[1]) * k, 0]; }
+  if (u > CLIMB_B) { const k = (u - CLIMB_B) / (1 - CLIMB_B); return [LADDER.x + (f1[0] - LADDER.x) * k, FLY_Y, back(FLY_Y) + (f1[1] - back(FLY_Y)) * k, 0]; }
   const k = (u - CLIMB_A) / (CLIMB_B - CLIMB_A), e = k * k * (3 - 2 * k) * 0.3 + k * 0.7;
   const h = YACHT_DECK + (FLY_Y - YACHT_DECK) * e;
   return [LADDER.x, h, back(h), 1];
@@ -525,6 +533,7 @@ function startClimb(dir, then) {
   for (const k in walk.keys) walk.keys[k] = 0;
   walk.speed = 0;
   climb.dir = dir; climb.u = dir === 'up' ? 0 : 1; climb.then = then; climb.phase = 0; climb.legs = 0;
+  climb.from = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
   // facing the ladder (toward the bow) both ways: down it the angler backs down the rungs
   const [ax, az] = yachtWorld(LADDER.x, 0), [bx, bz] = yachtWorld(LADDER.x, -1);
   climb.face = Math.atan2(-(bx - ax), -(bz - az));
@@ -776,11 +785,14 @@ function tapMove(e) {
   tapRay.far = 80;
   const hit = tapRay.intersectObject(world.yachtSpot.prop, true).find((h) => h.object.isMesh && !h.object.isPoints && seen(h.object) && h.object.material && h.object.material.opacity !== 0);
   if (!hit) return false;
-  const [lx, lz] = yachtLocal(hit.point.x, hit.point.z);
-  // which level was touched: the top of the hardtop (an upward-facing surface up there) is the
-  // flybridge; the ceiling seen from the salon below is not
-  const up = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).y : 1;
-  const tl = hit.point.y > yachtDeckY(lz) + 2.05 && up > 0.3 ? 1 : 0;
+  const prop = world.yachtSpot.prop;
+  const lp = prop.worldToLocal(hit.point.clone()), lx = lp.x, lz = lp.z;
+  // which level was touched: anything at the height of the hardtop or above it (its edge, the
+  // rails, the radar arch, the helm, the flybridge floor, and the hardtop seen from below out in the
+  // cockpit) means the flybridge; from inside the cabin (ceiling, tops of the walls) it stays on the deck
+  const cl = prop.worldToLocal(camera.position.clone());
+  const inCabin = Math.abs(cl.x) < 1.6 && cl.z > -4.2 && cl.z < 3.6 && cl.y < FLY_Y - 0.2;
+  const tl = lp.y > yachtDeckY(lz) + 2.0 && !inCabin ? 1 : 0;
   const goal = nearestWalkable(lx, lz, 1.6, tl);
   if (!goal) { toast('거기는 갈 수 없어요', 1.2, 'bad'); return true; }
   if (G.state === 'ready') startWalk();
@@ -926,7 +938,7 @@ function updateWalk(dt) {
     if (walk.pathI >= P.length) {
       const th = walk.then;
       clearPath();
-      if (th && ladderHere() === th.dir) startClimb(th.dir, th);
+      if (th && nearAccess(th.dir)) startClimb(th.dir, th);
     }
     else {
       const wp = P[walk.pathI];
@@ -993,7 +1005,12 @@ function updateWalk(dt) {
         const [lx, lz] = toLocal(CAMERA_POS.x, CAMERA_POS.z);
         const np = onYacht() && walk.replans++ < 5 && walk.goal ? findPath(lx, lz, walk.goal[0], walk.goal[1], walk.level) : null;
         if (np) { walk.path = np; walk.pathI = 0; walk.stuckT = 0; walk.noProg = 0; walk.best = 1e9; }
-        else clearPath();
+        else {
+          // caught on the corner by the ladder: close enough, so just take hold of it and climb
+          const th = walk.then;
+          clearPath();
+          if (th && nearAccess(th.dir)) startClimb(th.dir, th);
+        }
       }
     }
     const before = walk.phase;
@@ -5935,7 +5952,7 @@ window.__debug = {
   look,
   moveSpot: (id) => moveSpot(id),
   get spot() { return SPOT; },
-  walk, startWalk, stopWalk, walkGround, walkTo, climb, startClimb, ladderHere, sitDown, standUp, seat, nearSeat,
+  walk, startWalk, stopWalk, walkGround, walkTo, climb, startClimb, ladderHere, tapRay, sitDown, standUp, seat, nearSeat,
   terrainHeight, teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
   avatar, renderer, scene, camera, sound, sim, photo, album, openAlbum, viewPhoto, renderAlbum, wearOutfit, dress: (id) => dress(avatar, outfitById(id)),
   colliders: () => [...world.colGrid.values()].flat(),
