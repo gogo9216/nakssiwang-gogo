@@ -23,7 +23,11 @@ export class Sound {
     // each fishing place has its own soundscape (ambience.js)
     // the soundscape has its own bus so it can be ducked (arrival effect)
     this.ambBus = this.ctx.createGain();
-    this.ambBus.connect(this.master);
+    // background mute (the aquarium is quiet): soundscape, weather and the yacht's engine go through it
+    this.bgMute = this.ctx.createGain();
+    this.bgMute.gain.value = this.bgMuted ? 0 : 1;
+    this.bgMute.connect(this.master);
+    this.ambBus.connect(this.bgMute);
     this.amb = new Ambience(this.ctx, this.ambBus, this.noise);
     this.amb.setHour(this.sceneHour ?? 12);
     this.amb.setScene(this.sceneId || 'lake');
@@ -33,6 +37,15 @@ export class Sound {
   /** switch the background soundscape to a place (cross-fades); safe before init */
   setScene(id) { this.sceneId = id; if (this.amb) this.amb.setScene(id); }
   setHour(h) { this.sceneHour = h; if (this.amb) this.amb.setHour(h); }
+  /** fade the background (soundscape, weather, engine) out or back in; safe before init */
+  setBgMuted(on) {
+    this.bgMuted = on;
+    if (!this.bgMute) return;
+    const g = this.bgMute.gain, t = this.ctx.currentTime;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(on ? 0 : 1, t + (on ? 0.35 : 0.8));
+  }
 
   suspend() { if (this.ctx) this.ctx.suspend(); }
   resume() { if (this.ctx && this.enabled) this.ctx.resume(); }
@@ -258,8 +271,8 @@ export class Sound {
       const n = this._noiseSrc();
       const nb = c.createBiquadFilter(); nb.type = 'bandpass'; nb.frequency.value = 600; nb.Q.value = 0.6;
       const ng = c.createGain(); ng.gain.value = 0;
-      o.connect(lp); o2.connect(lp); lp.connect(g).connect(this.master);
-      n.connect(nb).connect(ng).connect(this.master);
+      o.connect(lp); o2.connect(lp); lp.connect(g).connect(this.bgMute || this.master);
+      n.connect(nb).connect(ng).connect(this.bgMute || this.master);
       o.start(); o2.start(); n.start();
       this.eng = { o, o2, lp, g, ng };
     }
