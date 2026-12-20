@@ -865,6 +865,7 @@
   #fwBox button b { position: absolute; right: -4px; bottom: -4px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: #ff4f8a; font-size: 12px; line-height: 22px; font-weight: 800; box-sizing: border-box; }
   @keyframes fwPulse { from { box-shadow: 0 0 8px rgba(255,140,200,.35); } to { box-shadow: 0 0 20px rgba(255,190,110,.75); } }
   body.cine #fwBox, body.aquaOpen #fwBox { display: none; }
+  body:has(#fwBox.on) #btnWalk { left: max(150px, calc(env(safe-area-inset-left) + 150px)); } /* clear of the fireworks angle control */
   #missionChip { position: fixed; z-index: 5; left: max(12px, env(safe-area-inset-left)); top: max(64px, calc(env(safe-area-inset-top) + 64px)); display: flex; gap: 8px; align-items: center; max-width: min(300px, 36vw); padding: 7px 12px 9px 9px; border-radius: 14px; color: #fff; text-align: left; cursor: pointer; border: 1px solid rgba(255,214,120,.55); font-family: inherit; }
   #missionChip.gone { display: none; }
   body:not([data-state="ready"]):not([data-state="waiting"]):not([data-state="approach"]):not([data-state="nibble"]):not([data-state="walk"]) #missionChip, body.cine #missionChip, body.aquaOpen #missionChip, body:has(.panel.show) #missionChip, body:has(#invDrawer.show) #missionChip { display: none; }
@@ -950,7 +951,7 @@
   @media (max-width: 760px) { .mkMain { flex-direction: column; } .mkList { width: 100%; } }
 
   /* ---- photo mode (v9.0) */
-  #btnPhoto { position: fixed; left: max(12px, env(safe-area-inset-left)); top: calc(50% - 26px); z-index: 6; display: none; width: 52px; height: 52px; border-radius: 50%; font-size: 24px; color: #fff; border: 1px solid rgba(255,255,255,.35); }
+  #btnPhoto { position: fixed; right: max(140px, calc(env(safe-area-inset-right) + 140px)); bottom: max(279px, calc(env(safe-area-inset-bottom) + 279px)); /* beside the inventory button, clear of the fireworks on the left */ z-index: 6; display: none; width: 52px; height: 52px; border-radius: 50%; font-size: 24px; color: #fff; border: 1px solid rgba(255,255,255,.35); }
   body[data-state="ready"] #btnPhoto, body[data-state="walk"] #btnPhoto, body[data-state="seat"] #btnPhoto, body[data-state="bed"] #btnPhoto, body[data-state="drive"] #btnPhoto, body[data-state="waiting"] #btnPhoto { display: block; }
   body.aquaOpen #btnPhoto, body.cine #btnPhoto { display: none !important; }
   #photoUI { position: fixed; inset: 0; z-index: 40; display: none; pointer-events: none; }
@@ -979,6 +980,31 @@
   #photoFlash { position: fixed; inset: 0; z-index: 41; background: #fff; opacity: 0; pointer-events: none; }
   #photoFlash.go { animation: phFlash .45s ease-out; }
   @keyframes phFlash { 0% { opacity: .95; } 100% { opacity: 0; } }
+
+  /* ---- photo album (v9.1) */
+  #albumCount { font-size: 14px; font-weight: 400; opacity: .7; }
+  #albumGrid { overflow-y: auto; flex: 1; }
+  .albumDay { margin: 10px 2px 6px; font-size: 13px; font-weight: 700; color: #ffd77a; }
+  .albumRow { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .albumTile { position: relative; padding: 0; border: 1px solid rgba(255,255,255,.18); border-radius: 10px; overflow: hidden; background: #000; cursor: pointer; aspect-ratio: 16 / 9; }
+  .albumTile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .albumTile span { position: absolute; left: 6px; bottom: 5px; font-size: 11px; color: #fff; text-shadow: 0 1px 3px #000; }
+  .albumTile:active { transform: scale(.97); }
+  .albumEmpty { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 40px; font-size: 40px; text-align: center; color: #fff; }
+  .albumEmpty b { font-size: 17px; }
+  .albumEmpty small { font-size: 13px; opacity: .75; line-height: 1.6; }
+  .albumLink { background: rgba(90,160,255,.14) !important; border-color: rgba(120,180,255,.45) !important; }
+  #albumView { position: fixed; inset: 0; z-index: 35; background: #000; display: none; }
+  #albumView.show { display: block; }
+  #albumImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #albumTop { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: flex-start; gap: 12px; padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 24px max(14px, env(safe-area-inset-left)); background: linear-gradient(rgba(0,0,0,.65), rgba(0,0,0,0)); color: #fff; }
+  #albumCap { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+  #albumCap small { font-size: 12px; opacity: .75; }
+  #albumPos { font-size: 13px; opacity: .8; padding-top: 10px; }
+  #albumBack { width: 42px; height: 42px; border-radius: 50%; font-size: 18px; color: #fff; border: 1px solid rgba(255,255,255,.35); flex: none; }
+  #albumBar { position: absolute; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; }
+  #albumBar button { padding: 9px 14px; border-radius: 18px; font-size: 13.5px; color: #fff; border: 1px solid rgba(255,255,255,.3); white-space: nowrap; font-family: inherit; }
+  #albumBar button:disabled { opacity: .3; }
 </style>
 </head>
 <body data-state="title">
@@ -1030,7 +1056,7 @@
 <div id="photoUI">
   <div id="photoVig"></div>
   <div id="photoHint" class="glass">드래그로 구도 잡기 · 두 손가락으로 확대 · 화면을 터치하면 그곳으로 걸어가요</div>
-  <div id="photoTop"><button id="photoSelfie" class="glass">🤳 셀카</button><button id="photoStamp" class="glass"></button></div>
+  <div id="photoTop"><button id="photoAlbum" class="glass">🖼️ 앨범</button><button id="photoSelfie" class="glass">🤳 셀카</button><button id="photoStamp" class="glass"></button></div>
   <button id="photoClose" class="glass" aria-label="사진 모드 닫기">✕</button>
   <button id="photoShutter" aria-label="찰칵"><i></i></button>
   <div id="photoFilters"></div>
@@ -1103,6 +1129,15 @@
   </div>
 </div>
 
+<div id="panelAlbum" class="panel glass">
+  <h2>🖼️ 사진 앨범 <small id="albumCount"></small><span class="grow"></span><button class="close">✕</button></h2>
+  <div class="body" id="albumGrid"></div>
+  <div id="albumView">
+    <img id="albumImg" alt="" draggable="false">
+    <div id="albumTop"><div id="albumCap"></div><span id="albumPos"></span><button id="albumBack" class="glass" aria-label="닫기">✕</button></div>
+    <div id="albumBar"><button id="albumPrev" class="glass">◀</button><button id="albumShare" class="glass">📤 공유</button><button id="albumSave" class="glass">💾 사진첩에 저장</button><button id="albumDel" class="glass">🗑️ 삭제</button><button id="albumNext" class="glass">▶</button></div>
+  </div>
+</div>
 <div id="panelMarket" class="panel glass">
   <h2>📈 미끼 시세<span class="grow"></span><button class="close">✕</button></h2>
   <div class="body" id="marketBody"></div>

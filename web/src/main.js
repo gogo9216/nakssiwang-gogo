@@ -27,6 +27,7 @@ import { TRADE_BAITS, SELL_RATE, TICKS_PER_DAY, tickIndex, tickLabel, msToNextTi
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
 import { findPath, nearestWalkable } from './yachtpath.js';
 import { OUTFITS, outfitById, dress, outfitSwatch } from './outfits.js';
+import { ALBUM_MAX, albumAdd, albumPut, albumDel, albumGet, albumCount, albumList, thumbOfCanvas, blobOfCanvas, blobToB64 } from './album.js';
 import { yachtFloor, inShower, atLadder, HELM, buildWake, yachtDeckY, YACHT_STATIONS, SEATS, DECK as YACHT_DECK } from './yacht.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
@@ -2460,7 +2461,9 @@ function takePhotoNow() {
   const d = new Date();
   const name = `nakssiwang_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}.jpg`;
   photo.last = { url, name };
+  photo.lastId = null;
   savePhoto(url, name);
+  photo.saving = keepInAlbum(c, name, photo.uri);
 }
 function savePhoto(url, name) {
   const N = window.FishingNative;
@@ -2498,6 +2501,152 @@ function showPhotoShot(url, msg, canShare) {
   clearTimeout(photo.hideT);
   photo.hideT = setTimeout(() => box.classList.remove('show'), 4500);
 }
+// ---------------------------------------------------------------- photo album (v9.1)
+// every shot is also kept in the game (IndexedDB): a grid by day, and a full-screen viewer with
+// swipe, share, save to the phone's gallery again, and delete
+const album = { list: [], i: -1, url: null, delAsk: false };
+function photoMeta() {
+  const L = locationById(save.loc), h = world.hour, hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+  return { loc: `${L.icon} ${L.name}`, spot: SPOT.def.name, when: `${hourLabel(h)} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`, filter: photoFilter().name };
+}
+async function keepInAlbum(c, name, uri) {
+  try {
+    const n = await albumCount();
+    if (n >= ALBUM_MAX) { toast(`🖼️ 앨범이 가득 찼어요 (${ALBUM_MAX}장) · 오래된 사진을 지워 주세요`, 2.6, 'warn'); return; }
+    const blob = await blobOfCanvas(c);
+    const id = await albumAdd({ t: Date.now(), blob, thumb: thumbOfCanvas(c), w: c.width, h: c.height, name, uri: uri || null, ...photoMeta() });
+    photo.lastId = id;
+  } catch (e) { /* no IndexedDB: the gallery copy is still there */ }
+}
+const dayOf = (t) => { const d = new Date(t); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`; };
+function openAlbum(id) {
+  exitPhoto();
+  $('invDrawer').classList.remove('show');
+  openPanel('panelAlbum');
+  renderAlbum().then(() => { if (id != null) { const i = id === 'newest' ? 0 : album.list.findIndex((r) => r.id === id); if (i >= 0) viewPhoto(i); } });
+}
+async function renderAlbum() {
+  const grid = $('albumGrid');
+  try { album.list = await albumList(); } catch (e) { album.list = []; }
+  $('albumCount').textContent = album.list.length ? `${album.list.length}장` : '';
+  grid.innerHTML = '';
+  if (!album.list.length) {
+    grid.innerHTML = `<div class="albumEmpty">📷<b>아직 찍은 사진이 없어요</b><small>낚시하다가 오른쪽 위 📷 버튼으로 풍경이나 셀카를 찍어 보세요.<br>찍은 사진은 여기와 휴대폰 사진첩에 함께 남아요.</small></div>`;
+    return;
+  }
+  let day = null, wrap = null;
+  album.list.forEach((r, i) => {
+    const d = dayOf(r.t);
+    if (d !== day) {
+      day = d;
+      const h = document.createElement('div');
+      h.className = 'albumDay';
+      h.textContent = d;
+      grid.appendChild(h);
+      wrap = document.createElement('div');
+      wrap.className = 'albumRow';
+      grid.appendChild(wrap);
+    }
+    const b = document.createElement('button');
+    b.className = 'albumTile';
+    b.innerHTML = `<img src="${r.thumb}" alt="" loading="lazy"><span>${r.loc.split(' ')[0]} ${r.when.split(' ')[1] || ''}</span>`;
+    b.onclick = () => viewPhoto(i);
+    wrap.appendChild(b);
+  });
+}
+async function viewPhoto(i) {
+  if (i < 0 || i >= album.list.length) return;
+  album.i = i;
+  album.delAsk = false;
+  $('albumDel').textContent = '🗑️ 삭제';
+  const r = album.list[i];
+  $('albumView').classList.add('show');
+  $('albumImg').src = r.thumb; // the thumbnail at once, the full photo as soon as it is read
+  const d = new Date(r.t);
+  $('albumCap').innerHTML = `<b>${r.loc} · ${r.spot}</b><small>${dayOf(r.t)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} 촬영 · 게임 속 ${r.when}${r.filter && r.filter !== '원본' ? ` · ${r.filter} 필터` : ''}</small>`;
+  $('albumPos').textContent = `${i + 1} / ${album.list.length}`;
+  $('albumPrev').disabled = i === 0;
+  $('albumNext').disabled = i === album.list.length - 1;
+  $('albumShare').style.display = window.FishingNative || (navigator.canShare && navigator.share) ? '' : 'none';
+  $('albumSave').textContent = window.FishingNative ? '💾 사진첩에 저장' : '💾 내려받기';
+  const full = await albumGet(r.id);
+  if (album.i !== i || !full || !full.blob) return;
+  if (album.url) URL.revokeObjectURL(album.url);
+  album.url = URL.createObjectURL(full.blob);
+  $('albumImg').src = album.url;
+}
+function closeViewer() {
+  $('albumView').classList.remove('show');
+  album.i = -1;
+  if (album.url) { URL.revokeObjectURL(album.url); album.url = null; }
+}
+/** saves the shown photo to the phone's gallery again (or downloads it) -> its content uri, if any */
+async function albumToGallery(quiet) {
+  const r = album.list[album.i];
+  if (!r) return null;
+  const full = await albumGet(r.id);
+  if (!full) return null;
+  const b64 = await blobToB64(full.blob);
+  const N = window.FishingNative;
+  if (!N || !N.savePhoto) {
+    const a = document.createElement('a');
+    a.href = b64; a.download = r.name || 'nakssiwang.jpg';
+    document.body.appendChild(a); a.click(); a.remove();
+    if (!quiet) toast('📥 사진을 내려받았어요', 1.6, 'good');
+    return null;
+  }
+  const res = String(N.savePhoto(b64.slice(b64.indexOf(',') + 1), (r.name || 'nakssiwang.jpg').replace('.jpg', `_${Date.now() % 100000}.jpg`)));
+  if (res === 'perm') { toast('📁 저장 권한을 허락한 뒤 다시 눌러 주세요', 2.2, 'warn'); return null; }
+  if (!res.startsWith('ok')) { toast('😢 저장하지 못했어요', 1.8, 'bad'); return null; }
+  const uri = res.length > 3 ? res.slice(3) : null;
+  if (uri) { full.uri = uri; r.uri = uri; albumPut(full).catch(() => {}); }
+  if (!quiet) toast('📁 사진첩(Pictures/낚시왕고고)에 저장했어요', 2, 'good');
+  return uri;
+}
+async function albumShare() {
+  const r = album.list[album.i];
+  if (!r) return;
+  const N = window.FishingNative;
+  if (N && N.sharePhoto) {
+    const uri = r.uri || await albumToGallery(true);
+    if (uri) N.sharePhoto(uri);
+    else toast('이 휴대폰에서는 공유할 수 없어요 · 사진첩에서 공유해 주세요', 2.2, 'warn');
+    return;
+  }
+  const full = await albumGet(r.id);
+  const f = new File([full.blob], r.name || 'nakssiwang.jpg', { type: 'image/jpeg' });
+  if (navigator.canShare && navigator.canShare({ files: [f] })) navigator.share({ files: [f], title: '낚시왕고고' }).catch(() => {});
+}
+async function albumDelete() {
+  const r = album.list[album.i];
+  if (!r) return;
+  if (!album.delAsk) { album.delAsk = true; $('albumDel').textContent = '정말 삭제?'; Haptics.tick(); return; }
+  await albumDel(r.id);
+  sound.click();
+  const i = album.i;
+  closeViewer();
+  await renderAlbum();
+  toast('🗑️ 앨범에서 지웠어요 · 휴대폰 사진첩의 사진은 그대로예요', 2.2);
+  if (album.list.length) viewPhoto(Math.min(i, album.list.length - 1));
+}
+$('albumPrev').addEventListener('click', () => viewPhoto(album.i - 1));
+$('albumNext').addEventListener('click', () => viewPhoto(album.i + 1));
+$('albumBack').addEventListener('click', closeViewer);
+$('albumSave').addEventListener('click', () => albumToGallery(false));
+$('albumShare').addEventListener('click', albumShare);
+$('albumDel').addEventListener('click', albumDelete);
+{
+  // swipe left / right between photos
+  let sx = null;
+  $('albumImg').addEventListener('pointerdown', (e) => { sx = e.clientX; });
+  $('albumImg').addEventListener('pointerup', (e) => {
+    if (sx === null) return;
+    const dx = e.clientX - sx; sx = null;
+    if (Math.abs(dx) > 50) viewPhoto(album.i + (dx < 0 ? 1 : -1));
+  });
+}
+$('photoAlbum').addEventListener('click', () => openAlbum());
+$('photoShotImg').addEventListener('click', async () => { await photo.saving; openAlbum(photo.lastId ?? 'newest'); });
 $('btnPhoto').addEventListener('click', enterPhoto);
 $('photoClose').addEventListener('click', () => { exitPhoto(); sound.click(); });
 $('photoShutter').addEventListener('click', shutter);
@@ -2898,6 +3047,7 @@ function openPanel(id) {
   if (id === 'panelMission') renderMissions();
   if (id === 'panelMarket') renderMarket();
   if (id === 'panelGear') renderGearBox();
+  if (id === 'panelAlbum') renderAlbum();
   if (id === 'panelBucket') { renderBucket(); missionEv('bucket'); if (!save.bucketOpened) { save.bucketOpened = true; persist(); updateBucketTagText(); } }
   sound.click(0.08, 1800);
 }
@@ -2905,6 +3055,7 @@ function closePanel() {
   if (!G.panel) return;
   setTimeout(checkMission, 0);
   $(G.panel).classList.remove('show');
+  if (G.panel === 'panelAlbum') closeViewer();
   const wasAqua = G.panel === 'panelAqua';
   G.panel = null;
   document.body.classList.remove('aquaOpen');
@@ -3439,6 +3590,13 @@ function renderInventory() {
     d.appendChild(invLine(el, [sellButton(o.id === 'basic' ? '기본 옷' : save.outfit === o.id ? '입는 중' : `판매<small>+${sp.toLocaleString()}</small>`, o.id === 'basic' || save.outfit === o.id, true, () => {
       save.outfits = save.outfits.filter((x) => x !== o.id); sellDone(sp, `👕 ${o.name}`);
     })]));
+  }
+  {
+    const al = document.createElement('button');
+    al.className = 'baitItem labLink albumLink';
+    al.innerHTML = `<span class="bi">🖼️</span><span class="bn"><b>사진 앨범</b><small>찍은 사진 ${save.photos || 0}장 · 눌러서 보기</small></span>`;
+    al.onclick = () => openAlbum();
+    d.appendChild(al);
   }
   hd('🪱 미끼');
   {
@@ -4623,6 +4781,7 @@ $('btnAqua').addEventListener('click', () => openAquarium());
 document.querySelectorAll('.panel .close').forEach((b) => b.addEventListener('click', closePanel));
 window.onAndroidBack = () => {
   if (photo.on) { exitPhoto(); return true; }
+  if (album.i >= 0) { closeViewer(); return true; }
   if ($('ttModal').classList.contains('show')) { hideTooltipModal(); return true; }
   if (G.panel) { closePanel(); return true; }
   if (G.state === 'showcase') { finishShowcase(); return true; }
@@ -5486,6 +5645,7 @@ $('btnResetYes').addEventListener('click', () => {
     for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('nakssiwang')) keys.push(k); }
     keys.forEach((k) => localStorage.removeItem(k));
     sessionStorage.clear();
+    if (window.indexedDB) indexedDB.deleteDatabase('nakssiwang-album');
   } catch (e) { /* ignore */ }
   Haptics.stop();
   location.reload();
@@ -5650,7 +5810,7 @@ window.__debug = {
   get spot() { return SPOT; },
   walk, startWalk, stopWalk, walkGround, walkTo, sitDown, standUp, seat, nearSeat,
   terrainHeight, teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
-  avatar, renderer, scene, camera, sound, sim, photo, wearOutfit, dress: (id) => dress(avatar, outfitById(id)),
+  avatar, renderer, scene, camera, sound, sim, photo, album, openAlbum, viewPhoto, renderAlbum, wearOutfit, dress: (id) => dress(avatar, outfitById(id)),
   colliders: () => [...world.colGrid.values()].flat(),
   G, input, world, save,
   pacing: () => ({ waits: Array.from({ length: 4000 }, biteWait), heat: spotHeatNow(), key: spotKey() }),
