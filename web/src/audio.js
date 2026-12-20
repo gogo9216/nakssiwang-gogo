@@ -577,6 +577,24 @@ export class Sound {
     this.tone(1046.5, 0, 0.12, 'sine', 0.07); this.tone(1568, 0.06, 0.3, 'sine', 0.06);
   }
 
+  /** camera shutter: the mirror flips up (a sharp click with a short hiss) and drops back */
+  shutter() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    for (const [dt, vol, f] of [[0, 0.5, 3200], [0.075, 0.35, 2200]]) {
+      const src = this._noiseSrc();
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'bandpass'; hp.frequency.value = f; hp.Q.value = 1.2;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + dt);
+      g.gain.exponentialRampToValueAtTime(vol, t + dt + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.045);
+      src.connect(hp).connect(g).connect(this.master);
+      src.start(t + dt, Math.random()); src.stop(t + dt + 0.06);
+      this.ctx && setTimeout(() => this.click(vol * 0.25, f * 0.6), (dt * 1000) | 0);
+    }
+  }
+
   coin() {
     if (!this.ctx) return;
     this.tone(987.77, 0, 0.08, 'square', 0.06);

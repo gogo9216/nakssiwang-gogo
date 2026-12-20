@@ -1195,6 +1195,7 @@ function setState(s) {
   G.state = s;
   G.t = 0;
   document.body.dataset.state = s;
+  if (photo.on && !PHOTO_OK.has(s)) exitPhoto(); // a bite (or anything urgent) brings the interface back
   updateActionButton();
   if (s === 'fight') setupSkillBtn();
   if (!['ready', 'walk'].includes(s)) { $('baitDrawer')?.classList.remove('show'); $('invDrawer')?.classList.remove('show'); }
@@ -2337,6 +2338,172 @@ function faceView() {
   Haptics.tick();
 }
 $('btnFace').addEventListener('click', faceView);
+// ---------------------------------------------------------------- photo mode (v9.0)
+// 📷 hides the whole interface so the scene can be framed (drag to look round, pinch to zoom in third
+// person, 🤳 swings round to the angler's face); the shutter grabs one frame drawn at a higher
+// resolution, runs it through the chosen filter, stamps the place and time, and saves it to the
+// phone's gallery (Pictures/낚시왕고고)
+const PHOTO_OK = new Set(['ready', 'walk', 'seat', 'bed', 'drive', 'waiting']);
+const PHOTO_FILTERS = [
+  { id: 'none', name: '원본', css: '' },
+  { id: 'clear', name: '맑게', css: 'saturate(1.25) contrast(1.08) brightness(1.03)' },
+  { id: 'warm', name: '따뜻하게', css: 'sepia(.38) saturate(1.4) hue-rotate(-10deg) brightness(1.05)' },
+  { id: 'cool', name: '시원하게', css: 'saturate(1.1) hue-rotate(12deg) brightness(1.03) contrast(1.04)' },
+  { id: 'film', name: '필름', css: 'sepia(.32) contrast(.92) saturate(.85) brightness(1.06)', vig: 0.55, grain: true },
+  { id: 'mono', name: '흑백', css: 'grayscale(1) contrast(1.15)', vig: 0.35 },
+];
+const photo = { on: false, req: false, busy: false, filter: 'none', stamp: true, n: 0, uri: null, hideT: 0 };
+function photoFilter() { return PHOTO_FILTERS.find((f) => f.id === photo.filter) || PHOTO_FILTERS[0]; }
+function enterPhoto() {
+  if (photo.on || !PHOTO_OK.has(G.state) || G.panel) return;
+  photo.on = true;
+  photo.filter = save.photoFilter || 'none';
+  photo.stamp = save.photoStamp !== false;
+  document.body.classList.add('photo');
+  renderPhotoUI();
+  $('photoHint').classList.add('show');
+  clearTimeout(photo.hintT);
+  photo.hintT = setTimeout(() => $('photoHint').classList.remove('show'), 3200);
+  Haptics.tick();
+}
+function exitPhoto() {
+  if (!photo.on) return;
+  photo.on = false;
+  document.body.classList.remove('photo');
+  $('scene').style.filter = '';
+  $('photoShot').classList.remove('show');
+}
+function renderPhotoUI() {
+  const f = photoFilter();
+  $('scene').style.filter = f.css;
+  $('photoVig').style.opacity = f.vig ? f.vig : 0;
+  const row = $('photoFilters');
+  row.innerHTML = '';
+  for (const pf of PHOTO_FILTERS) {
+    const b = document.createElement('button');
+    b.className = 'glass' + (pf.id === photo.filter ? ' on' : '');
+    b.textContent = pf.name;
+    b.onclick = () => { photo.filter = pf.id; save.photoFilter = pf.id; persist(); sound.click(); renderPhotoUI(); };
+    row.appendChild(b);
+  }
+  $('photoStamp').textContent = photo.stamp ? '🏷️ 날짜 도장 켬' : '🏷️ 날짜 도장 끔';
+  $('photoStamp').classList.toggle('on', photo.stamp);
+  // a selfie needs the third-person camera: from the fishing spot it first steps out into a tour
+  const selfieOk = tpView() || (G.state === 'ready' && SPOT.def.kind !== 'boat' && SPOT.def.kind !== 'ice');
+  $('photoSelfie').style.display = selfieOk ? '' : 'none';
+}
+function photoSelfie() {
+  if (!tpView()) {
+    if (G.state !== 'ready') return;
+    startWalk();
+    if (G.state !== 'walk') return;
+    tp.blend = 0;
+  }
+  faceView();
+  renderPhotoUI();
+}
+function shutter() {
+  if (!photo.on || photo.busy) return;
+  photo.busy = true;
+  // draw the next frame at (up to) twice the screen's pixel density, then grab it
+  const hi = Math.min(2, Math.max(1, window.devicePixelRatio || 1) * 1.5);
+  if (renderer.getPixelRatio() < hi) renderer.setPixelRatio(hi);
+  photo.req = true;
+  sound.shutter();
+  Haptics.tick();
+  const fl = $('photoFlash');
+  fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
+}
+/** called right after the world is drawn, while the frame is still in the drawing buffer */
+function takePhotoNow() {
+  photo.req = false;
+  const src = renderer.domElement;
+  const k = Math.min(1, 2560 / Math.max(src.width, src.height));
+  const W = Math.round(src.width * k), H = Math.round(src.height * k);
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const f = photoFilter();
+  g.filter = f.css || 'none';
+  g.drawImage(src, 0, 0, W, H);
+  g.filter = 'none';
+  applyPixelRatio(); // back to the normal drawing resolution
+  if (f.vig) {
+    const v = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.55);
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, `rgba(0,0,0,${f.vig})`);
+    g.fillStyle = v; g.fillRect(0, 0, W, H);
+  }
+  if (f.grain) {
+    const nc = document.createElement('canvas'); nc.width = nc.height = 256;
+    const ng = nc.getContext('2d'), id = ng.createImageData(256, 256);
+    for (let i = 0; i < id.data.length; i += 4) { const v = Math.random() * 255; id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 22; }
+    ng.putImageData(id, 0, 0);
+    g.fillStyle = g.createPattern(nc, 'repeat'); g.fillRect(0, 0, W, H);
+  }
+  if (photo.stamp) {
+    const L = locationById(save.loc), d = new Date(), h = world.hour;
+    const hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+    const line2 = `${L.icon} ${L.name} · ${SPOT.def.name}`;
+    const line3 = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}  ${hourLabel(h)} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    const s = H / 400;
+    g.textAlign = 'right'; g.textBaseline = 'alphabetic';
+    g.shadowColor = 'rgba(0,0,0,.65)'; g.shadowBlur = 6 * s; g.shadowOffsetY = 1.5 * s;
+    const x = W - 16 * s;
+    g.fillStyle = '#ffd77a'; g.font = `800 ${17 * s}px "Noto Sans KR", system-ui, sans-serif`;
+    g.fillText('🎣 낚시왕고고', x, H - 50 * s);
+    g.fillStyle = '#fff'; g.font = `600 ${12 * s}px "Noto Sans KR", system-ui, sans-serif`;
+    g.fillText(line2, x, H - 32 * s);
+    g.fillStyle = 'rgba(255,255,255,.85)'; g.font = `500 ${11 * s}px "Noto Sans KR", system-ui, sans-serif`;
+    g.fillText(line3, x, H - 16 * s);
+  }
+  const url = c.toDataURL('image/jpeg', 0.92);
+  const d = new Date();
+  const name = `nakssiwang_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}.jpg`;
+  photo.last = { url, name };
+  savePhoto(url, name);
+}
+function savePhoto(url, name) {
+  const N = window.FishingNative;
+  let msg = '📁 사진첩에 저장했어요', uri = null, ok = true;
+  if (N && N.savePhoto) {
+    const r = String(N.savePhoto(url.slice(url.indexOf(',') + 1), name));
+    if (r === 'perm') { msg = '📁 저장 권한을 허락하면 바로 저장해요'; ok = false; photo.pending = { url, name }; }
+    else if (r.startsWith('ok')) { uri = r.length > 3 ? r.slice(3) : null; }
+    else { msg = '😢 저장하지 못했어요'; ok = false; }
+  } else {
+    // a browser: download the file
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    msg = '📥 사진을 내려받았어요';
+  }
+  photo.uri = uri;
+  if (ok) { save.photos = (save.photos || 0) + 1; persist(); }
+  showPhotoShot(url, msg, !!uri);
+  photo.busy = false;
+}
+window.onNativeStorage = (granted) => {
+  const p = photo.pending;
+  photo.pending = null;
+  if (granted && p) savePhoto(p.url, p.name);
+  else if (!granted) toast('📁 저장 권한이 없어서 사진을 저장하지 못했어요', 2.4, 'bad');
+};
+function showPhotoShot(url, msg, canShare) {
+  const box = $('photoShot');
+  $('photoShotImg').src = url;
+  $('photoShotMsg').textContent = msg;
+  $('photoShare').style.display = canShare ? '' : 'none';
+  $('photoShotDir').style.display = window.FishingNative ? '' : 'none';
+  box.classList.remove('show'); void box.offsetWidth; box.classList.add('show');
+  clearTimeout(photo.hideT);
+  photo.hideT = setTimeout(() => box.classList.remove('show'), 4500);
+}
+$('btnPhoto').addEventListener('click', enterPhoto);
+$('photoClose').addEventListener('click', () => { exitPhoto(); sound.click(); });
+$('photoShutter').addEventListener('click', shutter);
+$('photoSelfie').addEventListener('click', () => { photoSelfie(); sound.click(); });
+$('photoStamp').addEventListener('click', () => { photo.stamp = !photo.stamp; save.photoStamp = photo.stamp; persist(); sound.click(); renderPhotoUI(); });
+$('photoShare').addEventListener('click', () => { if (photo.uri && window.FishingNative && FishingNative.sharePhoto) FishingNative.sharePhoto(photo.uri); });
 $('btnSeat').addEventListener('click', () => { if (G.state === 'seat') standUp(); else sitDown(); });
 canvas.addEventListener('wheel', (e) => { if (tpView()) { tp.zoom = clamp(tp.zoom * (e.deltaY > 0 ? 1.1 : 0.9), 0.9, 4.5); e.preventDefault(); } }, { passive: false });
 $('btnHelm').addEventListener('click', () => startDrive());
@@ -4455,6 +4622,7 @@ $('legendChip').addEventListener('click', () => openPanel('panelLegend'));
 $('btnAqua').addEventListener('click', () => openAquarium());
 document.querySelectorAll('.panel .close').forEach((b) => b.addEventListener('click', closePanel));
 window.onAndroidBack = () => {
+  if (photo.on) { exitPhoto(); return true; }
   if ($('ttModal').classList.contains('show')) { hideTooltipModal(); return true; }
   if (G.panel) { closePanel(); return true; }
   if (G.state === 'showcase') { finishShowcase(); return true; }
@@ -5418,6 +5586,7 @@ function frame(now) {
         world.prerender(renderer, camera, (on) => { avatar.setReflect(on); if (fwx.n) fwx.points.visible = fwx.refl.visible = !on; });
         avatar.setReflect(G.state === 'drive' || G.state === 'bed' || (tp.blend > 0 && camera.position.distanceTo(tp.head) > 0.7), G.state === 'bed'); // third person: the body is seen for real; in bed the body but not the head
         if (!(sim.active && !covered && sim.render(renderer, scene, camera))) renderer.render(scene, camera);
+        if (photo.req) takePhotoNow();
       }
       panelDrawn = covered;
     }
@@ -5481,7 +5650,7 @@ window.__debug = {
   get spot() { return SPOT; },
   walk, startWalk, stopWalk, walkGround, walkTo, sitDown, standUp, seat, nearSeat,
   terrainHeight, teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
-  avatar, renderer, scene, camera, sound, sim, wearOutfit, dress: (id) => dress(avatar, outfitById(id)),
+  avatar, renderer, scene, camera, sound, sim, photo, wearOutfit, dress: (id) => dress(avatar, outfitById(id)),
   colliders: () => [...world.colGrid.values()].flat(),
   G, input, world, save,
   pacing: () => ({ waits: Array.from({ length: 4000 }, biteWait), heat: spotHeatNow(), key: spotKey() }),

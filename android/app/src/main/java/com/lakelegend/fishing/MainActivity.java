@@ -3,7 +3,18 @@ package com.lakelegend.fishing;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.Manifest;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
+import android.media.MediaScannerConnection;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Base64;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationListener;
@@ -37,6 +48,8 @@ import android.webkit.WebViewClient;
 public class MainActivity extends Activity implements SensorEventListener, LocationListener {
 
     private static final int REQ_LOCATION = 41;
+    private static final int REQ_STORAGE = 42;
+    private static final String PHOTO_DIR = "낚시왕고고";
     private LocationManager locationManager;
     private volatile boolean locationWanted = false;
     private boolean locationRunning = false;
@@ -274,6 +287,11 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_STORAGE) {
+            boolean ok = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (webView != null) webView.evaluateJavascript("window.onNativeStorage && window.onNativeStorage(" + ok + ")", null);
+            return;
+        }
         if (requestCode != REQ_LOCATION) return;
         if (hasLocationPermission()) startLocationUpdates();
         else sendLocationStatus("denied");
@@ -373,6 +391,59 @@ public class MainActivity extends Activity implements SensorEventListener, Locat
         public void startLocation() {
             locationWanted = true;
             runOnUiThread(MainActivity.this::startLocationUpdates);
+        }
+
+        /**
+         * saves a photo (base64 JPEG) into the phone's gallery under Pictures/낚시왕고고.
+         * Returns "ok:<content uri>" (shareable), "ok" (saved, older phones), "perm" (asked for the
+         * storage permission: try again) or "fail".
+         */
+        @JavascriptInterface
+        public String savePhoto(String b64, String name) {
+            try {
+                byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentResolver cr = getContentResolver();
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                    v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                    v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/" + PHOTO_DIR);
+                    v.put(MediaStore.Images.Media.IS_PENDING, 1);
+                    Uri uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                    if (uri == null) return "fail";
+                    try (OutputStream os = cr.openOutputStream(uri)) { os.write(bytes); }
+                    v.clear();
+                    v.put(MediaStore.Images.Media.IS_PENDING, 0);
+                    cr.update(uri, v, null, null);
+                    return "ok:" + uri;
+                }
+                if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                    runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE));
+                    return "perm";
+                }
+                File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), PHOTO_DIR);
+                if (!dir.exists() && !dir.mkdirs()) return "fail";
+                File f = new File(dir, name);
+                try (FileOutputStream os = new FileOutputStream(f)) { os.write(bytes); }
+                MediaScannerConnection.scanFile(MainActivity.this, new String[]{f.getAbsolutePath()}, new String[]{"image/jpeg"}, null);
+                return "ok";
+            } catch (Exception e) {
+                return "fail";
+            }
+        }
+
+        /** opens the share sheet for a photo saved by savePhoto */
+        @JavascriptInterface
+        public void sharePhoto(String uri) {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("image/jpeg");
+                    i.putExtra(Intent.EXTRA_STREAM, Uri.parse(uri));
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(i, "사진 공유"));
+                } catch (Exception ignored) { }
+            });
         }
 
         @JavascriptInterface
