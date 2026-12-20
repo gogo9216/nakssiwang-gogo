@@ -11,6 +11,14 @@ const RT = ROOF + 0.14; // top of the hardtop: the flybridge floor
 export const HELM = { eye: [0, RT + 1.62, -1.25], wheelL: [-0.17, RT + 1.08, -1.74], wheelR: [0.17, RT + 1.08, -1.74], ladder: [0.9, 7.1] };
 /** at the foot of the flybridge ladder (local frame) */
 export function atLadder(x, z) { return x > 0.35 && x < 1.7 && z > 6.75 && z < 7.6; }
+/** the flybridge (v9.4): its floor height, the ladder (foot in the cockpit, landing on top, and the
+ *  line of the rungs from bottom [y, z] to top [y, z]) */
+export const FLY_Y = RT;
+export const LADDER = { x: 0.9, foot: [0.9, 7.05], land: [0.9, 5.35], b: [DECK, 6.6], t: [RT + 0.9, 5.95] };
+/** on the flybridge at the top of the ladder */
+export function atLanding(x, z) { return Math.abs(x - LADDER.x) < 0.55 && z > 4.75; }
+/** on the flybridge by the helm and the captain's seat */
+export function atWheel(x, z) { return Math.abs(x) < 1.1 && z < -0.15 && z > -2.0; }
 const BOW = -9.4, STERN = 8.6;
 const CAB = { x: 1.6, z0: -4.2, z1: 3.6 };
 const PART_Z = -0.7; // wall between the bedroom (forward) and the salon (aft)
@@ -29,6 +37,9 @@ export const SEATS = [
   ...[5.0, 5.95, 6.9].map((z) => ({ kind: 'sit', name: '선미 소파', x: -2.08, z, y: DECK + 0.58, dir: [1, 0], r: 1.25, recline: 0.26 })),
   ...DINE_Z.map((z) => ({ kind: 'sit', name: '식탁 의자', x: -0.27, z, y: DECK + 0.6, dir: [-1, 0], r: 0.85, recline: 0.08 })),
   ...[-1, 1].map((s) => ({ kind: 'lie', name: '선베드', x: s * 0.62, z: -5.65, y: DECK + 0.5, dir: [0, -1], r: 1.5, raise: 0.36 })),
+  // up on the flybridge (lvl 1): the lounge sofa and the captain's seat behind the wheel
+  ...[0.1, 1.1].map((z) => ({ kind: 'sit', name: '플라이브리지 소파', x: -1.35, z, y: RT + 0.39, dir: [1, 0], r: 1.2, recline: 0.22, lvl: 1 })),
+  { kind: 'sit', name: '선장석', x: 0, z: -0.75, y: RT + 0.62, dir: [0, -1], r: 0.8, recline: 0.05, lvl: 1 },
 ];
 
 /** deck height at local z: flat aft, sweeping up toward the bow (sheer) */
@@ -60,8 +71,27 @@ const BLOCKS = [
   [-0.5, -0.1, 6.0, 6.4],
 ];
 
-/** deck height the angler can stand on at local (x, z), or null for walls, furniture and water */
-export function yachtFloor(x, z) {
+// flybridge furniture (x0, x1, z0, z1)
+const FLY_BLOCKS = [
+  [-0.85, 0.85, -2.5, -1.85],  // helm console and windscreen
+  [-0.36, 0.36, -1.05, -0.42], // captain's seat
+  [-1.68, -1.03, -0.38, 1.58], // lounge sofa
+  [-1.85, -1.22, 2.2, 2.85],   // radar arch feet (too low to stand under at the sides)
+  [1.22, 1.85, 2.2, 2.85],
+];
+/** the flybridge floor: the whole hardtop inside its rail (the ladder comes up through the gap in the
+ *  aft rail) */
+function flyFloor(x, z) {
+  const m = 0.2, ax = Math.abs(x);
+  if (ax > 1.85 - 0.05 - m || z < -3.3 + m || z > 5.8 - m * 0.75) return null;
+  if (z < -3.0 + m && ax > 1.45 - m) return null; // chamfered front corners of the rail
+  for (const [x0, x1, z0, z1] of FLY_BLOCKS) if (x > x0 - m && x < x1 + m && z > z0 - m && z < z1 + m) return null;
+  return RT;
+}
+/** deck height the angler can stand on at local (x, z), or null for walls, furniture and water;
+ *  lvl 1 is the flybridge on top of the hardtop */
+export function yachtFloor(x, z, lvl = 0) {
+  if (lvl === 1) return flyFloor(x, z);
   const m = 0.2;
   if (z > 8.2 || z < BOW + 1.6) return null;
   const hw = yachtHalfW(z) - 0.08 - m;
@@ -373,17 +403,18 @@ export function buildYacht() {
     add(box(M.black, 0.03, 0.09, RZ1 - RZ0 - 0.5, s * 1.955, ROOF + 0.06, (RZ0 + RZ1) / 2));
   }
   {
-    const arch = tube(M.gel, [[-1.5, ROOF + 0.1, 2.6], [-1.3, ROOF + 0.9, 2.2], [0, ROOF + 1.1, 2.0], [1.3, ROOF + 0.9, 2.2], [1.5, ROOF + 0.1, 2.6]], 0.1);
+    // radar arch, tall enough to walk under on the flybridge
+    const arch = tube(M.gel, [[-1.55, ROOF + 0.1, 2.65], [-1.5, ROOF + 1.5, 2.4], [-1.1, ROOF + 2.25, 2.15], [0, ROOF + 2.4, 2.05], [1.1, ROOF + 2.25, 2.15], [1.5, ROOF + 1.5, 2.4], [1.55, ROOF + 0.1, 2.65]], 0.1);
     add(arch);
     const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 24), M.gel);
-    dome.position.set(0, ROOF + 1.32, 2.0);
+    dome.position.set(0, ROOF + 2.62, 2.0);
     add(dome);
-    const bar = box(M.black, 1.3, 0.06, 0.1, 0, ROOF + 1.5, 2.0);
+    const bar = box(M.black, 1.3, 0.06, 0.1, 0, ROOF + 2.8, 2.0);
     add(bar);
     G.userData.radar = bar;
     for (const s of [-1, 1]) {
       const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 1.6, 6), M.gel);
-      ant.position.set(s * 1.1, ROOF + 1.6, 2.1);
+      ant.position.set(s * 1.1, ROOF + 2.9, 2.1);
       ant.rotation.z = s * 0.12;
       add(ant);
     }
@@ -673,7 +704,7 @@ export function buildYacht() {
 // ------------------------------------------------------------------ flybridge (helm on top of the hardtop)
 function buildFlybridge(G, M, add) {
   // teak floor, helm console with displays, raked smoked windscreen, wheel, throttles, captain's seat
-  add(box(M.teak, 3.3, 0.012, 4.2, 0, RT + 0.006, -0.6));
+  add(box(M.teak, 3.6, 0.012, 8.95, 0, RT + 0.006, 1.35)); // teak over the whole hardtop, rail to rail
   add(box(M.gel, 1.6, 0.95, 0.55, 0, RT + 0.475, -2.15));
   const dash = box(M.black, 1.5, 0.04, 0.5, 0, RT + 1.0, -2.05);
   dash.rotation.x = 0.35;

@@ -3,11 +3,19 @@
 import { yachtFloor } from './yacht.js';
 
 const C = 0.1, X0 = -2.6, Z0 = -9.6, NX = 53, NZ = 190;
-let grid = null, near = null;
+// one grid per level: 0 the main deck, 1 the flybridge
+const GR = [null, null];
+let grid = null, near = null, LV = 0;
+const floor = (x, z) => yachtFloor(x, z, LV);
+function use(lvl) {
+  LV = lvl;
+  if (!GR[lvl]) { build(); GR[lvl] = { grid, near }; }
+  ({ grid, near } = GR[lvl]);
+}
 function build() {
   grid = new Float32Array(NX * NZ);
   for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-    const f = yachtFloor(X0 + i * C, Z0 + j * C);
+    const f = floor(X0 + i * C, Z0 + j * C);
     grid[j * NX + i] = f === null ? NaN : f;
   }
   // how close each cell is to a wall or a piece of furniture (0 = touching, 3+ = clear): the path
@@ -43,9 +51,9 @@ const cell = (x, z) => [Math.round((x - X0) / C), Math.round((z - Z0) / C)];
 const pos = (i, j) => [X0 + i * C, Z0 + j * C];
 
 /** the walkable spot nearest to local (x, z) within r metres, or null */
-export function nearestWalkable(x, z, r = 2) {
-  if (!grid) build();
-  if (yachtFloor(x, z) !== null) return [x, z];
+export function nearestWalkable(x, z, r = 2, lvl = 0) {
+  use(lvl);
+  if (floor(x, z) !== null) return [x, z];
   const [ci, cj] = cell(x, z);
   const n = Math.ceil(r / C);
   let best = null, bd = 1e9;
@@ -61,9 +69,9 @@ export function nearestWalkable(x, z, r = 2) {
 /** can the angler walk straight from a to b (no wall, furniture or step in between)? */
 function clear(ax, az, bx, bz) {
   const L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 0.05));
-  let prev = yachtFloor(ax, az);
+  let prev = floor(ax, az);
   for (let k = 1; k <= n; k++) {
-    const f = yachtFloor(ax + (bx - ax) * (k / n), az + (bz - az) * (k / n));
+    const f = floor(ax + (bx - ax) * (k / n), az + (bz - az) * (k / n));
     if (f === null || (prev !== null && Math.abs(f - prev) > 0.3)) return false;
     prev = f;
   }
@@ -71,13 +79,13 @@ function clear(ax, az, bx, bz) {
 }
 
 /** path from local (sx, sz) to (gx, gz) as [[x, z], ...] (first point excluded), or null */
-export function findPath(sx, sz, gx, gz) {
-  if (!grid) build();
+export function findPath(sx, sz, gx, gz, lvl = 0) {
+  use(lvl);
   if (clear(sx, sz, gx, gz)) return [[gx, gz]];
   const sc = nearestCell(sx, sz), gc = nearestCell(gx, gz);
   if (!sc || !gc) return null;
   const [si, sj] = sc, [gi, gj] = gc;
-  const g = yachtFloor(gx, gz) !== null ? [gx, gz] : pos(gi, gj);
+  const g = floor(gx, gz) !== null ? [gx, gz] : pos(gi, gj);
   const N = NX * NZ, start = sj * NX + si, goal = gj * NX + gi;
   const gs = new Float32Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
   // binary heap of [f, index]

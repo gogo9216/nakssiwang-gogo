@@ -707,6 +707,7 @@
   body.nearBed[data-state="walk"] #btnBed { display: block; }
   #btnSeat { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(230,200,120,.6); background: linear-gradient(135deg, rgba(110,70,40,.82), rgba(60,35,20,.82)); }
   body.nearSeat[data-state="walk"] #btnSeat { display: block; }
+  body.atHelm.nearSeat[data-state="walk"] #btnSeat { left: max(160px, calc(env(safe-area-inset-left) + 160px)); } /* the captain's seat by the wheel: beside 운전하기 */
   body.nearSeat[data-state="walk"] #btnSeat::before { content: '🪑 앉기'; }
   body.nearSunbed[data-state="walk"] #btnSeat::before { content: '☀️ 선베드에 눕기'; }
   body[data-state="seat"] #btnSeat { display: block; bottom: max(82px, calc(env(safe-area-inset-bottom) + 82px)); }
@@ -719,6 +720,10 @@
   body.facing #prompt { opacity: 0; }
   #btnHelm { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(230,200,120,.7); background: linear-gradient(135deg, rgba(30,60,110,.85), rgba(15,30,60,.85)); }
   body.atHelm[data-state="walk"] #btnHelm { display: block; }
+  #btnLadder { position: fixed; left: max(22px, env(safe-area-inset-left)); bottom: max(236px, calc(env(safe-area-inset-bottom) + 236px)); z-index: 6; display: none; padding: 10px 16px; border-radius: 22px; color: #fff; font-size: 15px; font-weight: 700; border: 1px solid rgba(230,200,120,.7); background: linear-gradient(135deg, rgba(30,60,110,.85), rgba(15,30,60,.85)); }
+  body.ladderUp[data-state="walk"] #btnLadder, body.ladderDown[data-state="walk"] #btnLadder { display: block; }
+  body.ladderUp #btnLadder::before { content: '🪜 2층으로 올라가기'; }
+  body.ladderDown #btnLadder::before { content: '🪜 1층으로 내려가기'; }
   body[data-state="drive"] #walkPad { display: grid; }
   #driveHud { position: fixed; right: max(16px, calc(env(safe-area-inset-right) + 16px)); bottom: calc(max(22px, env(safe-area-inset-bottom)) + 118px); z-index: 6; display: none; align-items: center; gap: 14px; padding: 8px 16px; border-radius: 16px; color: #fff; border: 1px solid rgba(230,200,120,.5); }
   body[data-state="drive"] #driveHud { display: flex; }
@@ -1064,7 +1069,8 @@
 </div>
 <div id="photoFlash"></div>
 <button id="btnSeat" class="glass"></button>
-<button id="btnHelm" class="glass">🛥️ 운전석으로</button>
+<button id="btnHelm" class="glass">🛥️ 운전하기</button>
+<button id="btnLadder" class="glass"></button>
 <div id="driveHud" class="glass"><div class="dSpd"><b id="driveSpeed">0</b><small>노트</small></div><div class="dThr"><div class="dBar"><div id="driveThr"></div></div><small>스로틀 <span id="driveThrTxt">0%</span></small></div></div>
 <div id="steamFx"></div>
 <div id="sleepFx"><div class="zzz"><span>Z</span><span>z</span><span>z</span></div><div class="sleepTxt">파도 소리를 들으며 꿈나라로…</div></div>

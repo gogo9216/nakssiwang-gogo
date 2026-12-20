@@ -28,7 +28,7 @@ import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, 
 import { findPath, nearestWalkable } from './yachtpath.js';
 import { OUTFITS, outfitById, dress, outfitSwatch } from './outfits.js';
 import { ALBUM_MAX, albumAdd, albumPut, albumDel, albumGet, albumCount, albumList, thumbOfCanvas, blobOfCanvas, blobToB64 } from './album.js';
-import { yachtFloor, inShower, atLadder, HELM, buildWake, yachtDeckY, YACHT_STATIONS, SEATS, DECK as YACHT_DECK } from './yacht.js';
+import { yachtFloor, inShower, atLadder, atLanding, atWheel, LADDER, FLY_Y, HELM, buildWake, yachtDeckY, YACHT_STATIONS, SEATS, DECK as YACHT_DECK } from './yacht.js';
 import { SKILLS, BRANCHES, SKILL_MAX, SKILL_CAP, SLOT_MAX, skillById, dur as skDur, cd as skCd, pw as skPw, grow as skGrow, eff as skEff, rodBonus, rodBonusText } from './skills.js';
 
 const $ = (id) => document.getElementById(id);
@@ -312,6 +312,7 @@ const bed = { from: null, sleeping: false };
 /** standing in the bedroom, close enough to the bed to lie down */
 function nearBed() {
   if (!onYacht() || !world.yachtSpot) return false;
+  if (walk.level !== 0) return false;
   const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
   return lz > -4.2 && lz < -0.75 && Math.abs(lx) < 1.6;
 }
@@ -346,6 +347,7 @@ function nearSeat() {
   const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
   let best = null, bd = 1e9;
   for (const S of SEATS) {
+    if ((S.lvl || 0) !== walk.level) continue; // the flybridge sofa is not reachable from the salon below it
     const d = Math.hypot(lx - S.x, lz - S.z);
     if (d < S.r && d < bd) { bd = d; best = S; }
   }
@@ -385,7 +387,7 @@ const FRESH_BITE = 0.8;
 const fresh = () => save.fresh > Date.now();
 const shower = { on: false };
 function atShower() {
-  if (G.state !== 'walk' || !onYacht() || !world.yachtSpot) return false;
+  if (G.state !== 'walk' || !onYacht() || !world.yachtSpot || walk.level !== 0) return false;
   const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
   return inShower(lx, lz);
 }
@@ -433,7 +435,15 @@ function sleepNow() {
 // ----------------------------------------------------------- driving the yacht from its flybridge
 const drive = { thr: 0, v: 0, rud: 0, cam: new THREE.Vector3(), bumpT: 0 };
 const KNOT = 1.944;
-const atHelm = () => G.state === 'walk' && onYacht() && !!world.yachtSpot && atLadder(...yachtLocal(CAMERA_POS.x, CAMERA_POS.z));
+/** up on the flybridge, at the wheel */
+const atHelm = () => G.state === 'walk' && onYacht() && !!world.yachtSpot && walk.level === 1 && atWheel(...yachtLocal(CAMERA_POS.x, CAMERA_POS.z));
+/** at the foot of the ladder (deck) or at its head (flybridge): 'up' / 'down' / null */
+function ladderHere() {
+  if (G.state !== 'walk' || !onYacht() || !world.yachtSpot || shower.on) return null;
+  const [lx, lz] = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
+  if (walk.level === 0) return atLadder(lx, lz) ? 'up' : null;
+  return atLanding(lx, lz) ? 'down' : null;
+}
 /** the yacht was left wherever it was last anchored */
 function restoreYacht() {
   const ys = world.yachtSpot;
@@ -448,7 +458,7 @@ const _dk = new THREE.Vector3();
 function yachtDeckLift(x, z) {
   const ys = world.yachtSpot;
   const [lx, lz] = yachtLocal(x, z);
-  const f = yachtFloor(lx, lz) ?? YACHT_DECK;
+  const f = yachtFloor(lx, lz, walk.level) ?? (walk.level ? FLY_Y : YACHT_DECK);
   ys.prop.updateMatrixWorld();
   return ys.prop.localToWorld(_dk.set(lx, f, lz)).y - f;
 }
@@ -479,6 +489,7 @@ function stopDrive() {
   if (world.yachtWake) world.yachtWake.material.opacity = 0;
   save.yachtPos = { x: ys.yachtCenter.x, z: ys.yachtCenter.z, yaw: ys.yaw };
   save.yachtStation = 'stern';
+  walk.level = 0;
   SPOT = yachtStation(YACHT_STATIONS[0]);
   CAMERA_POS.copy(SPOT.pos);
   look.tYaw = look.yaw = 0; look.tPitch = look.pitch = 0;
@@ -492,6 +503,76 @@ function stopDrive() {
   Haptics.pattern([[30, 60], [30, 0]]);
   sound.splash(1.2);
   toast('⚓ 닻을 내렸어요 · 여기서 바로 낚시할 수 있어요', 2.6, 'good');
+}
+// ----------------------------------------------------------- the flybridge ladder (v9.4)
+// The angler climbs the ladder hand over hand: feet on the rungs, hands on the two rails, facing the
+// ladder; at the top they step through the gap in the rail onto the flybridge (and the other way down).
+const climb = { dir: 'up', u: 0, T: 3.2, face: 0, phase: 0, legs: 0, then: null, foot: [0, 0, 0] };
+const rungZ = (h) => LADDER.b[1] + (LADDER.t[1] - LADDER.b[1]) * (h - LADDER.b[0]) / (LADDER.t[0] - LADDER.b[0]);
+const CLIMB_A = 0.12, CLIMB_B = 0.84; // the parts of the climb spent stepping onto / off the ladder
+/** where the feet are at u (0 = at the foot of the ladder on deck, 1 = on the flybridge landing): [x, y, z, onRungs] */
+function climbFeet(u) {
+  const back = (h) => rungZ(h) + 0.3; // the body hangs a little behind the rungs
+  if (u < CLIMB_A) { const k = u / CLIMB_A; return [LADDER.x, YACHT_DECK, LADDER.foot[1] + (back(YACHT_DECK) - LADDER.foot[1]) * k, 0]; }
+  if (u > CLIMB_B) { const k = (u - CLIMB_B) / (1 - CLIMB_B); return [LADDER.x, FLY_Y, back(FLY_Y) + (LADDER.land[1] - back(FLY_Y)) * k, 0]; }
+  const k = (u - CLIMB_A) / (CLIMB_B - CLIMB_A), e = k * k * (3 - 2 * k) * 0.3 + k * 0.7;
+  const h = YACHT_DECK + (FLY_Y - YACHT_DECK) * e;
+  return [LADDER.x, h, back(h), 1];
+}
+function startClimb(dir, then) {
+  if (G.state !== 'walk' || !world.yachtSpot) return;
+  foldLook();
+  for (const k in walk.keys) walk.keys[k] = 0;
+  walk.speed = 0;
+  climb.dir = dir; climb.u = dir === 'up' ? 0 : 1; climb.then = then; climb.phase = 0; climb.legs = 0;
+  // facing the ladder (toward the bow) both ways: down it the angler backs down the rungs
+  const [ax, az] = yachtWorld(LADDER.x, 0), [bx, bz] = yachtWorld(LADDER.x, -1);
+  climb.face = Math.atan2(-(bx - ax), -(bz - az));
+  walk.face = climb.face;
+  look.tPitch = dir === 'up' ? 0.12 : -0.25;
+  tp.zoom = Math.max(tp.zoom, 2.6);
+  setState('climb');
+  sound.step('wood');
+  Haptics.tick();
+}
+function updateClimb(dt) {
+  const up = climb.dir === 'up';
+  climb.u = clamp(climb.u + (up ? 1 : -1) * dt / climb.T, 0, 1);
+  const [x, y, z, onR] = climbFeet(climb.u);
+  // the legs step up the rungs (and in place while stepping on and off)
+  climb.legs += ((onR ? 0.7 : 0.45) - climb.legs) * Math.min(1, dt * 6);
+  const before = climb.phase;
+  climb.phase += dt * (onR ? 5.2 : 4);
+  if (Math.floor(before / Math.PI) !== Math.floor(climb.phase / Math.PI)) sound.step(onR ? 'stone' : 'wood');
+  climb.foot = [x, y, z];
+  const [wx, wz] = yachtWorld(x, z);
+  CAMERA_POS.set(wx, y + EYE, wz);
+  SPOT.ground = y;
+  SPOT.pos.copy(CAMERA_POS);
+  SPOT.base.set(wx, y, wz);
+  // the camera swings round behind the climber unless the player is dragging it
+  if (!look.drag) SPOT.yaw = wrapA(SPOT.yaw + wrapA(climb.face - SPOT.yaw) * Math.min(1, dt * 2.2));
+  foldLook();
+  if (climb.u === (up ? 1 : 0)) {
+    walk.level = up ? 1 : 0;
+    walk.face = climb.face;
+    look.tPitch = -0.06;
+    setState('walk');
+    Haptics.tick();
+    if (up && !save.flyTip) { save.flyTip = true; persist(); toast('⛵ 2층 플라이브리지에 올라왔어요! 앞쪽 조타석에서 운전할 수 있어요', 2.6, 'good'); }
+    const th = climb.then;
+    climb.then = null;
+    if (th && th.goal) walkTo(th.goal, th.lvl);
+  }
+}
+/** the climber's hands on the two rails, reaching up in turn (local points -> world) */
+function climbGrips() {
+  const [, y, , ] = climb.foot;
+  const onR = climb.u > CLIMB_A * 0.5 && climb.u < CLIMB_B + (1 - CLIMB_B) * 0.4;
+  if (!onR) return [null, null];
+  const sw = Math.sin(climb.phase), top = LADDER.t[0] - 0.02;
+  const hR = Math.min(top, y + 1.42 + 0.14 * sw), hL = Math.min(top, y + 1.42 - 0.14 * sw);
+  return [helmPoint([LADDER.x + 0.25, hR, rungZ(hR)]), helmPoint([LADDER.x - 0.25, hL, rungZ(hL)])];
 }
 /** deep, open water only: not the shore, the breakwater, or the rowboat */
 function yachtCanBe(x, z) {
@@ -559,6 +640,7 @@ function driveCam(dt, bob) {
 }
 function applySpot(id) {
   restoreYacht();
+  walk.level = 0;
   if (id === 'yacht' && !(ownsYacht() && world.yachtSpot)) id = 'pier';
   const wp = save.walkPos && save.walkPos[save.loc];
   if (WALK_ENABLED && id === 'free' && wp && walkGround(wp.x, wp.z) !== null) {
@@ -586,7 +668,7 @@ const EYE = 1.65;
 const FREE_DEF = { id: 'free', kind: 'walk', name: '자유 포인트', icon: '🚶', bonus: {} };
 /** ground height the angler can stand on at (x, z), or null for water / off limits */
 function walkGround(x, z) {
-  if (onYacht()) { const [lx, lz] = yachtLocal(x, z); return yachtFloor(lx, lz); }
+  if (onYacht()) { const [lx, lz] = yachtLocal(x, z); return yachtFloor(lx, lz, walk.level); }
   const kind = locationById(save.loc).pier;
   if (kind === 'concrete') { if (Math.abs(x) < 1.2 && z > -10 && z < 14) return 0.62; }
   else if (Math.abs(x) < 1.2 && z > -8.1 && z < 6.1) return 0.62;
@@ -621,7 +703,10 @@ function freeSpot(x, z, yaw) {
   return { def: namedSpotAt(x, z), pos: new THREE.Vector3(x, ground + EYE, z), yaw, ground, base: new THREE.Vector3(x, ground, z), free: true };
 }
 const walk = { keys: { f: 0, b: 0, l: 0, r: 0, tl: 0, tr: 0, run: 0 }, speed: 0, phase: 0, holdT: 0, defT: 0,
-  path: null, pathI: 0, face: null, stuckT: 0, mark: null, markA: 0 };
+  path: null, pathI: 0, face: null, stuckT: 0, mark: null, markA: 0,
+  level: 0,   // on the yacht: 0 the main deck, 1 the flybridge
+  then: null, // after this path: climb the ladder { dir, goal, lvl } and walk on
+};
 // ------------------------------------------------- tap to walk (on the yacht)
 // Touch a spot on the deck and the angler walks there by themself, round walls and furniture.
 const tapRay = new THREE.Raycaster();
@@ -636,7 +721,7 @@ const tapMark = new THREE.Group();
   tapMark.visible = false;
 }
 const seen = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
-function clearPath() { walk.path = null; walk.stuckT = 0; walk.goal = null; }
+function clearPath() { walk.path = null; walk.stuckT = 0; walk.goal = null; walk.then = null; }
 // local walking frame: deck coordinates on the yacht, plain world x/z on land
 const toLocal = (x, z) => onYacht() ? yachtLocal(x, z) : [x, z];
 const toWorld = (x, z) => onYacht() ? yachtWorld(x, z) : [x, z];
@@ -691,24 +776,34 @@ function tapMove(e) {
   tapRay.far = 80;
   const hit = tapRay.intersectObject(world.yachtSpot.prop, true).find((h) => h.object.isMesh && !h.object.isPoints && seen(h.object) && h.object.material && h.object.material.opacity !== 0);
   if (!hit) return false;
-  let [lx, lz] = yachtLocal(hit.point.x, hit.point.z);
-  // touching the flybridge up top: go to the foot of its ladder
-  if (hit.point.y > yachtDeckY(lz) + 2.05) [lx, lz] = HELM.ladder;
-  const goal = nearestWalkable(lx, lz, 1.6);
+  const [lx, lz] = yachtLocal(hit.point.x, hit.point.z);
+  // which level was touched: the top of the hardtop (an upward-facing surface up there) is the
+  // flybridge; the ceiling seen from the salon below is not
+  const up = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).y : 1;
+  const tl = hit.point.y > yachtDeckY(lz) + 2.05 && up > 0.3 ? 1 : 0;
+  const goal = nearestWalkable(lx, lz, 1.6, tl);
   if (!goal) { toast('거기는 갈 수 없어요', 1.2, 'bad'); return true; }
   if (G.state === 'ready') startWalk();
   if (G.state !== 'walk') return false;
-  return walkTo(goal);
+  if (tl === walk.level) return walkTo(goal);
+  // the other level: walk to the ladder, climb it, then walk on to the spot
+  const dir = tl > walk.level ? 'up' : 'down';
+  if (ladderHere() === dir) { clearPath(); startClimb(dir, { goal, lvl: tl }); return true; }
+  const ok = walkTo(walk.level === 0 ? LADDER.foot : LADDER.land, walk.level, { goal, lvl: tl });
+  if (walk.path) walk.then = { dir, goal, lvl: tl };
+  return ok;
 }
 /** walk on the yacht to the local deck point goal = [x, z] */
-function walkTo(goal) {
+function walkTo(goal, lvl = walk.level, markAt = null) {
   const [sx, sz] = toLocal(CAMERA_POS.x, CAMERA_POS.z);
   // on land the angler heads straight for the spot and slides round trees and rocks on the way
-  const path = onYacht() ? findPath(sx, sz, goal[0], goal[1]) : [goal];
+  const path = onYacht() ? findPath(sx, sz, goal[0], goal[1], lvl) : [goal];
   if (!path) { toast('거기는 갈 수 없어요', 1.2, 'bad'); return true; }
-  walk.path = path; walk.pathI = 0; walk.stuckT = 0; walk.goal = goal; walk.replans = 0; walk.best = 1e9; walk.noProg = 0;
+  walk.path = path; walk.pathI = 0; walk.stuckT = 0; walk.goal = goal; walk.replans = 0; walk.best = 1e9; walk.noProg = 0; walk.then = null;
   if (walk.face === null) walk.face = SPOT.yaw;
-  walk.mark = { lx: goal[0], lz: goal[1], y: onYacht() ? (yachtFloor(goal[0], goal[1]) ?? YACHT_DECK) : (walkGround(goal[0], goal[1]) ?? 0), t: 0 };
+  // the ring marks where the angler is finally going (up or down the ladder too)
+  const mg = markAt ? markAt.goal : goal, ml = markAt ? markAt.lvl : lvl;
+  walk.mark = { lx: mg[0], lz: mg[1], y: onYacht() ? (yachtFloor(mg[0], mg[1], ml) ?? YACHT_DECK) : (walkGround(mg[0], mg[1]) ?? 0), t: 0 };
   walk.markA = 1;
   if (!tapMark.parent) scene.add(tapMark);
   Haptics.tick();
@@ -737,8 +832,9 @@ const WALK_ENABLED = true;
 function startWalk() {
   if (G.state !== 'ready') return;
   if (onYacht()) {
-    // on the yacht the angler may walk anywhere on board: cabin, bedroom, bow sunpads
+    // on the yacht the angler may walk anywhere on board: cabin, bedroom, bow sunpads, the flybridge
     walk.speed = 0;
+    walk.level = 0;
     clearPath(); walk.face = SPOT.yaw;
     setState('walk');
     Haptics.tick();
@@ -765,6 +861,7 @@ function stopWalk() {
     for (const st of YACHT_STATIONS) { const d = (st.x - lx) ** 2 + (st.z - lz) ** 2; if (d < bd) { bd = d; best = st; } }
     SPOT = yachtStation(best);
     CAMERA_POS.copy(SPOT.pos);
+    walk.level = 0;
     look.tYaw = look.yaw = 0; look.tPitch = look.pitch = 0;
     save.yachtStation = best.id;
     placeProps();
@@ -826,7 +923,11 @@ function updateWalk(dt) {
     const [lx, lz] = toLocal(CAMERA_POS.x, CAMERA_POS.z);
     const P = walk.path;
     while (walk.pathI < P.length && Math.hypot(P[walk.pathI][0] - lx, P[walk.pathI][1] - lz) < (walk.pathI < P.length - 1 ? 0.15 : 0.07)) walk.pathI++;
-    if (walk.pathI >= P.length) clearPath();
+    if (walk.pathI >= P.length) {
+      const th = walk.then;
+      clearPath();
+      if (th && ladderHere() === th.dir) startClimb(th.dir, th);
+    }
     else {
       const wp = P[walk.pathI];
       remain = Math.hypot(wp[0] - lx, wp[1] - lz);
@@ -890,7 +991,7 @@ function updateWalk(dt) {
       if (remain < walk.best - 0.03) { walk.best = remain; walk.noProg = 0; } else walk.noProg += dt;
       if (walk.stuckT > 0.25 || walk.noProg > 0.6) {
         const [lx, lz] = toLocal(CAMERA_POS.x, CAMERA_POS.z);
-        const np = onYacht() && walk.replans++ < 5 && walk.goal ? findPath(lx, lz, walk.goal[0], walk.goal[1]) : null;
+        const np = onYacht() && walk.replans++ < 5 && walk.goal ? findPath(lx, lz, walk.goal[0], walk.goal[1], walk.level) : null;
         if (np) { walk.path = np; walk.pathI = 0; walk.stuckT = 0; walk.noProg = 0; walk.best = 1e9; }
         else clearPath();
       }
@@ -912,6 +1013,9 @@ function updateWalk(dt) {
   document.body.classList.toggle('nearSunbed', !!ns && ns.kind === 'lie');
   document.body.classList.toggle('atShower', atShower());
   document.body.classList.toggle('atHelm', atHelm());
+  const lad = ladderHere();
+  document.body.classList.toggle('ladderUp', lad === 'up');
+  document.body.classList.toggle('ladderDown', lad === 'down');
   walk.defT -= dt;
   if (walk.defT <= 0 && !onYacht()) {
     walk.defT = 0.3;
@@ -961,13 +1065,13 @@ applySettings();
 const cam = { yaw: 0, pitch: -0.1, tYaw: 0, tPitch: -0.1, shake: 0 };
 // free look: the player can drag the screen to look around the scenery while nothing urgent happens
 const look = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, drag: null, lastTap: 0 };
-const LOOK_FREE = new Set(['ready', 'walk', 'bed', 'seat', 'drive', 'waiting', 'approach', 'retrieve']);
+const LOOK_FREE = new Set(['ready', 'walk', 'bed', 'seat', 'climb', 'drive', 'waiting', 'approach', 'retrieve']);
 const baseQuat = new THREE.Quaternion();
 // ------------------------------------------------- third-person view while walking around the yacht
 // The camera follows behind the angler's shoulder (like an open-world game); dragging orbits it and
 // the angler walks where the camera looks. It is pulled in when a wall or the roof is in the way.
 const tp = { blend: 0, dist: 2.6, zoom: 2.4, head: new THREE.Vector3(), cols: null, colsOf: null };
-const tpView = () => G.state === 'walk' || (G.state === 'seat' && onYacht());
+const tpView = () => G.state === 'walk' || ((G.state === 'seat' || G.state === 'climb') && onYacht());
 const tpRay = new THREE.Raycaster();
 function tpColliders() {
   const y = world.yachtSpot && world.yachtSpot.prop;
@@ -1666,6 +1770,13 @@ function update(dt) {
       break;
     }
 
+    case 'climb': {
+      cam.tYaw = 0;
+      updateClimb(dt);
+      prompt(climb.dir === 'up' ? '🪜 사다리를 올라가요…' : '🪜 사다리를 내려가요…');
+      break;
+    }
+
     case 'seat': {
       cam.tYaw = 0;
       cam.tPitch = -0.06;
@@ -1682,13 +1793,16 @@ function update(dt) {
       G.rodElevT = 0.55;
       updateWalk(dt);
       if (shower.on) prompt(`🚿 쏴아아… 따뜻한 물줄기가 쏟아져요`);
-      else if (atHelm()) prompt(`🪜 플라이브리지 사다리예요 · <b>🛥️ 운전석으로</b>를 눌러 직접 요트를 몰아 보세요<br><small>먼바다 어디든 가서 정박하고 낚시할 수 있어요</small>`);
+      else if (atHelm()) prompt(`🛥️ 플라이브리지 조타석이에요 · <b>🛥️ 운전하기</b>를 눌러 직접 요트를 몰아 보세요<br><small>먼바다 어디든 가서 정박하고 낚시할 수 있어요 · 선장석에 앉을 수도 있어요</small>`);
+      else if (ladderHere() === 'up') prompt(`🪜 2층 플라이브리지로 올라가는 사다리예요 · <b>🪜 2층으로 올라가기</b><br><small>위에는 조타석과 소파가 있고 바다가 탁 트여 보여요</small>`);
+      else if (ladderHere() === 'down') prompt(`🪜 사다리예요 · <b>🪜 1층으로 내려가기</b>를 누르면 선미로 내려가요<br><small>아래층을 바로 터치해도 사다리로 내려가서 걸어가요</small>`);
       else if (atShower()) prompt(`🚿 샤워실이에요 · <b>🚿 샤워하기</b>를 눌러 보세요<br><small>씻고 나면 ${FRESH_MS / 60000}분 동안 입질이 더 빨리 와요</small>`);
       else if (nearSeat()) prompt(nearSeat().kind === 'lie'
         ? `☀️ 선베드예요 · <b>☀️ 선베드에 눕기</b>를 눌러 햇볕을 쬐어 보세요`
         : `🛋️ ${nearSeat().name}예요 · <b>🪑 앉기</b>를 눌러 앉아 보세요`);
       else if (nearBed()) prompt(`🛏️ 침대 옆이에요 · <b>🛏️ 침대에 눕기</b>를 눌러 누워 보세요<br><small>누워서 <b>😴 잠자기</b>를 하면 개운해져서 한동안 경험치가 더 올라요</small>`);
-      else if (onYacht()) prompt(`👆 가고 싶은 곳을 <b>터치</b>하면 걸어가요 · 드래그로 카메라 돌리기 · 두 손가락으로 확대<br><small>멀리 누르면 뛰어가요 · <b>🙂 얼굴 보기</b>로 내 얼굴 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
+      else if (onYacht() && walk.level === 1) prompt(`⛵ 2층 플라이브리지예요 · 탁 트인 바다를 둘러보세요 · <b>터치</b>로 걸어요<br><small>아래층을 터치하면 사다리로 내려가서 걸어가요 · 앞쪽 조타석에서 운전 · 소파와 선장석에 앉을 수 있어요</small>`);
+      else if (onYacht()) prompt(`👆 가고 싶은 곳을 <b>터치</b>하면 걸어가요 · 드래그로 카메라 돌리기 · 두 손가락으로 확대<br><small>2층(지붕 위)을 터치하면 사다리로 올라가요 · <b>🙂 얼굴 보기</b>로 내 얼굴 · <b>여기서 낚시</b>를 누르면 가장 가까운 낚시 자리로</small>`);
       else prompt(`👆 가고 싶은 곳을 <b>터치</b>하면 걸어가요 · 드래그로 카메라 돌리기 · 두 손가락으로 확대<br><small>멀리 누르면 뛰어가요 · <b>🙂 얼굴 보기</b>로 내 얼굴 · 마음에 드는 물가에서 <b>여기서 낚시</b></small>`);
       break;
     }
@@ -2164,7 +2278,7 @@ function updateRodAndLine(dt) {
     ['ready', 'walk', 'charging', 'casting', 'retrieve'].includes(st) && bobber.group.visible && !(st === 'casting' && G.bobberPos.y < 0.05));
 
   const bendTarget = end;
-  const stowed = st === 'walk' || st === 'bed' || st === 'seat' || st === 'drive'; // the rod stays in the holder while touring the yacht
+  const stowed = st === 'walk' || st === 'climb' || st === 'bed' || st === 'seat' || st === 'drive'; // the rod stays in the holder while touring the yacht
   if (stowed) { bobber.group.visible = false; baitRig.update(G.bobberPos, 0, false); }
   const rodVisible = st !== 'showcase' && !stowed;
   rod.blank.visible = rod.handle.visible = rod.reel.visible = rodVisible;
@@ -2215,6 +2329,15 @@ function updateAvatar(dt, rodDir, rodVisible) {
       walkPhase: 0, walking: 0, roll: ys.prop.rotation.z, pitch: ys.prop.rotation.x, grip: helmPoint(HELM.wheelR), grip2: helmPoint(HELM.wheelL) });
     avatar.root.visible = true;
     world.followShadow(eye.x, eye.z);
+    return;
+  }
+  if (G.state === 'climb' && world.yachtSpot) {
+    const [g1, g2] = climbGrips();
+    avatar.update(dt, { eye: tp.blend > 0 ? tp.head : camera.position, yaw: climb.face, headYaw: 0, headPitch: climb.dir === 'up' ? 0.25 : -0.35,
+      lean: 0, eyeH: EYE, seated: false, walkPhase: climb.phase, walking: climb.legs, smoothTurn: false, freeHead: false, camRel: null,
+      roll: bob.roll * 0.6, pitch: bob.pitch * 0.6, grip: g1, grip2: g2 });
+    avatar.root.visible = true;
+    world.followShadow(CAMERA_POS.x, CAMERA_POS.z);
     return;
   }
   G.camRel = tp.blend > 0.5 ? wrapA(Math.atan2(-(camera.position.x - CAMERA_POS.x), -(camera.position.z - CAMERA_POS.z)) - (walk.face ?? _eulA.y)) : null;
@@ -2344,7 +2467,7 @@ $('btnFace').addEventListener('click', faceView);
 // person, 🤳 swings round to the angler's face); the shutter grabs one frame drawn at a higher
 // resolution, runs it through the chosen filter, stamps the place and time, and saves it to the
 // phone's gallery (Pictures/낚시왕고고)
-const PHOTO_OK = new Set(['ready', 'walk', 'seat', 'bed', 'drive', 'waiting']);
+const PHOTO_OK = new Set(['ready', 'walk', 'seat', 'climb', 'bed', 'drive', 'waiting']);
 const PHOTO_FILTERS = [
   { id: 'none', name: '원본', css: '' },
   { id: 'clear', name: '맑게', css: 'saturate(1.25) contrast(1.08) brightness(1.03)' },
@@ -2656,6 +2779,7 @@ $('photoShare').addEventListener('click', () => { if (photo.uri && window.Fishin
 $('btnSeat').addEventListener('click', () => { if (G.state === 'seat') standUp(); else sitDown(); });
 canvas.addEventListener('wheel', (e) => { if (tpView()) { tp.zoom = clamp(tp.zoom * (e.deltaY > 0 ? 1.1 : 0.9), 0.9, 4.5); e.preventDefault(); } }, { passive: false });
 $('btnHelm').addEventListener('click', () => startDrive());
+$('btnLadder').addEventListener('click', () => { const d = ladderHere(); if (d) { clearPath(); startClimb(d, null); } });
 $('btnBed').addEventListener('click', () => { if (G.state === 'bed') getUp(); else lieDown(); });
 for (const b of document.querySelectorAll('#walkPad [data-k]')) {
   const k = b.dataset.k;
@@ -2808,6 +2932,7 @@ gearTag.addEventListener('click', () => openGearBox());
 const tagV = new THREE.Vector3();
 function placeTag(el, obj, lift) {
   let show = !!obj && G.panel === null && LOOK_FREE.has(G.state) && !sim.active && G.state !== 'title';
+  if (onYacht() && (walk.level === 1 || G.state === 'climb')) show = false; // the props are down in the cockpit, out of reach
   if (show) {
     obj.getWorldPosition(tagV); tagV.y += lift;
     const dist = tagV.distanceTo(camera.position);
@@ -5810,7 +5935,7 @@ window.__debug = {
   look,
   moveSpot: (id) => moveSpot(id),
   get spot() { return SPOT; },
-  walk, startWalk, stopWalk, walkGround, walkTo, sitDown, standUp, seat, nearSeat,
+  walk, startWalk, stopWalk, walkGround, walkTo, climb, startClimb, ladderHere, sitDown, standUp, seat, nearSeat,
   terrainHeight, teleport: (x, z) => { CAMERA_POS.x = x; CAMERA_POS.z = z; },
   avatar, renderer, scene, camera, sound, sim, photo, album, openAlbum, viewPhoto, renderAlbum, wearOutfit, dress: (id) => dress(avatar, outfitById(id)),
   colliders: () => [...world.colGrid.values()].flat(),
