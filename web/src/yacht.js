@@ -23,9 +23,11 @@ export function inShower(x, z) { return x > 0.8 && x < 1.4 && z > -0.5 && z < 0.
  * places to sit or lie (local frame): x, z, y = where the hips go; dir = the way the body faces
  * (sitting) or the feet point (lying); r = how close the angler must stand to use it
  */
+const DINE_Z = [5.3, 6.2]; // dining chairs at the cockpit table
 export const SEATS = [
   ...[0.45, 1.45, 2.45].map((z) => ({ kind: 'sit', name: '소파', x: -1.36, z, y: DECK + 0.39, dir: [1, 0], r: 1.25, recline: 0.22 })),
   ...[5.0, 5.95, 6.9].map((z) => ({ kind: 'sit', name: '선미 소파', x: -2.08, z, y: DECK + 0.58, dir: [1, 0], r: 1.25, recline: 0.26 })),
+  ...DINE_Z.map((z) => ({ kind: 'sit', name: '식탁 의자', x: -0.27, z, y: DECK + 0.6, dir: [-1, 0], r: 0.85, recline: 0.08 })),
   ...[-1, 1].map((s) => ({ kind: 'lie', name: '선베드', x: s * 0.62, z: -5.65, y: DECK + 0.5, dir: [0, -1], r: 1.5, raise: 0.36 })),
 ];
 
@@ -54,6 +56,8 @@ const BLOCKS = [
   [0.62, 1.18, 5.95, 6.6],     // flybridge ladder
   [-2.4, -1.62, 4.6, 7.3],     // cockpit sofa
   [-1.45, -0.75, 4.9, 6.6],    // cockpit table
+  [-0.5, -0.1, 5.1, 5.5],      // dining chairs
+  [-0.5, -0.1, 6.0, 6.4],
 ];
 
 /** deck height the angler can stand on at local (x, z), or null for walls, furniture and water */
@@ -614,6 +618,22 @@ export function buildYacht() {
     champ.position.set(-1.1, DECK + 0.95, 5.4); champ.rotation.z = 0.25;
     add(champ);
     add(box(M.gold, 0.06, 0.06, 0.06, -1.06, DECK + 1.12, 5.4));
+    // two teak dining chairs across the table from the sofa: slatted back, cushion, chrome legs
+    for (const z of DINE_Z) {
+      const cx = -0.3;
+      add(box(M.teak, 0.42, 0.035, 0.42, cx, DECK + 0.46, z));
+      const cu = cushion(M.cushion, 0.4, 0.06, 0.4, 0.03);
+      cu.position.set(cx - 0.005, DECK + 0.505, z);
+      add(cu);
+      for (const [dx, dz] of [[-0.18, -0.18], [-0.18, 0.18], [0.18, -0.18], [0.18, 0.18]]) add(box(M.chrome, 0.025, 0.46, 0.025, cx + dx, DECK + 0.23, z + dz));
+      // back on the far side from the table, leaning back a little
+      const back = new THREE.Group();
+      back.position.set(cx + 0.2, DECK + 0.48, z);
+      back.rotation.z = -0.12;
+      for (const [y, hgt] of [[0.18, 0.07], [0.3, 0.07], [0.42, 0.08]]) back.add(box(M.teak, 0.025, hgt, 0.4, 0, y, 0));
+      for (const dz of [-0.18, 0.18]) back.add(box(M.chrome, 0.022, 0.48, 0.022, 0, 0.24, dz));
+      add(back);
+    }
     for (const z of [5.9, 6.2]) {
       const gl = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.02, 0.14, 10, 1, true), M.glass);
       gl.position.set(-1.0, DECK + 0.8, z);
