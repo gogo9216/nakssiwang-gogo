@@ -342,7 +342,11 @@
   .lgLeft { flex: 0 0 min(300px, 42%); }
   .lgRight { flex: 1; min-width: 0; }
   .kmap { width: 100%; height: auto; max-height: calc(100vh - 150px); display: block; margin: 0 auto; }
-  .lgPin.on circle:last-child { fill: #ffd25a; }
+  .lgPin.on circle:not([stroke-dasharray]) { fill: #ffd25a; }
+  #legendMap { position: relative; touch-action: none; overflow: hidden; border-radius: 12px; user-select: none; -webkit-user-select: none; }
+  #legendMap .lgZoom { position: absolute; right: 6px; top: 6px; display: flex; flex-direction: column; gap: 5px; }
+  #legendMap .lgZoom button { width: 32px; height: 32px; border-radius: 9px; border: 1px solid rgba(255,255,255,.3); background: rgba(10,30,50,.75); color: #fff; font-size: 17px; padding: 0; }
+  #legendMap .lgZoomTxt { position: absolute; left: 8px; bottom: 6px; font-size: 11px; padding: 2px 8px; border-radius: 8px; background: rgba(0,0,0,.45); color: #fff; pointer-events: none; }
   #legendStatus { font-size: 12px; margin-top: 6px; opacity: .9; line-height: 1.4; }
   #legendStatus .mini { margin-left: 6px; padding: 2px 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.1); color: #fff; font-size: 12px; }
   .lgIntro { font-size: 13px; opacity: .85; margin-bottom: 8px; line-height: 1.45; }

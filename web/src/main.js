@@ -13,7 +13,7 @@ import { Haptics } from './haptics.js';
 import { Avatar } from './avatar.js';
 import { DECOR, decorById } from './decor.js';
 import { PLANTS, SHOP_PLANTS } from './plants.js';
-import { LEGENDS, LEGEND_FISH, distKm, bearingWord, koreaMapSVG } from './legend.js';
+import { LEGENDS, LEGEND_FISH, distKm, legendDist, bearingWord, koreaMapSVG, mapHeight, mapXY } from './legend.js';
 import { LegendFX } from './legendfx.js';
 import { BAITS, baitById, favoriteBait } from './bait.js';
 import { BaitRig, BaitCloseup } from './baitmodel.js';
@@ -4710,7 +4710,7 @@ window.onNativeLocation = (lat, lon, acc) => {
 function checkLegend() {
   const me = myPos();
   let here = null;
-  if (me) for (const L of LEGENDS) if (distKm(me, L) <= L.r) { here = L; break; }
+  if (me) for (const L of LEGENDS) if (legendDist(me, L).d <= L.r) { here = L; break; }
   geo.here = here;
   const chip = $('legendChip');
   chip.classList.toggle('show', !!here);
@@ -4737,9 +4737,77 @@ function announceLegend(L) {
   Haptics.pattern([[60, 180], [80, 0], [60, 180], [80, 0], [160, 255]]);
   sound.fanfare(5);
 }
+// the legend map zooms (pinch, wheel, ＋/－) and pans (drag): the view is a window onto the map
+const LGW = 300, LG_ZMAX = 60;
+const lgView = { z: 1, cx: LGW / 2, cy: null, ptrs: new Map(), pinch: null };
+function drawLegendMap() {
+  const box = $('legendMap'), H = mapHeight(LGW), V = lgView;
+  if (V.cy == null) V.cy = H / 2;
+  V.z = clamp(V.z, 1, LG_ZMAX);
+  const vw = LGW / V.z, vh = H / V.z;
+  V.cx = clamp(V.cx, vw / 2 - LGW * 0.1, LGW * 1.1 - vw / 2); V.cy = clamp(V.cy, vh / 2 - H * 0.1, H * 1.1 - vh / 2);
+  if (V.z <= 1.001) { V.cx = LGW / 2; V.cy = H / 2; }
+  box.innerHTML = koreaMapSVG(myPos(), geo.here, LGW, V.z) +
+    `<div class="lgZoom"><button data-z="in">＋</button><button data-z="out">－</button><button data-z="me" title="내 위치">📍</button><button data-z="reset" title="전체 보기">⟲</button></div>` +
+    (V.z > 1.01 ? `<div class="lgZoomTxt">×${V.z < 10 ? V.z.toFixed(1) : Math.round(V.z)}</div>` : '<div class="lgZoomTxt">두 손가락으로 확대 · 드래그로 이동</div>');
+  box.querySelector('svg').setAttribute('viewBox', `${(V.cx - vw / 2).toFixed(3)} ${(V.cy - vh / 2).toFixed(3)} ${vw.toFixed(3)} ${vh.toFixed(3)}`);
+}
+/** zoom by f keeping the map point under screen point (px, py) where it is */
+function lgZoomAt(f, px, py) {
+  const svg = $('legendMap').querySelector('svg');
+  if (!svg) return;
+  const r = svg.getBoundingClientRect(), H = mapHeight(LGW), V = lgView;
+  const vw = LGW / V.z, vh = H / V.z;
+  const fx = px == null ? 0.5 : (px - r.left) / r.width, fy = py == null ? 0.5 : (py - r.top) / r.height;
+  const mx = V.cx - vw / 2 + fx * vw, my = V.cy - vh / 2 + fy * vh;
+  const nz = clamp(V.z * f, 1, LG_ZMAX), nvw = LGW / nz, nvh = H / nz;
+  V.z = nz; V.cx = mx - fx * nvw + nvw / 2; V.cy = my - fy * nvh + nvh / 2;
+  drawLegendMap();
+}
+{
+  const box = $('legendMap');
+  box.addEventListener('wheel', (e) => { e.preventDefault(); lgZoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest('.lgZoom button');
+    if (!b) return;
+    const k = b.dataset.z, V = lgView;
+    if (k === 'in') lgZoomAt(2);
+    else if (k === 'out') lgZoomAt(0.5);
+    else if (k === 'reset') { V.z = 1; drawLegendMap(); }
+    else if (k === 'me') {
+      const me = myPos();
+      if (!me) { toast('📍 아직 내 위치를 몰라요', 1.6, 'warn'); return; }
+      [V.cx, V.cy] = mapXY(me.lon, me.lat, LGW); V.z = Math.max(V.z, 24); drawLegendMap();
+    }
+  });
+  box.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.lgZoom')) return;
+    lgView.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    box.setPointerCapture(e.pointerId);
+    if (lgView.ptrs.size === 2) { const [a, b] = [...lgView.ptrs.values()]; lgView.pinch = Math.hypot(a.x - b.x, a.y - b.y); }
+  });
+  box.addEventListener('pointermove', (e) => {
+    const V = lgView, p = V.ptrs.get(e.pointerId);
+    if (!p) return;
+    const svg = box.querySelector('svg'), r = svg.getBoundingClientRect();
+    if (V.ptrs.size === 1) {
+      const k = (LGW / V.z) / r.width;
+      V.cx -= (e.clientX - p.x) * k; V.cy -= (e.clientY - p.y) * k;
+      p.x = e.clientX; p.y = e.clientY;
+      drawLegendMap();
+    } else if (V.ptrs.size === 2) {
+      p.x = e.clientX; p.y = e.clientY;
+      const [a, b] = [...V.ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (V.pinch) lgZoomAt(d / V.pinch, (a.x + b.x) / 2, (a.y + b.y) / 2);
+      V.pinch = d;
+    }
+  });
+  const up = (e) => { lgView.ptrs.delete(e.pointerId); lgView.pinch = null; };
+  box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+}
 function renderLegend() {
   const me = myPos();
-  $('legendMap').innerHTML = koreaMapSVG(me, geo.here, 300);
+  drawLegendMap();
   const st = save.devLoc ? `🛠 개발용 강제 위치 사용 중 (${save.devLoc.name})`
     : geo.status === 'on' ? `🛰️ GPS 연결됨 · 정확도 약 ${Math.round(geo.acc)}m`
     : geo.status === 'denied' ? '⚠ 위치 권한이 거부됐어요. 휴대폰 설정 > 앱 > 낚시왕고고 > 권한에서 위치를 허용해 주세요'
@@ -4752,11 +4820,11 @@ function renderLegend() {
   const list = $('legendList');
   list.innerHTML = '';
   const meNow = myPos();
-  const order = meNow ? [...LEGENDS].sort((a, b) => distKm(meNow, a) - distKm(meNow, b)) : LEGENDS; // nearest first
+  const order = meNow ? [...LEGENDS].sort((a, b) => legendDist(meNow, a).d - legendDist(meNow, b).d) : LEGENDS; // nearest first
   for (const L of order) {
     const sp = SPECIES.find((x) => x.id === L.fish);
     const loc = locationById(L.loc);
-    const d = me ? distKm(me, L) : null;
+    const near = me ? legendDist(me, L) : null, d = near ? near.d : null;
     const inside = geo.here && geo.here.id === L.id;
     const known = !!save.log[sp.id];
     const el = document.createElement('div');
@@ -4764,12 +4832,13 @@ function renderLegend() {
     el.innerHTML = `<div class="lgName">${inside ? '✅ ' : ''}${L.name}</div>
       <div class="lgFish" style="color:${RARITY[sp.rarity].color}">${known ? sp.name : '???'} · ${RARITY[sp.rarity].name} · ${loc.icon} ${loc.name} · <span class="lvTag ${lockedFor(sp) ? 'locked' : ''}">${lockedFor(sp) ? '🔒' : '✔'} Lv.${levelReq(sp)}</span></div>
       ${save.legendCaught && save.legendCaught[L.fish] ? `<div class="lgCaught">🏆 포획 완료 · ${new Date(save.legendCaught[L.fish].t).toLocaleDateString('ko-KR')} · ${save.legendCaught[L.fish].len.toFixed(1)}cm</div>` : ''}
-      <div class="lgDist">${inside ? '<b>지금 이 지역 안에 있어요!</b>' : d === null ? '거리 알 수 없음' : `${d < 10 ? d.toFixed(1) : Math.round(d).toLocaleString()}km · ${bearingWord(me, L)}쪽 (반경 ${L.r}km 안에서 출현)`}</div>`;
+      <div class="lgDist">${inside ? '<b>지금 이 지역 안에 있어요!</b>' : d === null ? '거리 알 수 없음' : `${near.pt.n ? near.pt.n + '까지 ' : ''}${d < 10 ? d.toFixed(1) : Math.round(d).toLocaleString()}km · ${bearingWord(me, near.pt)}쪽 (${L.pts ? `${L.pts.map((q) => q.n).join('·')} 각각 ` : ''}반경 ${L.r}km 안에서 출현)`}</div>`;
     const b = document.createElement('button');
     b.className = 'devBtn';
     b.textContent = '🛠 여기로 강제 이동';
     b.onclick = () => {
-      save.devLoc = { lat: L.lat, lon: L.lon, name: L.name };
+      const q = L.pts ? L.pts[0] : L;
+      save.devLoc = { lat: q.lat, lon: q.lon, name: L.name };
       persist(); geo.announced = null; checkLegend(); renderLegend();
     };
     el.appendChild(b);
