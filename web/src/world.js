@@ -497,6 +497,18 @@ export class World {
   /** Per-frame work that needs the camera: planar reflection, lens flare, environment map. */
   prerender(renderer, camera, onReflect) {
     this.updateEnv();
+    // the star sphere is centred on the eye, not on the map: from the yacht far out at sea a fixed
+    // sphere showed up as a dome hanging over one spot
+    if (this.stars) this.root.worldToLocal(this.stars.position.copy(camera.position));
+    if (this.beamGlow) {
+      // the lamp flares up as a beam sweeps past the viewer
+      const d = this._v1 || (this._v1 = new THREE.Vector3());
+      d.copy(camera.position).sub(this.beamGlow.getWorldPosition(this._v2 || (this._v2 = new THREE.Vector3()))).setY(0).normalize();
+      const a = this.beamRot, face = Math.max(0, Math.cos(a) * d.x - Math.sin(a) * d.z, -(Math.cos(a) * d.x - Math.sin(a) * d.z));
+      this.beamGlow.material.opacity = this.night * (0.35 + 0.65 * Math.pow(face, 24));
+      const sc = 5 + 12 * Math.pow(face, 24);
+      this.beamGlow.scale.set(sc, sc, 1);
+    }
     if (this.flare) {
       this.flare.position.copy(camera.position).addScaledVector(this.sunDir, 900);
       this.flare.visible = this.sunDir.y > 0.03 && this.night < 0.5;
@@ -542,7 +554,11 @@ export class World {
     renderer.setRenderTarget(this.reflRT);
     renderer.clear();
     if (onReflect) onReflect(true);
+    // a light beam in the air shows only faintly on the water
+    const beamAmt = this.beamU ? this.beamU.uAmt.value : 0;
+    if (this.beamU) this.beamU.uAmt.value = beamAmt * 0.35;
     renderer.render(this.realScene, vc);
+    if (this.beamU) this.beamU.uAmt.value = beamAmt;
     if (onReflect) onReflect(false);
     renderer.setRenderTarget(prevRT);
     hide.forEach((o, i) => { o.visible = vis[i]; });
@@ -1467,16 +1483,47 @@ export class World {
     const roof = new THREE.Mesh(new THREE.ConeGeometry(1.1, 1.2, 24), red);
     roof.position.y = 16.8;
     g.add(roof);
-    this.beamMat = new THREE.MeshBasicMaterial({ color: '#fff4c0', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
-    const beamGeo = new THREE.ConeGeometry(6, 70, 16, 1, true);
-    beamGeo.translate(0, -35, 0);
-    beamGeo.rotateZ(Math.PI / 2);
-    const beam = new THREE.Mesh(beamGeo, this.beamMat);
+    // light beams: two opposite open cones in a soft shader. The light is densest down the middle of
+    // the beam (where the surface faces the eye) and thins toward its edges and along its length, with
+    // slow drifting haze, so it reads as light in damp air instead of a solid cone with a flat end
+    this.beamU = { uAmt: { value: 0 }, uTime: { value: 0 }, uFogFar: { value: this.loc.fog[1] } };
+    this.beamMat = new THREE.ShaderMaterial({
+      uniforms: this.beamU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      vertexShader: `varying float vAlong; varying vec3 vW; varying vec3 vN; varying vec3 vLoc;
+        void main(){ vAlong = 1.0 - uv.y; vLoc = position; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz;
+          vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`,
+      fragmentShader: `uniform float uAmt; uniform float uTime; uniform float uFogFar; varying float vAlong; varying vec3 vW; varying vec3 vN; varying vec3 vLoc;
+        float h(vec2 p){ p = mod(floor(p), 289.0); float x = mod((p.x * 34.0 + 1.0) * p.x, 289.0); x = mod(x + p.y, 289.0); x = mod((x * 34.0 + 1.0) * x, 289.0); return x / 289.0; }
+        float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+        void main(){
+          vec3 V = normalize(cameraPosition - vW);
+          float facing = abs(dot(normalize(vN), V));
+          float core = pow(facing, 2.2);                                   // soft edges, dense middle
+          float fall = exp(-vAlong * 2.6) * (1.0 - smoothstep(0.55, 1.0, vAlong)); // fades out before the end
+          float start = smoothstep(0.0, 0.04, vAlong);                     // no hard ring at the lamp
+          float haze = 0.65 + 0.35 * n2(vec2(vLoc.y * 0.12 - uTime * 0.25, atan(vLoc.x, vLoc.z) * 2.0 + uTime * 0.1));
+          float fog = 1.0 - smoothstep(uFogFar * 0.25, uFogFar, length(cameraPosition - vW));
+          float a = uAmt * core * fall * start * haze * fog;
+          gl_FragColor = vec4(vec3(1.0, 0.95, 0.78) * a, a);
+        }`,
+    });
+    const beamGeo = new THREE.CylinderGeometry(0.45, 9, 90, 28, 1, true); // starts lamp-sized, spreads out
+    beamGeo.translate(0, -45, 0);  // top (the lamp end) at the origin
+    beamGeo.rotateZ(Math.PI / 2);  // pointing along +x
+    const beam = new THREE.Group();
+    for (const k of [0, 1]) { const m = new THREE.Mesh(beamGeo, this.beamMat); m.rotation.y = k * Math.PI; m.frustumCulled = false; beam.add(m); }
     beam.position.y = 15.6;
     g.add(beam);
+    // the lamp's glow, flaring up when a beam points at the viewer
+    this.beamGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softCircleTexture(), color: '#fff0c0', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+    this.beamGlow.position.y = 15.6;
+    g.add(this.beamGlow);
     g.position.set(-42, 0, -70);
     this.scene.add(g);
-    this.animated.push((dt) => { beam.rotation.y += dt * 0.8; });
+    this.lighthouse = g;
+    this.beamRot = 0;
+    this.animated.push((dt) => { this.beamRot += dt * 0.6; beam.rotation.y = this.beamRot; this.beamU.uTime.value += dt; });
   }
 
   buildBirds() {
@@ -1775,7 +1822,7 @@ export class World {
     }
     if (this.beaconMat) {
       this.beaconMat.emissiveIntensity = 0.3 + this.night * 3;
-      this.beamMat.opacity = this.night * 0.22;
+      this.beamU.uAmt.value = this.night * 1.5;
     }
     this.applyWeather();
   }
