@@ -205,8 +205,8 @@ function hullGeometry() {
   }
   for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
     const a = i * (M + 1) + j, b = a + M + 1;
-    idx.push(a, a + 1, b, b, a + 1, b + 1);
-  }
+    idx.push(a, b, a + 1, b, b + 1, a + 1); // wound to face outward (it faced in: from outside one saw
+  }                                         // only the inside of the far side, and the near side was see-through)
   // transom: fan from its centre
   const ci = pos.length / 3;
   pos.push(0, (DECK + keel(STERN)) / 2, STERN);
