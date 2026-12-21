@@ -5802,9 +5802,28 @@ function watchFps(dt) {
 }
 setState('title');
 updateHud(true);
-setTimeout(warmAquarium, 2500);
 if (save.devLoc) setTimeout(checkLegend, 1500);
 requestAnimationFrame(frame);
+// the loading screen stays until the shaders are compiled and the first frames are drawn, so the
+// title screen answers at once instead of freezing under the first-frame work
+(async () => {
+  const bs = window.bootStage || (() => {});
+  bs('그래픽 준비 중…', 80);
+  await new Promise((r) => setTimeout(r, 30));
+  await warmScene();
+  bs('거의 다 됐어요…', 94);
+  // let a few real frames go by (the first ones upload buffers and shadow maps)
+  await new Promise((r) => { let n = 0; const f = () => (++n >= 4 ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
+  bs('준비 완료!', 100);
+  setTimeout(() => {
+    const el = $('bootLoad');
+    if (!el) return;
+    el.classList.add('done');
+    clearInterval(window.__bootTips);
+    setTimeout(() => el.remove(), 600);
+  }, 450);
+  setTimeout(warmAquarium, 2500);
+})();
 
 // debugging / automated testing hooks
 let pickSpeciesOverride = null;

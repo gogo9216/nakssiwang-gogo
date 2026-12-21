@@ -99,6 +99,23 @@
   body.touchMode[data-state="fight"] #tiltPad, body.touchMode[data-state="ready"] #tiltPad { display: block; }
 
   /* ---------- title */
+  #bootLoad { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: #fff; text-align: center;
+    background: radial-gradient(ellipse at 50% 35%, #1d5a86 0%, #0b2a48 55%, #061628 100%); transition: opacity .5s; }
+  #bootLoad.done { opacity: 0; pointer-events: none; }
+  #bootLoad h1 { margin: 0; font-size: 34px; letter-spacing: .06em; text-shadow: 0 3px 12px rgba(0,0,0,.5); }
+  #bootLoad .blBar { width: min(320px, 70vw); height: 10px; border-radius: 6px; background: rgba(255,255,255,.15); overflow: hidden; }
+  #bootLoad .blBar i { display: block; height: 100%; width: 0; border-radius: 6px; background: linear-gradient(90deg, #6fd3ff, #ffd36f); }
+  #bootLoad .blStage { font-size: 14px; opacity: .9; }
+  #bootLoad .blTip { font-size: 12px; opacity: .65; min-height: 1.2em; }
+  #bootLoad .blScene { position: relative; width: 160px; height: 84px; }
+  #bootLoad .blRod { position: absolute; left: 6px; bottom: 30px; width: 110px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, #6b4a2a, #c9a46a); transform-origin: left center; transform: rotate(-24deg); animation: blRod 2.4s ease-in-out infinite; }
+  #bootLoad .blLine { position: absolute; left: 106px; top: 8px; width: 1px; height: 52px; background: rgba(255,255,255,.6); }
+  #bootLoad .blBob { position: absolute; left: 100px; top: 54px; width: 13px; height: 13px; border-radius: 50%; background: linear-gradient(180deg, #fff 45%, #e33 46%); animation: blBob 1.6s ease-in-out infinite; }
+  #bootLoad .blRipple { position: absolute; left: 86px; top: 64px; width: 40px; height: 10px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.5); animation: blRip 1.6s ease-out infinite; }
+  #bootLoad .blRipple.b { animation-delay: .8s; }
+  @keyframes blRod { 0%, 100% { transform: rotate(-24deg); } 50% { transform: rotate(-21deg); } }
+  @keyframes blBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(4px); } }
+  @keyframes blRip { from { transform: scale(.4); opacity: .9; } to { transform: scale(1.6); opacity: 0; } }
   #title { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(0,20,40,.25), rgba(0,10,25,.75)); transition: opacity .6s; text-align: center; padding: 16px; }
   #title.hide { opacity: 0; pointer-events: none; }
   #title h1 { margin: 0; font-size: clamp(44px, 9vw, 84px); font-weight: 900; letter-spacing: 2px; background: linear-gradient(180deg, #fff6c8, #ffc23a 55%, #ff8a1a); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 4px 8px rgba(0,0,0,.6)); }
@@ -949,6 +966,13 @@
 </style>
 </head>
 <body data-state="title">
+<div id="bootLoad">
+  <div class="blScene"><div class="blRod"></div><div class="blLine"></div><div class="blBob"></div><div class="blRipple"></div><div class="blRipple b"></div></div>
+  <h1>낚시왕고고</h1>
+  <div class="blBar"><i id="blFill"></i></div>
+  <div class="blStage" id="blStage">게임 불러오는 중…</div>
+  <div class="blTip" id="blTip">💡 찌가 쏙 잠길 때 채야 잘 걸려요</div>
+</div>
 <canvas id="scene"></canvas>
 <div id="vignette"></div>
 
@@ -1163,6 +1187,33 @@
   </div>
 </div>
 
-<script src="game.js"></script>
+<script>
+// The loading screen paints first; the game (which builds the whole world at once) is loaded after it
+(function () {
+  var fill = document.getElementById('blFill'), stage = document.getElementById('blStage'), shown = 0, target = 8;
+  window.bootStage = function (text, pct) { if (text) stage.textContent = text; target = Math.max(target, pct); if (pct >= 100) { shown = 100; fill.style.width = '100%'; } };
+  // the bar creeps on toward the current stage's target so it never looks stuck
+  (function tick() {
+    if (!document.getElementById('bootLoad')) return;
+    shown += (target - shown) * 0.12 + (shown < target - 0.5 ? 0.2 : 0);
+    fill.style.width = Math.min(100, shown).toFixed(1) + '%';
+    requestAnimationFrame(tick);
+  })();
+  var tips = ['💡 찌가 쏙 잠길 때 채야 잘 걸려요', '💡 장력 게이지는 초록색으로 유지하세요', '💡 비 오는 날은 입질이 좋아요', '💡 요리는 직접! 잘할수록 경험치가 많아요', '💡 요트에서는 미니맵을 눌러 자율 주행할 수 있어요', '💡 미션을 하면 코인과 경험치를 받아요'];
+  var ti = Math.floor(Math.random() * tips.length), tipEl = document.getElementById('blTip');
+  tipEl.textContent = tips[ti];
+  window.__bootTips = setInterval(function () { ti = (ti + 1) % tips.length; tipEl.textContent = tips[ti]; }, 2600);
+  window.bootStage('게임 불러오는 중…', 25);
+  requestAnimationFrame(function () { requestAnimationFrame(function () {
+    window.bootStage('낚시터 만드는 중…', 55);
+    setTimeout(function () {
+      var sc = document.createElement('script');
+      sc.src = 'game.js';
+      sc.onerror = function () { stage.textContent = '⚠️ 게임을 불러오지 못했어요. 앱을 다시 열어 주세요'; };
+      document.body.appendChild(sc);
+    }, 30);
+  }); });
+})();
+</script>
 </body>
 </html>
