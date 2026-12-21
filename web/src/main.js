@@ -5056,7 +5056,7 @@ function goYacht() {
   save.yachtStation = 'stern';
   if (save.loc === 'sea') { if (onYacht()) { closePanel(); return; } moveSpot('yacht'); return; }
   save.spot.sea = 'yacht';
-  travel('sea', null, false, '🛥️ 로열 오션 요트 출항! 먼바다 한가운데예요 · 🚶 요트 둘러보기로 선실·침실·선베드 구경');
+  travel('sea', null, false, '🛥️ 로열 오션 요트 출항! 먼바다 한가운데예요 · 🚶 요트 둘러보기로 선실·침실·선베드 구경', 'yacht');
 }
 function shopYachtSection(list) {
   const h = document.createElement('h3');
@@ -5160,7 +5160,7 @@ function moveSpot(id) {
 $('btnSpot').addEventListener('click', () => openPanel('panelSpot'));
 $('locChip').addEventListener('click', () => openPanel('panelSpot'));
 
-function travel(id, text, portal, arriveMsg) {
+function travel(id, text, portal, arriveMsg, spotId) {
   if (!['ready', 'walk', 'title', 'waiting'].includes(G.state)) { toast('지금은 이동할 수 없어요', 1.4, 'bad'); return; }
   if ((sim.active && sim.out) || sim.pending) return;
   closePanel();
@@ -5184,8 +5184,9 @@ function travel(id, text, portal, arriveMsg) {
     sound.setScene(id);
     // arriving from the map lands on the shore: the yacht or a boat is boarded from there with 📍
     // (it used to drop the angler back onto whatever vessel they last left the place from)
+    // (an explicit spotId, like the yacht's ⚓ 출항, goes straight there)
     const last = save.spot[id] || 'pier', lastDef = (loc.spots || []).find((d) => d.id === last);
-    applySpot(last === 'yacht' || (lastDef && lastDef.kind === 'boat') ? 'pier' : last);
+    applySpot(spotId || (last === 'yacht' || (lastDef && lastDef.kind === 'boat') ? 'pier' : last));
     window.__debug.world = world;
     refreshBucketFish();
     for (const f of ambient) { scene.remove(f.group); disposeFish(f); }
