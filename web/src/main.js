@@ -5048,7 +5048,10 @@ function travel(id, text, portal, arriveMsg) {
     G.wx = null; refreshWeather(true);
     world.setHour(hour);
     sound.setScene(id);
-    applySpot(save.spot[id] || 'pier');
+    // arriving from the map lands on the shore: the yacht or a boat is boarded from there with 📍
+    // (it used to drop the angler back onto whatever vessel they last left the place from)
+    const last = save.spot[id] || 'pier', lastDef = (loc.spots || []).find((d) => d.id === last);
+    applySpot(last === 'yacht' || (lastDef && lastDef.kind === 'boat') ? 'pier' : last);
     window.__debug.world = world;
     refreshBucketFish();
     for (const f of ambient) { scene.remove(f.group); disposeFish(f); }
