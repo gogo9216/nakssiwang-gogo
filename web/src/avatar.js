@@ -11,6 +11,7 @@ import { HUMAN } from './human_data.js';
 const DOWN = new THREE.Vector3(0, -1, 0);
 const _v = new THREE.Vector3(), _d = new THREE.Vector3(), _p = new THREE.Vector3(), _e = new THREE.Vector3(), _f = new THREE.Vector3();
 const _q1 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
+const _x = new THREE.Vector3(1, 0, 0), _qb = new THREE.Quaternion();
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -557,7 +558,39 @@ export class Avatar {
    * o: { eye (camera position), yaw (body heading), headYaw, headPitch, eyeH, seated,
    *      walkPhase, walking (0..1), roll, pitch, grip (world point of the rod handle) }
    */
+  /**
+   * Starts a smooth change of pose (sitting down, standing up, lying down): the pose the body is in
+   * now is kept, and for dur seconds every frame's new pose is blended from it, the body leaning
+   * forward on the way as people do to get up or sit down.
+   */
+  startBlend(dur = 0.8, lean = 0.4, plant = true) {
+    const bones = [this.root, this.pelvis, this.torso, this.head];
+    for (const L of this.legs) bones.push(L.thigh, L.shin, L.ankle);
+    for (const A of this.arms) bones.push(A.shoulder, A.upper, A.fore, A.hand);
+    // plant: the feet stay on the floor they stand on now, so bending the knees lowers the hips
+    this.blend = { t: 0, dur, lean, floor: plant ? this.ankleY() : null, snap: bones.map((b) => [b, b.position.clone(), b.quaternion.clone()]) };
+  }
+  ankleY() { this.root.updateMatrixWorld(true); return Math.min(...this.legs.map((L) => L.ankle.getWorldPosition(_f).y)); }
+  applyBlend(dt) {
+    const B = this.blend;
+    if (!B) return;
+    B.t += dt;
+    const u = Math.min(1, B.t / B.dur), k = u * u * (3 - 2 * u);
+    for (const [b, p, q] of B.snap) { b.position.lerpVectors(p, b.position, k); _qb.copy(b.quaternion); b.quaternion.copy(q).slerp(_qb, k); }
+    const bend = Math.sin(Math.PI * u) * B.lean;
+    this.torso.quaternion.multiply(_q1.setFromAxisAngle(_x, -bend));
+    this.head.quaternion.multiply(_q1.setFromAxisAngle(_x, bend * 0.6)); // the eyes stay ahead
+    if (B.floor != null) { this.root.position.y += (B.floor - this.ankleY()) * Math.min(1, (1 - u) * 8); }
+    this.root.updateMatrixWorld(true);
+    this.eyePoint();
+    if (u >= 1) this.blend = null;
+  }
+
   update(dt, o) {
+    this.updatePose(dt, o);
+    this.applyBlend(dt);
+  }
+  updatePose(dt, o) {
     this.t += dt;
     if (o.lying) { this.lie(dt, o); return; }
     if (o.sitting) { this.sit(dt, o); return; }

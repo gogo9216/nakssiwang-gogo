@@ -382,6 +382,8 @@ function sitDown() {
   look.tYaw = look.yaw + wrapA(wrapA(walk.face + Math.PI) - (SPOT.yaw + look.yaw));
   look.tPitch = S.kind === 'lie' ? -0.35 : -0.08;
   tp.zoom = S.kind === 'lie' ? 2.6 : 2.2;
+  // turn round, bend the knees and lower onto the cushion (lying: sit, then lie back)
+  if (S.kind === 'lie') avatar.startBlend(1.3, 0.25, false); else avatar.startBlend(0.9, 0.35);
   setState('seat');
   sound.plop(0.3);
   Haptics.pattern([[14, 40]]);
@@ -390,6 +392,8 @@ function standUp() {
   if (G.state !== 'seat') return;
   const f = seat.from;
   if (f) { CAMERA_POS.set(f.x, f.ground + EYE, f.z); SPOT.ground = f.ground; }
+  // lean forward, push up from the seat and straighten up
+  if (seat.cur && seat.cur.kind === 'lie') avatar.startBlend(1.1, 0.5, false); else avatar.startBlend(0.8, 0.5);
   seat.cur = null;
   setState('walk');
   Haptics.tick();
