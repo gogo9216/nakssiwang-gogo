@@ -394,6 +394,8 @@
   .setBtns button { padding: 10px 14px; border-radius: 10px; border: none; background: rgba(255,255,255,.14); color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; }
   .setBtns button.danger { background: rgba(255,60,60,.3); }
   .setBtns button:disabled { opacity: .45; cursor: default; }
+  #appInfo { margin-top: 14px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.06); display: flex; justify-content: space-between; align-items: center; font-size: 14px; }
+  #appInfo small { opacity: .65; }
   #resetZone { margin-top: 18px; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,90,90,.45); background: rgba(255,40,40,.08); }
   #resetZone .rzHead { font-weight: 800; color: #ff9a9a; margin-bottom: 4px; }
   #resetZone .rzText { font-size: 13px; opacity: .85; margin-bottom: 10px; line-height: 1.45; }
@@ -1131,13 +1133,14 @@
     </div>
     <div id="resetZone">
       <div class="rzHead">⚠️ 전체 초기화</div>
-      <div class="rzText">레벨·스킬·코인·도감·어항·인벤토리·재료·설정까지 <b>모든 데이터</b>를 지우고 처음부터 시작합니다.</div>
+      <div class="rzText">레벨·코인·도감·어항·인벤토리·재료·설정까지 <b>모든 데이터</b>를 지우고 처음부터 시작합니다.</div>
       <button id="btnReset" class="danger">🗑️ 전체 데이터 초기화</button>
       <div id="resetConfirm">
         <div class="rzWarn">정말 모두 지울까요? <b>되돌릴 수 없어요.</b></div>
         <div class="setBtns"><button id="btnResetNo">취소</button><button id="btnResetYes" class="danger" disabled>정말 초기화</button></div>
       </div>
     </div>
+    <div id="appInfo"></div>
   </div>
 </div>
 

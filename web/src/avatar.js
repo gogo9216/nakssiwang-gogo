@@ -10,6 +10,7 @@ import { HUMAN } from './human_data.js';
 
 const DOWN = new THREE.Vector3(0, -1, 0);
 const _v = new THREE.Vector3(), _d = new THREE.Vector3(), _p = new THREE.Vector3(), _e = new THREE.Vector3(), _f = new THREE.Vector3();
+const _q1 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion();
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -390,7 +391,11 @@ export class Avatar {
       if (Bl.ph > 0) Bl.ph = Math.max(0, Bl.ph - dt * 7);
       this.setLids(o.eyesClosed ? 1 : Bl.ph > 0 ? Math.sin(Bl.ph * Math.PI) : 0);
     }
-    // put the hips on the anchor
+    // put the hips on the anchor (on a rocking yacht the body also tilts with the hull)
+    if (o.baseQ) {
+      _q1.setFromAxisAngle(_up, -(o.baseYaw || 0));
+      this.root.quaternion.premultiply(_q1).premultiply(o.baseQ);
+    }
     this.root.position.set(0, 0, 0);
     this.root.updateMatrixWorld(true);
     this.pelvis.getWorldPosition(_v);
@@ -521,6 +526,19 @@ export class Avatar {
         this._sitT = best;
       }
       for (const L of this.legs) { L.thigh.rotation.x = this._sitT; L.shin.rotation.x = -(this._sitT - 0.1); }
+      this.root.updateMatrixWorld(true);
+    }
+    // on a rocking yacht the whole seated body rides the hull: turn it by the hull's tilt and put the
+    // hips back on the (tilted) cushion, SEAT_CLEAR along the cushion's own up
+    if (o.baseQ) {
+      _q1.setFromAxisAngle(_up, -(o.baseYaw || 0));
+      _q3.setFromAxisAngle(_up, o.yaw);
+      this.root.quaternion.copy(o.baseQ).multiply(_q1).multiply(_q3);
+      this.root.position.set(0, 0, 0);
+      this.root.updateMatrixWorld(true);
+      this.pelvis.getWorldPosition(_v);
+      _f.set(0, SEAT_CLEAR, 0).applyQuaternion(o.baseQ);
+      this.root.position.set(o.anchor.x - _v.x + _f.x, o.anchor.y - _v.y + _f.y, o.anchor.z - _v.z + _f.z);
       this.root.updateMatrixWorld(true);
     }
     // hands laid on the thighs, elbows relaxed out and back

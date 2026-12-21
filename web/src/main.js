@@ -151,6 +151,8 @@ document.body.classList.add(DEV ? 'devBuild' : 'releaseBuild');
   const el = document.getElementById('titleSub');
   if (el) el.textContent = `호수·계곡·바다·단풍 호수·빙하호를 누비며 ${fishable}종의 물고기를 모두 낚아보세요!${made ? ` (합성 특이종 ${made}종 별도)` : ''}`;
 }
+// app version in the settings panel
+$('appInfo').innerHTML = `<span>ℹ️ 앱 버전</span><span><b>v${VERSION}</b> <small>${DEV ? '개발 확인용 빌드' : '배포용'}</small></span>`;
 {
   // dev build mark: on the title screen, and a small ribbon in the corner that stays
   const ver = VERSION ? `v${VERSION}` : '';
@@ -2277,6 +2279,7 @@ function updateRodAndLine(dt) {
 
 // the angler's body, seen only in the water's reflection and as a shadow
 const _eulA = new THREE.Euler(0, 0, 0, 'YXZ');
+const _seatQ = new THREE.Quaternion();
 function updateAvatar(dt, rodDir, rodVisible) {
   const seated = SPOT.def.kind === 'boat';
   const bob = shipBob(world.spotBob(SPOT));
@@ -2301,8 +2304,18 @@ function updateAvatar(dt, rodDir, rodVisible) {
     G.camRel = wrapA(Math.atan2(-(camera.position.x - CAMERA_POS.x), -(camera.position.z - CAMERA_POS.z)) - walk.face);
     document.body.classList.toggle('facing', S.kind === 'sit' && Math.abs(G.camRel) < 1.2);
     const anchor = V3().set(ax, S.y + bob.y, az);
-    if (S.kind === 'lie') avatar.update(dt, { lying: true, anchor, yaw: seatYaw(S), raise: S.raise, freeHead: true, camRel: null });
-    else avatar.update(dt, { sitting: true, anchor, floorY: anchor.y - (S.y - (S.lvl ? FLY_Y : YACHT_DECK)), yaw: seatYaw(S), recline: S.recline, freeHead: true, camRel: G.camRel });
+    if (S.kind === 'lie') {
+      ys.prop.updateMatrixWorld();
+      avatar.update(dt, { lying: true, anchor: ys.prop.localToWorld(V3().set(S.x, S.y, S.z)), yaw: seatYaw(S), raise: S.raise, freeHead: true, camRel: null,
+        baseQ: ys.prop.getWorldQuaternion(_seatQ), baseYaw: ys.prop.rotation.y });
+    } else {
+      // the seat as it really is right now: carried by the hull's heave, pitch and roll (the deck lift
+      // under the eye is not the lift under the cushion, and a level body sank into a tilted seat)
+      ys.prop.updateMatrixWorld();
+      const real = ys.prop.localToWorld(V3().set(S.x, S.y, S.z));
+      avatar.update(dt, { sitting: true, anchor: real, floorY: real.y - (S.y - (S.lvl ? FLY_Y : YACHT_DECK)), yaw: seatYaw(S), recline: S.recline, freeHead: true, camRel: G.camRel,
+        baseQ: ys.prop.getWorldQuaternion(_seatQ), baseYaw: ys.prop.rotation.y });
+    }
     const e = avatar.eyeWorld;
     CAMERA_POS.set(e.x, e.y - bob.y, e.z);
     SPOT.pos.copy(CAMERA_POS);
