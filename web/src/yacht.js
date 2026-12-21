@@ -34,7 +34,7 @@ export function inShower(x, z) { return x > 0.8 && x < 1.4 && z > -0.5 && z < 0.
 const DINE_Z = [5.3, 6.2]; // dining chairs at the cockpit table
 export const SEATS = [
   ...[0.45, 1.45, 2.45].map((z) => ({ kind: 'sit', name: '소파', x: -1.36, z, y: DECK + 0.39, dir: [1, 0], r: 1.25, recline: 0.22 })),
-  ...[5.0, 5.95, 6.9].map((z) => ({ kind: 'sit', name: '선미 소파', x: -2.08, z, y: DECK + 0.58, dir: [1, 0], r: 1.25, recline: 0.26 })),
+  ...[5.0, 5.95, 6.9].map((z) => ({ kind: 'sit', name: '선미 소파', x: -1.94, z, y: DECK + 0.58, dir: [1, 0], r: 1.25, recline: 0.26 })),
   ...DINE_Z.map((z) => ({ kind: 'sit', name: '식탁 의자', x: -0.27, z, y: DECK + 0.6, dir: [-1, 0], r: 0.85, recline: 0.08 })),
   ...[-1, 1].map((s) => ({ kind: 'lie', name: '선베드', x: s * 0.62, z: -5.65, y: DECK + 0.5, dir: [0, -1], r: 1.5, raise: 0.36 })),
   // up on the flybridge (lvl 1): the lounge sofa and the captain's seat behind the wheel
