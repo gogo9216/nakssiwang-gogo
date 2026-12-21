@@ -130,7 +130,7 @@ export function woodMaterial(opts = {}) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vWW; varying vec3 vWN; uniform float uSnow, uSeaY;
-        float wHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+        float wHash(vec2 p) { p = mod(floor(p * 4.0), 289.0); float x = mod((p.x * 34.0 + 1.0) * p.x, 289.0); x = mod(x + p.y, 289.0); x = mod((x * 34.0 + 1.0) * x, 289.0); x = mod(x + p.x, 289.0); x = mod((x * 34.0 + 1.0) * x, 289.0); return x / 289.0; } // integer-only: exact on phones
         float wNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(wHash(i), wHash(i + vec2(1, 0)), f.x), mix(wHash(i + vec2(0, 1)), wHash(i + vec2(1, 1)), f.x), f.y); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
