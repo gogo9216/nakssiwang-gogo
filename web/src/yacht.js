@@ -36,7 +36,7 @@ export const SEATS = [
   ...[0.45, 1.45, 2.45].map((z) => ({ kind: 'sit', name: '소파', x: -1.36, z, y: DECK + 0.39, dir: [1, 0], r: 1.25, recline: 0.22 })),
   ...[5.0, 5.95, 6.9].map((z) => ({ kind: 'sit', name: '선미 소파', x: -1.94, z, y: DECK + 0.58, dir: [1, 0], r: 1.25, recline: 0.26 })),
   ...DINE_Z.map((z) => ({ kind: 'sit', name: '식탁 의자', x: -0.27, z, y: DECK + 0.6, dir: [-1, 0], r: 0.85, recline: 0.08 })),
-  ...[-1, 1].map((s) => ({ kind: 'lie', name: '선베드', x: s * 0.62, z: -5.65, y: DECK + 0.5, dir: [0, -1], r: 1.5, raise: 0.36 })),
+  ...[-1, 1].map((s) => ({ kind: 'lie', name: '선베드', x: s * 0.62, z: -5.65, y: DECK + 0.59, dir: [0, -1], r: 1.5, raise: 0.36 })),
   // up on the flybridge (lvl 1): the lounge sofa and the captain's seat behind the wheel
   ...[0.1, 1.1].map((z) => ({ kind: 'sit', name: '플라이브리지 소파', x: -1.35, z, y: RT + 0.48, dir: [1, 0], r: 1.2, recline: 0.22, lvl: 1 })),
   { kind: 'sit', name: '선장석', x: 0, z: -0.75, y: RT + 0.69, dir: [0, -1], r: 0.8, recline: 0.05, lvl: 1 },
@@ -211,7 +211,10 @@ function hullGeometry() {
   const ci = pos.length / 3;
   pos.push(0, (DECK + keel(STERN)) / 2, STERN);
   uv.push(1, ((DECK + keel(STERN)) / 2 - HV0) / (HV1 - HV0));
-  for (let j = 0; j < M; j++) { const a = N * (M + 1) + j; idx.push(ci, a, a + 1); }
+  // (wound to face aft, so it is seen from behind; it was wound the other way and culled, and its
+  // top, between the two deck corners, was missing: the stern looked open)
+  for (let j = 0; j < M; j++) { const a = N * (M + 1) + j; idx.push(ci, a + 1, a); }
+  idx.push(ci, N * (M + 1), N * (M + 1) + M);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
@@ -500,8 +503,9 @@ export function buildYacht() {
       pillow.rotation.x = -0.9;
       add(pillow);
       const towel = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.5, 14), new THREE.MeshStandardMaterial({ color: s > 0 ? '#e9eef4' : '#2c4a7a', roughness: 1 }));
-      towel.rotation.z = Math.PI / 2;
-      towel.position.set(s * 0.55, DECK + 0.56, -6.4);
+      // rolled along the outer edge, beside the hips: across the pad it lay under the sunbather's knees
+      towel.rotation.x = Math.PI / 2;
+      towel.position.set(s * 1.12, DECK + 0.57, -5.6);
       add(towel);
     }
     // windlass and anchor at the bow

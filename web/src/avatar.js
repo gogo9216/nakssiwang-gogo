@@ -361,7 +361,7 @@ export class Avatar {
     this.pelvis.rotation.set(0, 0, 0);
     // legs out straight, knees soft, feet falling slightly outward
     for (const L of this.legs) {
-      L.thigh.rotation.set(-0.04, L.s * 0.08, -L.s * 0.07);
+      L.thigh.rotation.set(0.04, L.s * 0.08, -L.s * 0.07);
       L.shin.rotation.x = -0.1;
       L.ankle.rotation.set(-0.45, L.s * 0.25, 0);
     }
