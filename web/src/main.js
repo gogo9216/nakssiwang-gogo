@@ -1493,8 +1493,32 @@ function doCast(power) {
   input.clearSwings();
 }
 
+// a legend fish has its own chance per bite, the same in every legend area: about 1 in 25 when cast to
+// its distance in its hours, less otherwise; bait, rod, weather, spot and luck nudge it a little
+const LEGEND_BASE = 0.04, LEGEND_MAX = 0.08;
+function legendChance(sp) {
+  let p = LEGEND_BASE;
+  if (sp.zone !== (G.fishZone || G.zone)) p *= 0.55;
+  if (!isActiveHour(sp, world.hour)) p *= 0.5;
+  p *= Math.sqrt(clamp(curBait().factor(sp), 0.5, 2));
+  if (rodTier(save.rod) < sp.minRod) p *= 0.85;
+  const B = SPOT.def.bonus || {};
+  if (B.rare) p *= Math.sqrt(B.rare);
+  if (G.wx && G.wx.rare) p *= Math.sqrt(G.wx.rare);
+  p *= 1 + 0.02 * ST('luk');
+  return Math.min(LEGEND_MAX, p);
+}
+/** the legend fish that can bite right here (GPS area + its fishing place + level), or null */
+function legendFishHere() {
+  const L = legendHere();
+  if (!L || inHidden()) return null;
+  const sp = SPECIES.find((x) => x.id === L.fish);
+  return sp && sp.locs.includes(save.loc) && !lockedFor(sp) ? sp : null;
+}
 function pickSpecies() {
   const hour = world.hour;
+  const lsp = legendFishHere();
+  if (lsp && Math.random() < legendChance(lsp)) return lsp;
   return weightedPick(localSpecies(), (sp) => {
     let w = RARITY[sp.rarity].weight;
     const HID = inHidden(); // the vortex pond: every water's fish, any hour, any depth
@@ -1505,11 +1529,7 @@ function pickSpecies() {
     if (B.rare && sp.rarity >= 3) w *= B.rare;
     if (G.wx && G.wx.rare && sp.rarity >= 3) w *= G.wx.rare; // fog and snow bring rarer fish
     // legendary fish only bite where the player really is (GPS)
-    if (LEGEND_FISH.has(sp.id)) {
-      const L = legendHere();
-      if (!L || L.fish !== sp.id) return 0;
-      w *= sp.rarity >= 5 ? 10 : 5; // worth the trip
-    }
+    if (LEGEND_FISH.has(sp.id)) return 0; // (rolled for above, at a fixed chance)
     if (rodTier(save.rod) < sp.minRod) w *= 0.45;
     w *= curBait().factor(sp);
     if (lockedFor(sp)) return 0; // too high level for this angler
@@ -4832,7 +4852,7 @@ function renderLegend() {
     el.innerHTML = `<div class="lgName">${inside ? '✅ ' : ''}${L.name}</div>
       <div class="lgFish" style="color:${RARITY[sp.rarity].color}">${known ? sp.name : '???'} · ${RARITY[sp.rarity].name} · ${loc.icon} ${loc.name} · <span class="lvTag ${lockedFor(sp) ? 'locked' : ''}">${lockedFor(sp) ? '🔒' : '✔'} Lv.${levelReq(sp)}</span></div>
       ${save.legendCaught && save.legendCaught[L.fish] ? `<div class="lgCaught">🏆 포획 완료 · ${new Date(save.legendCaught[L.fish].t).toLocaleDateString('ko-KR')} · ${save.legendCaught[L.fish].len.toFixed(1)}cm</div>` : ''}
-      <div class="lgDist">${inside ? '<b>지금 이 지역 안에 있어요!</b>' : d === null ? '거리 알 수 없음' : `${near.pt.n ? near.pt.n + '까지 ' : ''}${d < 10 ? d.toFixed(1) : Math.round(d).toLocaleString()}km · ${bearingWord(me, near.pt)}쪽 (${L.pts ? `${L.pts.map((q) => q.n).join('·')} 각각 ` : ''}반경 ${L.r}km 안에서 출현)`}</div>`;
+      <div class="lgDist">${inside ? `<b>지금 이 지역 안에 있어요!</b>${(() => { const sp2 = legendFishHere(); if (!sp2) return save.loc !== L.loc ? ` · ${locationById(L.loc).icon} ${locationById(L.loc).name}에서 낚을 수 있어요` : ''; const c = legendChance(sp2); return ` · 지금 조건이면 입질 약 <b>${Math.round(1 / c)}번에 1번</b>`; })()}` : d === null ? '거리 알 수 없음' : `${near.pt.n ? near.pt.n + '까지 ' : ''}${d < 10 ? d.toFixed(1) : Math.round(d).toLocaleString()}km · ${bearingWord(me, near.pt)}쪽 (${L.pts ? `${L.pts.map((q) => q.n).join('·')} 각각 ` : ''}반경 ${L.r}km 안에서 출현)`}</div>`;
     const b = document.createElement('button');
     b.className = 'devBtn';
     b.textContent = '🛠 여기로 강제 이동';
@@ -5940,6 +5960,8 @@ window.__debug = {
   },
   travel: (id) => { if (!save.unlocked.includes(id)) save.unlocked.push(id); travel(id); },
   aqua: () => openAquarium(),
+  allSpecies: () => SPECIES, allRods: () => RODS,
+  legendChance: () => { const sp = legendFishHere(); return sp ? legendChance(sp) : 0; },
   legend: () => openPanel('panelLegend'), checkLegend, geo, pickSpecies: () => pickSpecies(), fwx, fireFireworks,
   aquarium,
   forceSpecies: (id) => { const sp = SPECIES.find((s) => s.id === id); pickSpeciesOverride = sp; },
