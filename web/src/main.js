@@ -25,6 +25,7 @@ import { Fireworks } from './fireworks.js';
 import { WEATHERS, weatherAt, wxSlot, WX_SLOT_MS } from './weather.js';
 import { TRADE_BAITS, SELL_RATE, TICKS_PER_DAY, tickIndex, tickLabel, msToNextTick, priceOn, sellValue, eventOn, history, changePct, rumor } from './market.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
+import { playCookGame, gradeOf, gradeById, gradePrefix, GRADES } from './cookgame.js';
 import { findPath, nearestWalkable } from './yachtpath.js';
 import { OUTFITS, outfitById, dress, outfitSwatch } from './outfits.js';
 import { ALBUM_MAX, albumAdd, albumPut, albumDel, albumGet, albumCount, albumList, thumbOfCanvas, blobOfCanvas, blobToB64 } from './album.js';
@@ -1708,7 +1709,7 @@ function showCard() {
     row.replaceChildren(back, cookButtons(c.sp, c.rec, (dish) => {
       if (logged) { logged.fate = 'cooked'; logged.dish = dish.m; }
       persist();
-      toast(`${METHODS[dish.m].icon} ${dishName(dish)} 완성!`, 1.8, 'good');
+      toast(`${METHODS[dish.m].icon} ${dishName(dish)} 완성! · ${gradeById(dish.q).stars} ${gradeById(dish.q).name}`, 1.8, 'good');
       row.innerHTML = `<button id="cdEat" class="d4btn eat">😋 먹기 <b>+${dish.xp.toLocaleString()}</b> <small>XP</small></button>
         <button id="cdSell" class="d4btn gold">판매 <b>+${dish.v.toLocaleString()}</b></button>
         <button id="cdKeep" class="d4btn">🍽️ 보관</button>`;
@@ -3801,15 +3802,22 @@ function cookBlock(m) {
   if (save.dishes.length >= DISH_MAX) return '요리가 너무 많아요';
   return '';
 }
-const dishName = (d) => METHODS[d.m].dish(spOf(d.id).name);
-function cookFish(rec, sp, m) {
+const cookGameOn = () => { const el = document.getElementById('cookGame'); return !!el && el.classList.contains('show'); };
+const dishName = (d) => gradePrefix(d.q, d.m) + METHODS[d.m].dish(spOf(d.id).name);
+/** stars for a dish's cooking grade ('' for dishes made before the minigame) */
+const dishStars = (d) => d.q ? `<span class="dishQ" style="color:${gradeById(d.q).color}">${gradeById(d.q).stars}</span>` : '';
+// red-fleshed fish show a salmon-pink fillet in the 회 minigame, the rest a white one
+const RED_FLESH = ['salmon', 'tuna', 'trout', 'masu', 'char', 'char_dolly', 'lake_trout', 'brown_trout', 'yellowtail', 'spanish_mackerel', 'mackerel', 'horse_mackerel', 'sturgeon'];
+/** the finished dish: its XP and price scale with how well the minigame went (score 0..1) */
+function cookFish(rec, sp, m, score = 0.6) {
   save.cookIng[METHODS[m].ing]--;
-  const d = { id: sp.id, len: rec.len, m, t: Date.now(), anc: !!rec.ancient,
-    xp: dishXP(catchXP(sp, rec, false), m), v: dishValue(appraise(rec, sp).value, m) };
+  const q = gradeOf(score);
+  const d = { id: sp.id, len: rec.len, m, t: Date.now(), anc: !!rec.ancient, q: q.id,
+    xp: Math.round(dishXP(catchXP(sp, rec, false), m) * q.xp), v: Math.round(dishValue(appraise(rec, sp).value, m) * q.val) };
   save.dishes.push(d);
   save.cookedN = (save.cookedN || 0) + 1;
-  sound.cook(m);
-  Haptics.pattern(m === 'raw' ? [[15, 120], [110, 0], [15, 120], [110, 0], [15, 120]] : [[220, 60], [80, 0], [220, 80]]);
+  save.cookGrades = save.cookGrades || {};
+  save.cookGrades[q.id] = (save.cookGrades[q.id] || 0) + 1;
   return d;
 }
 // eating a dish: the plate pops in with rays, steam and sparkles, the XP counts up and flies to the level chip
@@ -3907,7 +3915,7 @@ function dishRow(d, opts = {}) {
   el.className = 'dishRow';
   el.style.setProperty('--mc', M.color);
   el.innerHTML = `<span class="dishPic"><img src="${thumbs[sp.id] || thumbOf(sp)}" alt=""><i>${M.icon}</i></span>
-    <span class="bn"><b>${dishName(d)}${d.anc ? ' ⚜' : ''}</b><small>${d.len.toFixed(0)}cm ${sp.name} · ${M.name}</small></span>`;
+    <span class="bn"><b>${dishName(d)}${d.anc ? ' ⚜' : ''}</b><small>${dishStars(d)} ${d.len.toFixed(0)}cm ${sp.name} · ${M.name}</small></span>`;
   const col = document.createElement('div'); col.className = 'dishBtns';
   const eat = document.createElement('button'); eat.className = 'eatBtn';
   eat.innerHTML = `😋 먹기<small>경험치 +${d.xp.toLocaleString()}</small>`;
@@ -3926,10 +3934,18 @@ function cookButtons(sp, rec, onCooked) {
     const b = document.createElement('button');
     b.className = 'cookBtn' + (why ? ' blocked' : '');
     b.style.setProperty('--mc', M.color);
-    b.innerHTML = `${M.icon} ${M.name}<small>${why || `경험치 +${dishXP(catchXP(sp, rec, false), m).toLocaleString()}`}</small>`;
+    b.innerHTML = `${M.icon} ${M.name}<small>${why || `경험치 최대 +${Math.round(dishXP(catchXP(sp, rec, false), m) * GRADES[0].xp).toLocaleString()}`}</small>`;
     b.onclick = () => {
       if (why) { toast(`${why}\n🛒 상점의 🍳 요리 도구·재료에서 살 수 있어요`, 2.2, 'tip'); return; }
-      onCooked(cookFish(rec, sp, m));
+      if (cookButtons.busy) return;
+      cookButtons.busy = true;
+      // the player cooks it: the minigame's score sets the dish's grade
+      playCookGame({ m, color: M.color, img: thumbs[sp.id] || thumbOf(sp), fishName: `${sp.name} ${rec.len.toFixed(0)}cm`, white: !RED_FLESH.includes(sp.id), sound, haptics: Haptics })
+        .then((score) => {
+          cookButtons.busy = false;
+          if (score == null || cookBlock(m)) return; // cancelled (or the ingredient ran out meanwhile)
+          onCooked(cookFish(rec, sp, m, score));
+        });
     };
     box.appendChild(b);
   }
@@ -3972,12 +3988,12 @@ function renderCook() {
       if (k >= 0) save.tanks[ti].splice(k, 1);
       setTimeout(warmAquarium, 1500);
       persist(); renderCook(); updateInvBtn();
-      toast(`${METHODS[dish.m].icon} ${dishName(dish)} 완성! · 먹거나 팔 수 있어요`, 2, 'good');
+      toast(`${METHODS[dish.m].icon} ${dishName(dish)} 완성! · ${gradeById(dish.q).stars} ${gradeById(dish.q).name}`, 2, 'good');
     }));
     d.appendChild(el);
   }
   const tip = document.createElement('div'); tip.className = 'labTip';
-  tip.innerHTML = `💡 요리를 먹으면 물고기를 낚을 때보다 <b>경험치를 4~6배</b> 얻어요 (🔥구이 ×4 · 🍲탕 ×5 · 🔪회 ×6). 팔면 생선보다 비싸게 팔려요. 물고기 카드에 어떤 요리가 되는지 표시돼요.`;
+  tip.innerHTML = `💡 요리를 먹으면 물고기를 낚을 때보다 <b>경험치를 4~6배</b> 얻어요 (🔥구이 ×4 · 🍲탕 ×5 · 🔪회 ×6). 팔면 생선보다 비싸게 팔려요.<br>👨‍🍳 요리는 직접 해요! 솜씨에 따라 <b>🌟명품 ×1.6</b> · ⭐⭐⭐ ×1.3 · ⭐⭐ ×1 · ⭐ ×0.8 · 💥실패 ×0.5 로 경험치와 판매가가 달라져요. 물고기 카드에 어떤 요리가 되는지 표시돼요.`;
   d.appendChild(tip);
   const dev = document.createElement('div'); dev.className = 'labDev';
   dev.innerHTML = '<button class="devBtn" id="cookDev">🛠 개발용: 요리 도구·재료 받기</button>';
@@ -4601,6 +4617,9 @@ $('legendChip').addEventListener('click', () => openPanel('panelLegend'));
 $('btnAqua').addEventListener('click', () => openAquarium());
 document.querySelectorAll('.panel .close').forEach((b) => b.addEventListener('click', closePanel));
 window.onAndroidBack = () => {
+  // cooking minigame: back cancels it before it starts, and is ignored while cooking
+  const cg = document.getElementById('cookGame');
+  if (cg && cg.classList.contains('show')) { cg.querySelector('.cgCancel')?.click(); return true; }
   if (photo.on) { exitPhoto(); return true; }
   if (album.i >= 0) { closeViewer(); return true; }
   if ($('ttModal').classList.contains('show')) { hideTooltipModal(); return true; }
@@ -5556,7 +5575,7 @@ function frame(now) {
       panelDrawn = false;
     }
     // a full-screen panel (shop, inventory, dex...) covers the world: keep its last frame instead of redrawing it
-    const covered = G.panel !== null && G.state !== 'title';
+    const covered = (G.panel !== null && G.state !== 'title') || cookGameOn();
     placeBucketTag();
     if (!covered || !panelDrawn) {
       // shadows: every frame in fast action, otherwise every 3rd frame (trees and terrain never move)
