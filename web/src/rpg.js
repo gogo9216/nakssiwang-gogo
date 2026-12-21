@@ -13,8 +13,9 @@ export const STATS = [
   { id: 'sen', name: '감각', icon: '👁️', desc: '입질이 빨리 옴 +3%, 챔질 시간 +4% / 포인트', short: (n) => `입질 속도 +${n * 3}% · 챔질 여유 +${n * 4}%` },
 ];
 
-/** XP needed to go from level L to L+1 */
-export function xpToNext(L) { return Math.round(20 * Math.pow(L, 1.5)); }
+/** XP needed to go from level L to L+1 (v9.8): quick at first (Lv.1→2 is one fish), then it grows
+ * faster and faster, so the last levels take a long time (Lv.59→60 = 62,396) */
+export function xpToNext(L) { return Math.round(10 * Math.pow(L, 1.3) * Math.pow(1.06, L)); }
 
 const BASE_XP = [0, 12, 30, 80, 250, 500];
 /** XP for a catch: rarity, size within the species' range, ancient and first-catch bonuses */
@@ -40,7 +41,7 @@ export function levelReq(sp) {
 
 /** fresh character */
 export function defaultChar() {
-  return { level: 1, xp: 0, points: 0, sp: 0, stats: { str: 0, dex: 0, luk: 0, sen: 0 } };
+  return { level: 1, xp: 0, points: 0, stats: { str: 0, dex: 0, luk: 0, sen: 0 } };
 }
 
 /** adds XP; returns the number of levels gained */
@@ -51,7 +52,6 @@ export function addXP(ch, xp) {
     ch.xp -= xpToNext(ch.level);
     ch.level++;
     ch.points += POINTS_PER_LEVEL;
-    ch.sp = (ch.sp || 0) + 1; // skill point for the skill tree
     ups++;
   }
   if (ch.level >= MAX_LEVEL) ch.xp = 0;

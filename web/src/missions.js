@@ -19,8 +19,6 @@ export const MISSIONS = [
   { id: 'spot', icon: '📍', title: '포인트 옮기기', desc: '📍 버튼에서 갈대 물가나 바위 곶으로 자리를 옮겨요', ev: 'spot', goal: 1, coins: 150, xp: 20 },
   { id: 'catch5', icon: '🧺', title: '물고기 5마리', desc: '물고기를 모두 5마리 낚아요', ev: 'catch', goal: 5, coins: 300, xp: 40,
     prog: (s) => Math.min(5, s.total || 0) },
-  { id: 'skill', icon: '🌳', title: '기술 배우기', desc: 'Lv 칩 → 🌳 기술 트리에서 기술을 하나 익혀요', ev: 'skill', goal: 1, coins: 250, xp: 30,
-    prog: (s) => (Object.values(s.skills || {}).some((v) => v > 0) ? 1 : 0) },
   { id: 'cooktool', icon: '🍳', title: '요리 도구 사기', desc: '🛒 상점의 🍳 요리 도구를 하나 사요 (숯불 석쇠 추천)', ev: 'cooktool', goal: 1, coins: 300, xp: 30,
     prog: (s) => (s.cookTools.length ? 1 : 0) },
   { id: 'eat', icon: '😋', title: '요리 먹기', desc: '재료를 사서 물고기를 요리하고 먹어요. 경험치가 쑥쑥!', ev: 'eat', goal: 1, coins: 400, xp: 60 },
