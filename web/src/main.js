@@ -128,7 +128,21 @@ if (save.char.sp != null || save.skills || save.slots) {
   delete save.char.sp; delete save.skills; delete save.slots;
 }
 /** stat points spent by the player */
-const ST = (id) => save.char.stats[id] || 0;
+const STB = (id) => save.char.stats[id] || 0;
+/** permanent stat bonus from eating legend-fish dishes (not refunded by a stat reset) */
+const STX = (id) => (save.char.bonus && save.char.bonus[id]) || 0;
+const ST = (id) => STB(id) + STX(id);
+// each legend fish strengthens one stat when eaten; the better the dish, the bigger the gain
+const LEGEND_STAT = { koi: 'luk', lenok: 'sen', salmon: 'str', tuna: 'str', sturgeon: 'dex', cg_chub: 'sen', yj_catfish: 'dex', bs_bream: 'luk', dg_snakehead: 'str' };
+const LEGEND_STAT_GAIN = { S: 3, A: 2, B: 2, C: 1 };
+const LEGEND_BONUS_MAX = 20; // per stat
+/** the stat gain a legend dish gives: { id, n } (n = 0 once the stat's bonus is full), or null */
+function dishStat(d) {
+  const id = LEGEND_STAT[d.id];
+  if (!id) return null;
+  return { id, n: Math.max(0, Math.min(LEGEND_STAT_GAIN[d.q] || 2, LEGEND_BONUS_MAX - STX(id))) };
+}
+const statOf = (id) => STATS.find((x) => x.id === id);
 const lockedFor = (sp) => save.char.level < levelReq(sp);
 /** the rod with the angler's strength and technique applied */
 function effRod() {
@@ -1856,7 +1870,7 @@ function showCard() {
       if (logged) { logged.fate = 'cooked'; logged.dish = dish.m; }
       persist();
       toast(`${METHODS[dish.m].icon} ${dishName(dish)} 완성! · ${gradeById(dish.q).stars} ${gradeById(dish.q).name}`, 1.8, 'good');
-      row.innerHTML = `<button id="cdEat" class="d4btn eat">😋 먹기 <b>+${dish.xp.toLocaleString()}</b> <small>XP</small></button>
+      row.innerHTML = `<button id="cdEat" class="d4btn eat">😋 먹기 <b>+${dish.xp.toLocaleString()}</b> <small>XP${(() => { const g = dishStat(dish); return g && g.n ? ` · ${statOf(g.id).icon}${statOf(g.id).name} +${g.n}` : ''; })()}</small></button>
         <button id="cdSell" class="d4btn gold">판매 <b>+${dish.v.toLocaleString()}</b></button>
         <button id="cdKeep" class="d4btn">🍽️ 보관</button>`;
       $('cdEat').onclick = () => {
@@ -3379,19 +3393,19 @@ function renderStats(tabs) {
   for (const st of STATS) {
     const v = ST(st.id);
     html += `<div class="chStat"><div class="si1">${st.icon}</div>
-      <div class="si2"><b>${st.name}</b> <span class="sv">${v}</span><small>${st.desc}</small><small class="eff">지금: ${st.short(v)}</small></div>
-      <button class="plus" data-st="${st.id}" ${ch.points > 0 && v < STAT_MAX ? '' : 'disabled'}>＋</button></div>`;
+      <div class="si2"><b>${st.name}</b> <span class="sv">${v}</span>${STX(st.id) ? `<span class="svx">👑 전설 +${STX(st.id)}</span>` : ''}<small>${st.desc}</small><small class="eff">지금: ${st.short(v)}</small></div>
+      <button class="plus" data-st="${st.id}" ${ch.points > 0 && STB(st.id) < STAT_MAX ? '' : 'disabled'}>＋</button></div>`;
   }
   html += `</div>`;
   if (soon.length) html += `<div class="chNext">🔒 <b>Lv.${nextLv}</b>이 되면 새로 낚을 수 있어요: ${soon.map((sp) => save.log[sp.id] ? sp.name : '???').join(', ')} <small>(레벨 제한 어종 ${unlockNext.length}종 남음)</small></div>`;
-  const spent = STATS.reduce((n, st) => n + ST(st.id), 0);
+  const spent = STATS.reduce((n, st) => n + STB(st.id), 0);
   html += `<div class="chFoot"><button id="chReset" class="mini" ${spent ? '' : 'disabled'}>스탯 초기화 (💰 3,000)</button>
     <span class="grow"></span><button id="chDevUp" class="devBtn">🛠 개발용: 레벨 +1</button><button id="chDevUp5" class="devBtn">🛠 +5</button></div>`;
   $('charBody').innerHTML = html;
   $('charBody').querySelectorAll('.plus').forEach((b) => b.onclick = () => {
     const id = b.dataset.st;
-    if (save.char.points <= 0 || ST(id) >= STAT_MAX) return;
-    save.char.points--; save.char.stats[id] = ST(id) + 1;
+    if (save.char.points <= 0 || STB(id) >= STAT_MAX) return;
+    save.char.points--; save.char.stats[id] = STB(id) + 1;
     persist(); sound.click(); Haptics.tick(); renderChar(); updateLvChip();
   });
   $('chReset').onclick = () => {
@@ -3992,6 +4006,9 @@ function cookFish(rec, sp, m, score = 0.6) {
   if (q.id === 'D') { save.ruinedN = (save.ruinedN || 0) + 1; return null; }
   const d = { id: sp.id, len: rec.len, m, t: Date.now(), anc: !!rec.ancient, q: q.id,
     xp: Math.round(dishXP(catchXP(sp, rec, false), m) * q.xp), v: Math.round(dishValue(appraise(rec, sp).value, m) * q.val) };
+  // a legend dish is a feast: about one whole level of XP (80% of this level's need x the grade:
+  // S ~1.3 levels, B ~0.8), never less than a normal dish of the fish (and still big at Lv.60)
+  if (LEGEND_STAT[sp.id]) d.xp = Math.max(d.xp, Math.round(xpToNext(Math.min(save.char.level, MAX_LEVEL - 1)) * 0.8 * q.xp));
   save.dishes.push(d);
   save.cookedN = (save.cookedN || 0) + 1;
   return d;
@@ -4026,7 +4043,7 @@ function eatFx(d) {
     <div class="efStage">${steam}${dishArt(d)}${sparks}</div>
     <div class="efWord">${word}</div>
     <div class="efName">${M.icon} ${dishName(d)}${d.anc ? ' ⚜' : ''}</div>
-    <div class="efXp">✨ 경험치 +<b id="efXpN">0</b></div>`;
+    <div class="efXp">✨ 경험치 +<b id="efXpN">0</b></div>${d.gain ? `<div class="efStat">${d.gain.n ? `👑 ${statOf(d.gain.id).icon} ${statOf(d.gain.id).name} +${d.gain.n} <small>영구</small>` : `👑 ${statOf(d.gain.id).name} 전설 보너스는 이미 최대예요`}</div>` : ''}`;
   void el.offsetWidth;
   el.classList.add('show');
   // the XP number counts up
@@ -4066,6 +4083,9 @@ function eatDish(d, quiet) {
   if (k < 0) return;
   save.dishes.splice(k, 1);
   const ups = addXP(save.char, d.xp);
+  const gain = dishStat(d);
+  if (gain && gain.n) { save.char.bonus = save.char.bonus || {}; save.char.bonus[gain.id] = STX(gain.id) + gain.n; }
+  d.gain = gain;
   save.eatenN = (save.eatenN || 0) + 1;
   missionEv('eat');
   persist(); updateInvBtn();
@@ -4094,7 +4114,8 @@ function dishRow(d, opts = {}) {
     <span class="bn"><b>${dishName(d)}${d.anc ? ' ⚜' : ''}</b><small>${dishStars(d)} ${d.len.toFixed(0)}cm ${sp.name} · ${M.name}</small></span>`;
   const col = document.createElement('div'); col.className = 'dishBtns';
   const eat = document.createElement('button'); eat.className = 'eatBtn';
-  eat.innerHTML = `😋 먹기<small>경험치 +${d.xp.toLocaleString()}</small>`;
+  const g = dishStat(d);
+  eat.innerHTML = `😋 먹기<small>경험치 +${d.xp.toLocaleString()}${g && g.n ? ` · ${statOf(g.id).icon}+${g.n}` : ''}</small>`;
   eat.onclick = () => eatDish(d);
   col.append(eat, sellButton(`판매<small>+${d.v.toLocaleString()}</small>`, false, false, () => { sellDish(d); if (opts.inv) renderInventory(); }));
   el.appendChild(col);
@@ -4851,6 +4872,7 @@ function renderLegend() {
     el.className = 'lgItem' + (inside ? ' inside' : '');
     el.innerHTML = `<div class="lgName">${inside ? '✅ ' : ''}${L.name}</div>
       <div class="lgFish" style="color:${RARITY[sp.rarity].color}">${known ? sp.name : '???'} · ${RARITY[sp.rarity].name} · ${loc.icon} ${loc.name} · <span class="lvTag ${lockedFor(sp) ? 'locked' : ''}">${lockedFor(sp) ? '🔒' : '✔'} Lv.${levelReq(sp)}</span></div>
+      <div class="lgEat">🍽 요리해 먹으면 경험치 약 1레벨분 + ${statOf(LEGEND_STAT[sp.id]).icon} ${statOf(LEGEND_STAT[sp.id]).name} 영구 +1~3 <small>(전설 보너스 ${STX(LEGEND_STAT[sp.id])}/${LEGEND_BONUS_MAX})</small></div>
       ${save.legendCaught && save.legendCaught[L.fish] ? `<div class="lgCaught">🏆 포획 완료 · ${new Date(save.legendCaught[L.fish].t).toLocaleDateString('ko-KR')} · ${save.legendCaught[L.fish].len.toFixed(1)}cm</div>` : ''}
       <div class="lgDist">${inside ? `<b>지금 이 지역 안에 있어요!</b>${(() => { const sp2 = legendFishHere(); if (!sp2) return save.loc !== L.loc ? ` · ${locationById(L.loc).icon} ${locationById(L.loc).name}에서 낚을 수 있어요` : ''; const c = legendChance(sp2); return ` · 지금 조건이면 입질 약 <b>${Math.round(1 / c)}번에 1번</b>`; })()}` : d === null ? '거리 알 수 없음' : `${near.pt.n ? near.pt.n + '까지 ' : ''}${d < 10 ? d.toFixed(1) : Math.round(d).toLocaleString()}km · ${bearingWord(me, near.pt)}쪽 (${L.pts ? `${L.pts.map((q) => q.n).join('·')} 각각 ` : ''}반경 ${L.r}km 안에서 출현)`}</div>`;
     const b = document.createElement('button');
@@ -5960,7 +5982,7 @@ window.__debug = {
   },
   travel: (id) => { if (!save.unlocked.includes(id)) save.unlocked.push(id); travel(id); },
   aqua: () => openAquarium(),
-  allSpecies: () => SPECIES, allRods: () => RODS,
+  allSpecies: () => SPECIES, allRods: () => RODS, cookFish, eatDish, openPanel, ST,
   legendChance: () => { const sp = legendFishHere(); return sp ? legendChance(sp) : 0; },
   legend: () => openPanel('panelLegend'), checkLegend, geo, pickSpecies: () => pickSpecies(), fwx, fireFireworks,
   aquarium,
