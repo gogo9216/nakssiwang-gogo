@@ -148,7 +148,7 @@ document.body.classList.add(DEV ? 'devBuild' : 'releaseBuild');
   // title line: species counts come from the data, so they stay right as species are added
   const fishable = SPECIES.filter((sp) => !sp.special).length, made = SPECIES.length - fishable;
   const el = document.getElementById('titleSub');
-  if (el) el.textContent = `호수·계곡·바다·빙하호를 누비며 ${fishable}종의 물고기를 모두 낚아보세요!${made ? ` (합성 특이종 ${made}종 별도)` : ''}`;
+  if (el) el.textContent = `호수·계곡·바다·단풍 호수·빙하호를 누비며 ${fishable}종의 물고기를 모두 낚아보세요!${made ? ` (합성 특이종 ${made}종 별도)` : ''}`;
 }
 {
   // dev build mark: on the title screen, and a small ribbon in the corner that stays

@@ -291,6 +291,7 @@ export class World {
     if (ex.includes('snow')) this.buildSnow();
     if (ex.includes('crystals')) this.buildCrystals();
     if (ex.includes('motes')) this.buildMotes();
+    if (ex.includes('leaffall')) this.buildLeafFall();
     if (this.Q.shadows) {
       const skip = new Set([this.water, this.terrain, this.sky, this.physSky]);
       this.root.traverse((o) => {
@@ -500,6 +501,7 @@ export class World {
     // the star sphere is centred on the eye, not on the map: from the yacht far out at sea a fixed
     // sphere showed up as a dome hanging over one spot
     if (this.stars) this.root.worldToLocal(this.stars.position.copy(camera.position));
+    if (this.leafU) this.leafU.uCam.value.copy(camera.position);
     if (this.beamGlow) {
       // the lamp flares up as a beam sweeps past the viewer
       const d = this._v1 || (this._v1 = new THREE.Vector3());
@@ -594,7 +596,7 @@ export class World {
     for (let i = 0; i < p.count; i++) p.setY(i, terrainHeight(p.getX(i), p.getZ(i)));
     geo.computeVertexNormals();
     const nrm = geo.attributes.normal;
-    const dark = grass.clone().multiplyScalar(0.62).lerp(new THREE.Color('#1c3a22'), 0.35), scree = rock.clone().lerp(sand, 0.3), rockD = rock.clone().multiplyScalar(0.7);
+    const dark = grass.clone().multiplyScalar(0.62).lerp(new THREE.Color(P.forest || '#1c3a22'), P.forest ? 0.7 : 0.35), scree = rock.clone().lerp(sand, 0.3), rockD = rock.clone().multiplyScalar(0.7);
     const tmp = new THREE.Color();
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), z = p.getZ(i), h = p.getY(i);
@@ -964,39 +966,43 @@ export class World {
     const count = count0 + islN.reduce((a, b) => a + b, 0) + ringN;
     const simple = this.Q.refl < 0.5, lite = this.Q.refl === 0;
     const VAR = 3;
-    const pineV = cached('pineGeo' + lite, () => Array.from({ length: VAR }, (_, i) => coniferGeometry(i + 1, lite)));
-    const leafV = cached('leafGeo' + lite, () => Array.from({ length: VAR }, (_, i) => broadleafGeometry(i + 1, lite)));
-    const pm = treeMaterials('pine', { simple, snowy: T.snowy }), lm = treeMaterials('leaf', { simple });
-    this.animated.push((dt, t) => { pm.U.uWindT.value = t; lm.U.uWindT.value = t; });
+    // which kinds grow here: T.mix (weights per kind) or, for older locations, pine vs. broadleaf
+    const mix = T.mix || { pine: T.pine, leaf: 1 - T.pine };
+    const kinds = Object.keys(mix).filter((k) => mix[k] > 0);
+    const wsum = kinds.reduce((a, k) => a + mix[k], 0);
     const per = Math.ceil(count / VAR) + 2;
-    const mkSet = (vars, M) => vars.map((v) => ({ bark: new THREE.InstancedMesh(v.bark, M.barkMat, per), leaves: new THREE.InstancedMesh(v.leaves, M.leafMat, per), n: 0 }));
-    const pines = mkSet(pineV, pm), leafs = mkSet(leafV, lm);
+    const sets = {}, mats = [];
+    for (const k of kinds) {
+      const geos = cached(k + 'Geo' + lite, () => Array.from({ length: VAR }, (_, i) => (k === 'pine' ? coniferGeometry(i + 1, lite) : broadleafGeometry(i + 1, lite, k === 'leaf' || k === 'oak' ? 'round' : k))));
+      const M = treeMaterials(k, { simple, snowy: k === 'pine' && T.snowy });
+      mats.push(M);
+      sets[k] = { list: geos.map((v) => ({ bark: new THREE.InstancedMesh(v.bark, M.barkMat, per), leaves: new THREE.InstancedMesh(v.leaves, M.leafMat, per), n: 0 })), i: 0 };
+    }
+    this.animated.push((dt, t) => { for (const M of mats) M.U.uWindT.value = t; });
+    const pickKind = () => { let x = Math.random() * wsum; for (const k of kinds) { x -= mix[k]; if (x <= 0) return k; } return kinds[kinds.length - 1]; };
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), v = new THREE.Vector3();
     const col = new THREE.Color(), bcol = new THREE.Color();
-    let placed = 0, ip = 0, il = 0;
+    let placed = 0;
     const plant = (x, z, far) => {
       const h = terrainHeight(x, z);
       if (h < (far ? 1.2 : 0.9) || h > 34) return false;
       if (Math.abs(x) < 7 && z > -8 && z < 30) return false; // keep pier and path clear
       if (Math.hypot(x - HOME_POS.x, z - HOME_POS.z) < 14) return false;
       if (this.nearSpot(x, z, 7)) return false;
-      const sc = (0.7 + Math.random() * 0.9) * (far ? 1.15 : 1);
+      const kind = pickKind();
+      const sc = (0.7 + Math.random() * 0.9) * (far ? 1.15 : 1) * (kind === 'birch' ? 0.85 : 1);
       q.setFromAxisAngle(v.set(0, 1, 0), Math.random() * 6.28);
       s.set(sc, sc * (0.85 + Math.random() * 0.4), sc);
       m.compose(v.set(x, h, z), q, s);
       this.addCollider(x, z, 0.28 + sc * 0.22);
-      let set;
-      if (Math.random() < T.pine) {
-        set = pines[ip++ % VAR];
-        const l = 0.8 + Math.random() * 0.3;
-        col.setRGB(l * (0.9 + Math.random() * 0.12), l, l * (0.88 + Math.random() * 0.12));
-      } else {
-        set = leafs[il++ % VAR];
-        const l = 0.85 + Math.random() * 0.3;
+      const S = sets[kind], set = S.list[S.i++ % VAR];
+      const l = 0.82 + Math.random() * 0.32;
+      if (kind === 'pine') col.setRGB(l * (0.9 + Math.random() * 0.12), l, l * (0.88 + Math.random() * 0.12));
+      else if (kind === 'leaf') {
         col.setRGB(l * (0.85 + Math.random() * 0.2), l, l * 0.85);
         if (Math.random() < T.autumn) col.setRGB(2.0, 0.95 + Math.random() * 0.4, 0.3);
-      }
-      bcol.setScalar(0.85 + Math.random() * 0.3);
+      } else col.setRGB(l * (0.95 + Math.random() * 0.1), l * (0.9 + Math.random() * 0.15), l * 0.9); // autumn leaves carry their own colours
+      bcol.setScalar(kind === 'birch' ? 0.92 + Math.random() * 0.12 : 0.85 + Math.random() * 0.3);
       set.bark.setMatrixAt(set.n, m); set.bark.setColorAt(set.n, bcol);
       set.leaves.setMatrixAt(set.n, m); set.leaves.setColorAt(set.n, col);
       set.n++; placed++;
@@ -1016,7 +1022,7 @@ export class World {
       const ang = Math.random() * Math.PI * 2, e = 1.02 + Math.random() * 0.32;
       return [LAKE.cx + Math.cos(ang) * LAKE.rx * e, LAKE.cz + Math.sin(ang) * LAKE.rz * e, true];
     });
-    for (const set of [...pines, ...leafs]) {
+    for (const set of Object.values(sets).flatMap((S) => S.list)) {
       for (const mm of [set.bark, set.leaves]) {
         mm.count = set.n;
         mm.frustumCulled = false;
@@ -1073,7 +1079,8 @@ export class World {
       s.set(1, height, 1);
       m.compose(v.set(x, h, z), q, s);
       mesh.setMatrixAt(n, m);
-      col.setHSL(0.17 + Math.random() * 0.08, 0.45, 0.28 + Math.random() * 0.15);
+      if (this.loc.reedTint === 'silver') col.setHSL(0.1 + Math.random() * 0.04, 0.22, 0.52 + Math.random() * 0.16); // silver grass in autumn
+      else col.setHSL(0.17 + Math.random() * 0.08, 0.45, 0.28 + Math.random() * 0.15);
       mesh.setColorAt(n, col);
       n++;
     }
@@ -1580,6 +1587,97 @@ export class World {
     this.scene.add(mesh);
   }
 
+  /** autumn: maple and ginkgo leaves drifting down round the angler, and leaves floating near the shore */
+  buildLeafFall() {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.translate(32, 40); g.fillStyle = '#fff';
+    g.beginPath(); g.moveTo(0, 0);
+    [-1.25, -0.62, 0, 0.62, 1.25].forEach((a, i) => {
+      const L = 28 * (i === 2 ? 1 : i === 1 || i === 3 ? 0.88 : 0.64), b = a - Math.PI / 2;
+      g.lineTo(Math.cos(b - 0.32) * L * 0.42, Math.sin(b - 0.32) * L * 0.42);
+      g.lineTo(Math.cos(b) * L, Math.sin(b) * L);
+      g.lineTo(Math.cos(b + 0.32) * L * 0.42, Math.sin(b + 0.32) * L * 0.42);
+    });
+    g.closePath(); g.fill();
+    g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 1.2;
+    for (const a of [-1.25, -0.62, 0, 0.62, 1.25]) { g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a - Math.PI / 2) * 20, Math.sin(a - Math.PI / 2) * 20); g.stroke(); }
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(0, 14); g.stroke();
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const pal = ['#c8281c', '#e0461e', '#e87a1c', '#f0a422', '#f2c230', '#a8321e', '#d85a2a'].map((h) => new THREE.Color(h));
+    // drifting leaves: a box of them wrapped round the camera
+    const N = Math.round(220 * Math.max(0.5, this.quality));
+    const pos = new Float32Array(N * 3), seed = new Float32Array(N), colr = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      pos.set([Math.random() * 36, Math.random() * 16, Math.random() * 36], i * 3); seed[i] = Math.random();
+      const cc = pal[(Math.random() * pal.length) | 0]; colr.set([cc.r, cc.g, cc.b], i * 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+    geo.setAttribute('aCol', new THREE.BufferAttribute(colr, 3));
+    this.leafU = { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uMap: { value: tex }, uLight: { value: 1 } };
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.leafU, transparent: true, depthWrite: false,
+      vertexShader: `uniform float uTime; uniform vec3 uCam; attribute float aSeed; attribute vec3 aCol; varying float vA; varying float vRot; varying vec3 vCol;
+        void main(){
+          vec3 box = vec3(36.0, 16.0, 36.0);
+          float t = uTime + aSeed * 50.0;
+          // falling slowly, swinging side to side like a pendulum, carried by a light breeze
+          vec3 p = position + vec3(sin(t * (0.9 + aSeed * 0.6)) * 0.9 + uTime * 0.25, -(0.45 + aSeed * 0.35) * uTime, cos(t * 0.7) * 0.6 + uTime * 0.12);
+          p = mod(p - (uCam - box * 0.5), box) + uCam - box * 0.5;
+          vec4 mv = viewMatrix * vec4(p, 1.0);
+          vA = 1.0 - smoothstep(11.0, 17.0, length(p - uCam));
+          vRot = t * (1.5 + aSeed * 2.0);
+          vCol = aCol * (0.75 + 0.5 * abs(sin(vRot * 0.5))); // turning over: the lit side, then the darker one
+          gl_PointSize = min(48.0, (14.0 + aSeed * 10.0) * 7.0 / max(-mv.z, 0.4));
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `uniform sampler2D uMap; uniform float uLight; varying float vA; varying float vRot; varying vec3 vCol;
+        void main(){
+          vec2 q = gl_PointCoord - 0.5; float cr = cos(vRot), sr = sin(vRot);
+          q = mat2(cr, -sr, sr, cr) * q * vec2(1.0, 1.0 / max(0.25, abs(cos(vRot * 0.7)))) + 0.5; // spin and tumble
+          if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) discard;
+          vec4 tx = texture2D(uMap, q);
+          if (tx.a < 0.5) discard;
+          gl_FragColor = vec4(vCol * tx.rgb * uLight, vA);
+          #include <colorspace_fragment>
+        }`,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false; pts.renderOrder = 4;
+    this.scene.add(pts);
+    // leaves lying on the water near the shore, riding the swell
+    const FN = Math.round(140 * Math.max(0.5, this.quality));
+    const fm = new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide });
+    const fl = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.22, 0.22).rotateX(-Math.PI / 2), fm, FN);
+    const items = [];
+    for (let tries = 0; items.length < FN && tries < FN * 60; tries++) {
+      const a = Math.random() * Math.PI * 2, r = 4 + Math.random() * 40;
+      const x = Math.cos(a) * r, z = -6 + Math.sin(a) * r * 0.8;
+      const h = terrainHeight(x, z);
+      if (h > -0.15 || h < -2.2) continue; // shallow water by the shore
+      items.push({ x, z, yaw: Math.random() * 6.28, s: 0.7 + Math.random() * 0.7 });
+      fl.setColorAt(items.length - 1, pal[(Math.random() * pal.length) | 0].clone().multiplyScalar(0.8));
+    }
+    fl.count = items.length;
+    fl.frustumCulled = false;
+    this.scene.add(fl);
+    const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), s4 = new THREE.Vector3(), v4 = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    this.animated.push((dt, t) => {
+      this.leafU.uTime.value = t;
+      this.leafU.uLight.value = 0.25 + 0.75 * (1 - this.night);
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        it.x += Math.sin(t * 0.05 + i) * dt * 0.03;
+        q4.setFromAxisAngle(up, it.yaw + Math.sin(t * 0.2 + i) * 0.3);
+        m4.compose(v4.set(it.x, this.waterHeight(it.x, it.z) + 0.015, it.z), q4, s4.setScalar(it.s));
+        fl.setMatrixAt(i, m4);
+      }
+      fl.instanceMatrix.needsUpdate = true;
+    });
+  }
+
   buildSnow() {
     const n = 1400;
     const pos = new Float32Array(n * 3);
@@ -1959,9 +2057,13 @@ export class World {
     this.cloudU.uCov.value = this.cloudU.uCov0 + Math.sin(this.time * 0.004 + this.cloudU.uOff.value.x) * 0.07 * (1 - this.wx.cloud) - this.wx.cloud * 0.42;
     // ease the weather toward its target (about 20 s), re-lighting a few times a second while it moves
     let moving = false;
+    const now = performance.now(), wdt = Math.min(1, (now - (this._wxNow || now)) / 1000); // wall-clock: low frame rates must not stall it
+    this._wxNow = now;
     for (const k of ['cloud', 'rain', 'snow', 'fog', 'storm']) {
       const d = this.wxT[k] - this.wx[k];
-      if (Math.abs(d) > 0.002) { this.wx[k] += Math.sign(d) * Math.min(Math.abs(d), dt * 0.05); moving = true; }
+      // rain and snow swap within a few seconds (snow left falling in the rain looks wrong); the sky eases slower
+      const rate = k === 'rain' || k === 'snow' ? (d < 0 ? 0.35 : 0.2) : 0.05;
+      if (Math.abs(d) > 0.002) { this.wx[k] += Math.sign(d) * Math.min(Math.abs(d), wdt * rate); moving = true; }
       else this.wx[k] = this.wxT[k];
     }
     // thunderstorm: lightning now and then
@@ -1978,7 +2080,8 @@ export class World {
       if (this.flash === 0 && this.flashN > 1) { this.flashN--; this.flash = 0.8; }
     }
     this._wxT = (this._wxT || 0) - dt;
-    if ((moving && this._wxT <= 0) || this.flash > 0 || this._flashWas) { this._wxT = 0.2; this.setHour(this.hour); }
+    const wasMoving = this._wxMoving; this._wxMoving = moving;
+    if ((moving && this._wxT <= 0) || (!moving && wasMoving) || this.flash > 0 || this._flashWas) { this._wxT = 0.2; this.setHour(this.hour); }
     if (this.flash > 0) {
       const f = this.flash * this.flash;
       this.hemi.intensity += f * 3.5;

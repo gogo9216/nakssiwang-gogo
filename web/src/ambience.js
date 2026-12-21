@@ -159,6 +159,24 @@ export class Ambience {
     const pan = rand(-0.9, 0.9), n = 10 + Math.floor(Math.random() * 8);
     for (let i = 0; i < n; i++) this.burst(sc, { type: 'bandpass', freq: 1400, Q: 4, t: i * 0.055, a: 0.002, d: 0.03, vol: 0.06, pan });
   }
+  /** a skein of wild geese passing over: nasal honks from several birds, panning across */
+  geese(sc) {
+    const n = 4 + Math.floor(Math.random() * 6), p0 = rand(-0.9, 0), dir = Math.random() < 0.5 ? 1 : -1;
+    for (let i = 0; i < n; i++) {
+      const t = i * rand(0.25, 0.6), f = rand(330, 430), pan = Math.max(-1, Math.min(1, (p0 + i * 0.12) * dir));
+      this.tone(sc, { type: 'sawtooth', f0: f, f1: f * 0.88, t, a: 0.015, d: rand(0.1, 0.18), vol: 0.018, pan, filter: ['bandpass', 900, 3] });
+    }
+  }
+  /** a gust through dry leaves */
+  rustle(sc) {
+    const pan = rand(-0.8, 0.8);
+    this.burst(sc, { type: 'bandpass', freq: rand(2600, 4200), Q: 0.8, a: rand(0.3, 0.6), d: rand(0.8, 1.6), vol: 0.03, pan });
+    this.burst(sc, { type: 'highpass', freq: 5200, t: 0.15, a: 0.2, d: 0.6, vol: 0.012, pan });
+  }
+  crow(sc) {
+    const pan = rand(-0.8, 0.8), n = 2 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < n; i++) this.tone(sc, { type: 'sawtooth', f0: rand(520, 600), f1: rand(380, 440), t: i * 0.42, a: 0.01, d: 0.22, vol: 0.022, pan, filter: ['bandpass', 1300, 2] });
+  }
   drip(sc) {
     const f = rand(700, 1500);
     this.tone(sc, { f0: f, f1: f * 1.9, a: 0.003, d: 0.08, vol: 0.025 });
@@ -238,6 +256,20 @@ const SCENES = {
       { rate: (a) => (a.night ? 0 : 0.03), fire: (s) => A.woodpecker(s) },
       { rate: (a) => (a.night ? 0 : 0.08), fire: (s) => A.songbird(s, 0.018) },
       { rate: (a) => (a.night ? 0.04 : 0), fire: (s) => A.owl(s) },
+    );
+  },
+  autumn(A, sc) {
+    A.noiseLayer(sc, { type: 'lowpass', freq: 420, gain: 0.035, lfo: 0.16, lfoDepth: 0.02 });
+    A.noiseLayer(sc, { type: 'bandpass', freq: 700, Q: 1.2, gain: 0.01, lfo: 0.45, lfoDepth: 0.008 }); // lapping
+    A.noiseLayer(sc, { type: 'bandpass', freq: 3200, Q: 0.7, gain: 0.006, lfo: 0.11, lfoDepth: 0.005 }); // leaves stirring
+    sc.events.push(
+      { rate: 0.12, fire: (s) => A.rustle(s) },
+      { rate: (a) => (a.night ? 2.2 : 0.5), fire: (s) => A.crickets(s) },          // autumn crickets, all day
+      { rate: (a) => (a.night ? 0 : 0.02), fire: (s) => A.geese(s) },
+      { rate: (a) => (a.night ? 0 : 0.03), fire: (s) => A.crow(s) },
+      { rate: (a) => (a.night ? 0 : a.dawn ? 0.3 : 0.1), fire: (s) => A.songbird(s, 0.02) },
+      { rate: (a) => (a.night ? 0 : 0.02), fire: (s) => A.woodpecker(s) },
+      { rate: (a) => (a.night ? 0.03 : 0), fire: (s) => A.owl(s) },
     );
   },
   sea(A, sc) {

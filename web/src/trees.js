@@ -49,25 +49,42 @@ export function barkTextures(kind) {
   const alb = document.createElement('canvas'); alb.width = W; alb.height = H;
   const hgt = document.createElement('canvas'); hgt.width = W; hgt.height = H;
   const ai = alb.getContext('2d').createImageData(W, H), hi = hgt.getContext('2d').createImageData(W, H);
-  const base = pine ? [0.42, 0.25, 0.16] : [0.36, 0.31, 0.26];
+  const birch = kind === 'birch';
+  const base = pine ? [0.42, 0.25, 0.16] : birch ? [0.86, 0.84, 0.79] : [0.36, 0.31, 0.26];
   for (let i = 0; i < W * H; i++) {
     const ridge = 1 - Math.abs(fis[i] * 2 - 1); // 1 on plate tops, 0 in fissures
     const crack = Math.pow(Math.max(0, 1 - ridge * 1.6), 2);
     const p = plate[i], f = fine[i];
-    let h = ridge * 0.75 + (p - 0.5) * 0.3 + (f - 0.5) * 0.15;
+    let h = birch ? 0.62 + (p - 0.5) * 0.12 + (f - 0.5) * 0.08 : ridge * 0.75 + (p - 0.5) * 0.3 + (f - 0.5) * 0.15;
     if (pine) h -= Math.max(0, Math.sin(p * 40) * 0.08); // plate edges
     h = Math.max(0, Math.min(1, h));
-    const shade = 0.45 + h * 0.75;
+    const shade = birch ? 0.88 + (f - 0.5) * 0.12 + (p - 0.5) * 0.1 : 0.45 + h * 0.75;
     let R = base[0] * shade, G = base[1] * shade, B = base[2] * shade;
     // lichen/moss tint on older bark, greyer plate tops
-    const lich = Math.max(0, (p - 0.68) * 3) * (1 - crack);
+    const lich = birch ? 0 : Math.max(0, (p - 0.68) * 3) * (1 - crack);
     R = R * (1 - lich) + 0.48 * lich; G = G * (1 - lich) + 0.52 * lich; B = B * (1 - lich) + 0.36 * lich;
-    if (!pine) { const grey = h * 0.25; R += grey * 0.12; G += grey * 0.12; B += grey * 0.12; }
+    if (!pine && !birch) { const grey = h * 0.25; R += grey * 0.12; G += grey * 0.12; B += grey * 0.12; }
     ai.data[i * 4] = Math.min(255, R * 255); ai.data[i * 4 + 1] = Math.min(255, G * 255); ai.data[i * 4 + 2] = Math.min(255, B * 255); ai.data[i * 4 + 3] = 255;
     hi.data[i * 4] = hi.data[i * 4 + 1] = hi.data[i * 4 + 2] = h * 255; hi.data[i * 4 + 3] = 255;
   }
   alb.getContext('2d').putImageData(ai, 0, 0);
   hgt.getContext('2d').putImageData(hi, 0, 0);
+  if (birch) {
+    // white birch: dark horizontal lenticels and black scars where branches fell off
+    const a = alb.getContext('2d'), hh = hgt.getContext('2d'), r = rng(23);
+    for (let i = 0; i < 260; i++) {
+      const x = r() * W, y = r() * H, w = 6 + r() * 30, t = 1 + r() * 2.5;
+      a.fillStyle = `rgba(${30 + r() * 30},${26 + r() * 25},${24 + r() * 20},${0.55 + r() * 0.4})`;
+      a.beginPath(); a.ellipse(x, y, w / 2, t / 2, (r() - 0.5) * 0.08, 0, Math.PI * 2); a.fill();
+      hh.fillStyle = 'rgba(40,40,40,0.8)'; hh.beginPath(); hh.ellipse(x, y, w / 2, t / 2, 0, 0, Math.PI * 2); hh.fill();
+    }
+    for (let i = 0; i < 18; i++) {
+      const x = r() * W, y = r() * H, w = 10 + r() * 22, ht = 8 + r() * 16;
+      a.fillStyle = `rgba(22,20,18,${0.7 + r() * 0.25})`;
+      a.beginPath(); a.moveTo(x - w / 2, y); a.quadraticCurveTo(x, y - ht, x + w / 2, y); a.quadraticCurveTo(x, y + ht * 0.35, x - w / 2, y); a.fill();
+      hh.fillStyle = 'rgba(30,30,30,0.9)'; hh.beginPath(); hh.ellipse(x, y, w / 2, ht / 3, 0, 0, Math.PI * 2); hh.fill();
+    }
+  }
   const map = new THREE.CanvasTexture(alb);
   map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = 4;
   const normal = normalMapFrom(hgt, 4);
@@ -105,12 +122,57 @@ function cardTexture(c) {
   return t;
 }
 
-/** a cluster of broad leaves on twigs */
-export function leafClusterTexture() {
-  if (cache.leaf) return cache.leaf;
+/** leaf shapes and colours for the leaf-cluster texture: green (summer), maple (red, orange, a few
+ * yellow, five-lobed), ginkgo (golden fans), birch (small yellow ovals), oak (russet, lobed) */
+const LEAF_STYLE = {
+  green: { size: 1, n: 1, col: (r, lit) => [88 + r() * 26, 38 + r() * 20, 18 + lit * 26 + r() * 6] },
+  maple: { size: 1.05, n: 0.85, shape: 'palm', col: (r, lit) => { const k = r(); const h = k < 0.5 ? 356 + r() * 14 : k < 0.85 ? 16 + r() * 14 : 40 + r() * 8; return [h % 360, 72 + r() * 18, 26 + lit * 24 + r() * 6]; } },
+  ginkgo: { size: 0.85, n: 1.1, shape: 'fan', col: (r, lit) => [44 + r() * 9, 82 + r() * 14, 38 + lit * 22 + r() * 6] },
+  birch: { size: 0.7, n: 1.5, col: (r, lit) => (r() < 0.2 ? [66 + r() * 12, 45, 28 + lit * 20] : [46 + r() * 10, 70 + r() * 15, 36 + lit * 22 + r() * 6]) },
+  oak: { size: 0.95, n: 1, shape: 'lobed', col: (r, lit) => [20 + r() * 18, 50 + r() * 20, 22 + lit * 20 + r() * 6] },
+};
+function leafPath(g, shape, l, w) {
+  g.beginPath(); g.moveTo(0, 0);
+  if (shape === 'palm') {
+    // five pointed lobes fanned out from the stalk
+    g.lineTo(l * 0.12, 0);
+    const lobes = [-1.25, -0.62, 0, 0.62, 1.25];
+    lobes.forEach((a, i) => {
+      const L = l * (i === 2 ? 0.92 : i === 1 || i === 3 ? 0.82 : 0.6);
+      const prev = i ? (lobes[i - 1] + a) / 2 : a - 0.45;
+      g.lineTo(l * 0.12 + Math.cos(prev) * L * 0.38, Math.sin(prev) * L * 0.38);
+      g.lineTo(l * 0.12 + Math.cos(a - 0.12) * L * 0.75, Math.sin(a - 0.12) * L * 0.75);
+      g.lineTo(l * 0.12 + Math.cos(a) * L, Math.sin(a) * L);
+      g.lineTo(l * 0.12 + Math.cos(a + 0.12) * L * 0.75, Math.sin(a + 0.12) * L * 0.75);
+    });
+    g.lineTo(l * 0.12 + Math.cos(1.7) * l * 0.2, Math.sin(1.7) * l * 0.2);
+    g.closePath();
+  } else if (shape === 'fan') {
+    // ginkgo: a wedge on a long stalk, the outer edge a wavy arc with a notch in the middle
+    g.lineTo(l * 0.35, 0);
+    const R = l * 0.95, a0 = 0.8;
+    for (let k = 0; k <= 16; k++) {
+      const a = -a0 + (2 * a0 * k) / 16, notch = Math.abs(a) < 0.08 ? 0.82 : 1;
+      const rr = (R - l * 0.35) * notch * (1 + Math.sin(k * 2.7) * 0.03);
+      g.lineTo(l * 0.35 + Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    g.closePath();
+  } else if (shape === 'lobed') {
+    for (let k = 0; k <= 10; k++) { const t = k / 10; g.lineTo(l * t, -w * Math.sin(t * Math.PI) * (0.75 + 0.25 * Math.cos(t * 22))); }
+    for (let k = 10; k >= 0; k--) { const t = k / 10; g.lineTo(l * t, w * Math.sin(t * Math.PI) * (0.75 + 0.25 * Math.cos(t * 22 + 1))); }
+  } else {
+    g.quadraticCurveTo(l * 0.35, -w, l, 0);
+    g.quadraticCurveTo(l * 0.35, w, 0, 0);
+  }
+}
+/** a cluster of leaves on twigs */
+export function leafClusterTexture(style = 'green') {
+  const ck = 'leaf_' + style;
+  if (cache[ck]) return cache[ck];
+  const ST = LEAF_STYLE[style] || LEAF_STYLE.green;
   const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
   const g = c.getContext('2d');
-  const r = rng(77);
+  const r = rng(77 + style.length * 13);
   // twigs
   g.strokeStyle = '#4a3a26'; g.lineCap = 'round';
   const twigs = [];
@@ -124,30 +186,28 @@ export function leafClusterTexture() {
   // leaves along the twigs, darker ones first (inner), lighter ones on top
   const leaves = [];
   for (const [x1, y1, x2, y2] of twigs) {
-    const n = 9 + Math.floor(r() * 5);
+    const n = Math.round((9 + Math.floor(r() * 5)) * ST.n);
     for (let k = 0; k < n; k++) {
       const t = r(), x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t;
-      leaves.push({ x: x + (r() - 0.5) * 26, y: y + (r() - 0.5) * 26, a: r() * Math.PI * 2, l: 20 + r() * 18, lit: r() * 0.6 + (1 - y / S) * 0.4 });
+      leaves.push({ x: x + (r() - 0.5) * 26, y: y + (r() - 0.5) * 26, a: r() * Math.PI * 2, l: (20 + r() * 18) * ST.size, lit: r() * 0.6 + (1 - y / S) * 0.4 });
     }
   }
   leaves.sort((p, q) => p.lit - q.lit);
   for (const L of leaves) {
     g.save(); g.translate(L.x, L.y); g.rotate(L.a);
     const w = L.l * 0.42;
-    const hue = 88 + r() * 26, sat = 38 + r() * 20, lig = 18 + L.lit * 26 + r() * 6;
+    const [hue, sat, lig] = ST.col(r, L.lit);
     const grd = g.createLinearGradient(0, -w, 0, w);
     grd.addColorStop(0, `hsl(${hue},${sat}%,${lig + 6}%)`); grd.addColorStop(1, `hsl(${hue},${sat}%,${lig - 5}%)`);
     g.fillStyle = grd;
-    g.beginPath(); g.moveTo(0, 0);
-    g.quadraticCurveTo(L.l * 0.35, -w, L.l, 0);
-    g.quadraticCurveTo(L.l * 0.35, w, 0, 0);
+    leafPath(g, ST.shape, L.l, w);
     g.fill();
     g.strokeStyle = `hsla(${hue},${sat}%,${lig - 10}%,0.7)`; g.lineWidth = 0.8;
     g.beginPath(); g.moveTo(0, 0); g.lineTo(L.l * 0.9, 0); g.stroke();
     g.restore();
   }
-  cache.leaf = cardTexture(c);
-  return cache.leaf;
+  cache[ck] = cardTexture(c);
+  return cache[ck];
 }
 
 /** a conifer branch: twig along u with needle sprays; optional snow on top */
@@ -224,19 +284,28 @@ function limb(a, b, r0, r1, radial, rows, flare = 0, bend = new THREE.Vector3())
   return g;
 }
 
-/** broadleaf tree, height ~9: trunk + limbs, and leaf-cluster cards around clumps of a canopy */
-export function broadleafGeometry(seed, lite) {
-  const r = rng(seed * 101 + 7);
-  const H = 8.5 + r() * 1.2;
-  const lean = new THREE.Vector3((r() - 0.5) * 0.5, 0, (r() - 0.5) * 0.5);
-  const top = new THREE.Vector3(lean.x, H * 0.58, lean.z);
-  const barks = [limb(new THREE.Vector3(0, -0.3, 0), top, 0.4, 0.2, lite ? 7 : 9, 6, 0.7, new THREE.Vector3((r() - 0.5) * 0.06, 0, (r() - 0.5) * 0.06))];
-  const C = new THREE.Vector3(lean.x, H * 0.6, lean.z), R = new THREE.Vector3(3.3 + r() * 0.7, 3.0 + r() * 0.5, 3.3 + r() * 0.7);
+/** crown shapes: height, trunk radii, where the trunk ends and the crown sits (fractions of the
+ * height), crown radii (x/z, y) with their random spread, leaf-card size, limb count and where they fork */
+const CROWN = {
+  round: { H: [8.5, 1.2], trunk: [0.4, 0.2], top: 0.58, C: 0.6, R: [3.3, 0.7, 3.0, 0.5], card: [2.2, 1.1], limbs: [4, 3], limbY: [0.3, 0.22], lean: 0.5 },
+  maple: { H: [6.4, 1.3], trunk: [0.32, 0.15], top: 0.5, C: 0.6, R: [3.5, 0.8, 2.5, 0.4], card: [1.9, 0.9], limbs: [5, 3], limbY: [0.24, 0.2], lean: 0.7 },
+  ginkgo: { H: [12, 1.6], trunk: [0.42, 0.16], top: 0.78, C: 0.6, R: [2.3, 0.4, 4.6, 0.6], card: [2.0, 0.9], limbs: [6, 3], limbY: [0.25, 0.45], lean: 0.2 },
+  birch: { H: [10.5, 1.5], trunk: [0.2, 0.07], top: 0.82, C: 0.68, R: [1.9, 0.4, 3.2, 0.5], card: [1.6, 0.7], limbs: [4, 3], limbY: [0.42, 0.3], lean: 0.6 },
+};
+/** broadleaf tree: trunk + limbs, and leaf-cluster cards around clumps of a crown (CROWN shapes) */
+export function broadleafGeometry(seed, lite, shape = 'round') {
+  const K = CROWN[shape] || CROWN.round;
+  const r = rng(seed * 101 + 7 + shape.length * 31);
+  const H = K.H[0] + r() * K.H[1];
+  const lean = new THREE.Vector3((r() - 0.5) * K.lean, 0, (r() - 0.5) * K.lean);
+  const top = new THREE.Vector3(lean.x, H * K.top, lean.z);
+  const barks = [limb(new THREE.Vector3(0, -0.3, 0), top, K.trunk[0], K.trunk[1], lite ? 7 : 9, 6, 0.7, new THREE.Vector3((r() - 0.5) * 0.06, 0, (r() - 0.5) * 0.06))];
+  const C = new THREE.Vector3(lean.x, H * K.C, lean.z), R = new THREE.Vector3(K.R[0] + r() * K.R[1], K.R[2] + r() * K.R[3], K.R[0] + r() * K.R[1]);
   const clumps = [];
-  const nLimbs = 4 + Math.floor(r() * 3);
+  const nLimbs = K.limbs[0] + Math.floor(r() * K.limbs[1]);
   for (let i = 0; i < nLimbs; i++) {
-    const a = (i / nLimbs) * Math.PI * 2 + r() * 0.6, y0 = H * (0.3 + r() * 0.22);
-    const from = new THREE.Vector3(lean.x * y0 / (H * 0.6), y0, lean.z * y0 / (H * 0.6));
+    const a = (i / nLimbs) * Math.PI * 2 + r() * 0.6, y0 = H * (K.limbY[0] + r() * K.limbY[1]);
+    const from = new THREE.Vector3(lean.x * y0 / (H * K.C), y0, lean.z * y0 / (H * K.C));
     const to = new THREE.Vector3(C.x + Math.cos(a) * R.x * 0.62, C.y + (r() - 0.45) * R.y * 0.9, C.z + Math.sin(a) * R.z * 0.62);
     barks.push(limb(from, to, 0.15, 0.05, 5, 3));
     clumps.push(to);
@@ -249,7 +318,7 @@ export function broadleafGeometry(seed, lite) {
     const pos = cl.clone().add(new THREE.Vector3((r() - 0.5) * 2.8, (r() - 0.5) * 2.4, (r() - 0.5) * 2.8));
     // keep cards inside the canopy ellipsoid
     const rel = pos.clone().sub(C).divide(R); if (rel.length() > 1) pos.copy(C).add(rel.normalize().multiply(R));
-    const size = 2.2 + r() * 1.1;
+    const size = K.card[0] + r() * K.card[1];
     const outward = pos.clone().sub(C).normalize();
     const nDir = outward.clone().lerp(new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize(), 0.55).normalize();
     const tA = new THREE.Vector3().crossVectors(nDir, Math.abs(nDir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : up).normalize();
@@ -334,12 +403,12 @@ function addWind(sh, U) {
 
 export function treeMaterials(kind, { simple = false, snowy = false } = {}) {
   const U = { uWindT: { value: 0 } };
-  const bark = barkTextures(kind === 'pine' ? 'pine' : 'leaf');
+  const bark = barkTextures(kind === 'pine' ? 'pine' : kind === 'birch' ? 'birch' : 'leaf');
   const Std = simple ? THREE.MeshLambertMaterial : THREE.MeshStandardMaterial;
   const barkMat = new Std(simple ? { map: bark.map } : { map: bark.map, normalMap: bark.normal, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.95 });
   barkMat.onBeforeCompile = (sh) => addWind(sh, U);
   barkMat.customProgramCacheKey = () => 'treeBark' + simple;
-  const leafTex = kind === 'pine' ? needleBranchTexture(snowy) : leafClusterTexture();
+  const leafTex = kind === 'pine' ? needleBranchTexture(snowy) : leafClusterTexture(kind === 'leaf' ? 'green' : kind);
   const leafMat = new Std({ map: leafTex, alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true, ...(simple ? {} : { roughness: 0.8 }) });
   leafMat.onBeforeCompile = (sh) => {
     sh.defines = { ...(sh.defines || {}), IS_LEAF: 1 };

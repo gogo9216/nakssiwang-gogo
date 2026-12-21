@@ -20,6 +20,7 @@ const ODDS = {
   lake: { clear: 30, cloudy: 24, overcast: 15, fog: 8, rain: 14, storm: 4, snow: 5 },
   valley: { clear: 22, cloudy: 20, overcast: 15, fog: 18, rain: 15, storm: 4, snow: 6 },
   sea: { clear: 30, cloudy: 24, overcast: 12, fog: 10, rain: 13, storm: 9, snow: 2 },
+  autumn: { clear: 36, cloudy: 26, overcast: 12, fog: 12, rain: 11, storm: 2, snow: 1 },
   glacier: { clear: 24, cloudy: 15, overcast: 16, fog: 8, rain: 1, storm: 0, snow: 36 },
 };
 

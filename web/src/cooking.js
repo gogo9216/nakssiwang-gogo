@@ -38,6 +38,7 @@ const FOOD = {
 };
 // why the rest can't be eaten
 const NOT_FOOD = {
+  rose_bitterling: '작은 한국 고유종', maple_carp: '관상용 · 단풍 호수의 상징',
   koi: '관상용 비단잉어', lenok: '천연기념물 보호종', gold_mandarin: '천연기념물 보호종', bitterling: '작은 보호 어종',
   shiri: '한국 고유종 · 놓아주기', torrent_cat: '한국 고유종 · 독가시', freckled_cat: '한국 고유종 · 독가시',
   sculpin: '멸종위기 보호종', kumgang: '멸종위기 보호종', stickleback: '보호 어종', taimen: '멸종위기 보호종',

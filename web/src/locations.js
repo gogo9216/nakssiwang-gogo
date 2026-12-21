@@ -59,6 +59,23 @@ export const LOCATIONS = [
     extras: ['tetrapods', 'lighthouse', 'birds'],
   },
   {
+    id: 'autumn', name: '단풍 호수', icon: '🍁', price: 2500, water: 'fresh',
+    desc: '단풍나무·은행나무·자작나무가 불타는 가을 산자락의 호수. 낙엽이 떠다니는 물가에서 붕어·끄리를 낚고, 붉은 단풍잉어를 찾아보자.',
+    card: 'linear-gradient(160deg,#e0782a,#a8321e 50%,#3a1e12)',
+    basin: { cx: 0, cz: -55, rx: 68, rz: 50, depth: 6.6, shoreRise: 20, mtn: 92, mtnStart: 0.36, noise: 0.15 },
+    palette: { deep: '#2a2418', mud: '#4a3a24', sand: '#b89a6a', grass: '#8a7a34', grass2: '#a8602a', forest: '#8a2a14', rock: '#7a6e62', snow: '#eef2f6', snowLine: 96, treeLine: 66, rockSteep: [0.3, 0.6] },
+    trees: { count: 950, mix: { maple: 0.32, ginkgo: 0.16, birch: 0.16, oak: 0.14, pine: 0.22 }, snowy: false },
+    reeds: true, reedTint: 'silver', lilies: false, pier: 'wood',
+    waterTint: { deep: '#1c3436', shal: '#4a7262' }, calm: 0.8, fog: [60, 720],
+    spots: [
+      { id: 'pier', kind: 'pier', name: '낙엽 잔교', icon: '🪵', desc: '낙엽이 수북이 쌓인 나무 잔교. 이것저것 고르게 낚인다.' },
+      { id: 'reeds', kind: 'shore', name: '억새 물가', icon: '🌾', ang: Math.PI / 2 + 0.95, desc: '은빛 억새가 흔들리는 얕은 물가. 붕어와 피라미가 잘 문다.', bonus: { zoneShift: -1 } },
+      { id: 'rock', kind: 'rock', name: '단풍 바위 곶', icon: '🍁', ang: 0.35, desc: '단풍나무 아래 튀어나온 바위. 발밑이 깊어 쏘가리와 메기가 숨어 있다.', bonus: { zoneShift: 1, rare: 1.2 } },
+      { id: 'boat', kind: 'boat', name: '호수 가운데 보트', icon: '🚣', ang: Math.PI / 2, e: 0.32, price: 500, desc: '단풍에 둘러싸인 호수 한가운데. 깊은 곳의 큰 물고기를 노린다.', bonus: { zoneShift: 1, size: 1.35, rare: 1.25 } },
+    ],
+    extras: ['rocks', 'leaffall'],
+  },
+  {
     id: 'glacier', name: '설산 빙하호', icon: '❄️', price: 4000, water: 'fresh',
     desc: '눈 덮인 봉우리에 둘러싸인 얼음 호수. 빙어와 곤들매기, 그리고 고대의 철갑상어가 잠들어 있다.',
     card: 'linear-gradient(160deg,#c8dcec,#4a8aa8 55%,#12304a)',

@@ -14,7 +14,7 @@ export const RARITY = [
 
 export const SPECIES = [
   {
-    id: 'pale_chub', locs: ['lake', 'valley'], name: '피라미', en: 'Pale chub', rarity: 1,
+    id: 'pale_chub', locs: ['lake', 'valley', 'autumn'], name: '피라미', en: 'Pale chub', rarity: 1,
     len: [8, 16], k: 0.010, power: 0.18, speed: 1.4, stamina: 0.5, wary: 0.6,
     hours: [[5, 20]], zone: 'near', minRod: 0, price: 4,
     desc: '맑은 하천과 호수 가장자리에 무리지어 사는 작은 물고기. 번식기 수컷은 화려한 혼인색을 띤다.',
@@ -34,7 +34,7 @@ export const SPECIES = [
     fins: { dorsal: [[0.3, 0.82, 0.16, 0.02, 0.9]], anal: [[0.55, 0.85, 0.13, 0.02, 0.8]] },
   },
   {
-    id: 'crucian', locs: ['lake'], name: '붕어', en: 'Crucian carp', rarity: 1,
+    id: 'crucian', locs: ['lake', 'autumn'], name: '붕어', en: 'Crucian carp', rarity: 1,
     len: [15, 42], k: 0.021, power: 0.45, speed: 0.9, stamina: 0.9, wary: 0.45,
     hours: [[4, 9], [16, 23]], zone: 'mid', minRod: 0, price: 6,
     desc: '한국 민물낚시의 대표 어종. 황금빛 비늘이 촘촘하고, 이른 아침과 해질녘에 입질이 잦다.',
@@ -44,7 +44,7 @@ export const SPECIES = [
     fins: { dorsal: [[0.3, 0.7, 0.13, 0.02, 0.45]], anal: [[0.62, 0.78, 0.1, 0.03, 0.4]] },
   },
   {
-    id: 'carp', locs: ['lake'], name: '잉어', en: 'Common carp', rarity: 2,
+    id: 'carp', locs: ['lake', 'autumn'], name: '잉어', en: 'Common carp', rarity: 2,
     len: [40, 95], k: 0.016, power: 1.05, speed: 0.9, stamina: 1.4, wary: 0.5,
     hours: [[0, 24]], zone: 'mid', minRod: 1, price: 4,
     desc: '두 쌍의 수염과 큼직한 비늘을 가진 호수의 터줏대감. 힘이 세서 오래 버틴다.',
@@ -55,7 +55,7 @@ export const SPECIES = [
     barbels: { n: 2, len: 0.06 },
   },
   {
-    id: 'bass', locs: ['lake'], name: '배스', en: 'Largemouth bass', rarity: 2,
+    id: 'bass', locs: ['lake', 'autumn'], name: '배스', en: 'Largemouth bass', rarity: 2,
     len: [25, 62], k: 0.015, power: 0.85, speed: 1.3, stamina: 1.0, wary: 0.25,
     hours: [[5, 11], [15, 21]], zone: 'near', minRod: 0, price: 6, jump: 0.5,
     desc: '큰 입으로 무엇이든 삼키는 포식자. 걸리면 수면 위로 튀어오르며 바늘을 털어내려 한다.',
@@ -86,7 +86,7 @@ export const SPECIES = [
     fins: { dorsal: [[0.38, 0.52, 0.12, 0.03, 0.4]], anal: [[0.63, 0.77, 0.09, 0.03, 0.4]], adipose: true },
   },
   {
-    id: 'mandarin', locs: ['lake', 'valley'], name: '쏘가리', en: 'Mandarin fish', rarity: 3,
+    id: 'mandarin', locs: ['lake', 'valley', 'autumn'], name: '쏘가리', en: 'Mandarin fish', rarity: 3,
     len: [20, 52], k: 0.016, power: 0.95, speed: 1.2, stamina: 1.1, wary: 0.85,
     hours: [[18, 24], [0, 6]], zone: 'mid', minRod: 1, price: 30,
     desc: '표범처럼 얼룩진 무늬를 가진 \'민물의 제왕\'. 경계심이 강해 챔질 타이밍이 매우 짧다.',
@@ -97,7 +97,7 @@ export const SPECIES = [
     bigMouth: true,
   },
   {
-    id: 'catfish', locs: ['lake'], name: '메기', en: 'Far Eastern catfish', rarity: 3,
+    id: 'catfish', locs: ['lake', 'autumn'], name: '메기', en: 'Far Eastern catfish', rarity: 3,
     len: [40, 105], k: 0.008, power: 1.25, speed: 0.8, stamina: 1.6, wary: 0.2,
     hours: [[19, 24], [0, 5]], zone: 'mid', minRod: 1, price: 10,
     desc: '넓적한 머리와 긴 수염을 가진 야행성 포식자. 묵직하게 바닥으로 파고든다.',
@@ -120,7 +120,7 @@ export const SPECIES = [
     swimEel: 0.4,
   },
   {
-    id: 'eel', locs: ['lake', 'valley'], name: '뱀장어', en: 'Japanese eel', rarity: 3,
+    id: 'eel', locs: ['lake', 'valley', 'autumn'], name: '뱀장어', en: 'Japanese eel', rarity: 3,
     len: [50, 105], k: 0.0035, power: 0.9, speed: 1.1, stamina: 1.3, wary: 0.5,
     hours: [[20, 24], [0, 4]], zone: 'far', minRod: 1, price: 40,
     desc: '깊은 바다에서 태어나 강을 거슬러 오르는 신비한 물고기. 꿈틀대며 줄을 감는다.',
@@ -354,7 +354,7 @@ export const SPECIES = [
   // ======================================================== v1.9 추가 어종 (52종)
   // ---------------------------------------------------------------- 호수
   {
-    id: 'steed', locs: ['lake', 'valley'], name: '누치', en: 'Steed barbel', rarity: 1,
+    id: 'steed', locs: ['lake', 'valley', 'autumn'], name: '누치', en: 'Steed barbel', rarity: 1,
     len: [20, 55], k: 0.011, power: 0.5, speed: 1.0, stamina: 0.9, wary: 0.4,
     hours: [[5, 19]], zone: 'mid', minRod: 0, price: 5,
     desc: '모래 바닥을 입으로 뒤지며 먹이를 찾는 은빛 잉어과 물고기. 덩치에 비해 순하다.',
@@ -363,6 +363,30 @@ export const SPECIES = [
     pattern: { type: 'spots', color: '#4a5054', density: 0.08, scales: 1.1 },
     fins: { dorsal: [[0.36, 0.48, 0.13, 0.03, 0.4]], anal: [[0.64, 0.76, 0.09, 0.03, 0.4]] },
     barbels: { n: 2, len: 0.03 }, metallic: true,
+  },
+  {
+    id: 'rose_bitterling', locs: ['autumn'], name: '각시붕어', en: 'Rose bitterling', rarity: 1,
+    len: [3.5, 6], k: 0.022, power: 0.08, speed: 1.1, stamina: 0.35, wary: 0.45,
+    hours: [[7, 18]], zone: 'near', minRod: 0, price: 6,
+    desc: '한국 고유종인 작은 납자루 무리. 가을 혼인색을 띤 수컷은 몸이 분홍빛과 주황빛으로 물든다.',
+    shape: { h: 0.4, w: 0.1, a: 0.84, b: 0.55, ped: 0.2, tf: 0.18, asym: 0.03, tail: 'fork' },
+    colors: { back: '#6a6a72', side: '#c8b8c0', belly: '#f6d8c8', fin: '#e0703a' },
+    pattern: { type: 'stripe', color: '#4a6a9a', alpha: 0.5, tint: '#f08a6a', scales: 0.6 },
+    fins: { dorsal: [[0.38, 0.62, 0.13, 0.02, 0.6]], anal: [[0.6, 0.8, 0.11, 0.02, 0.6]] },
+    metallic: true,
+  },
+  {
+    id: 'maple_carp', locs: ['autumn'],
+    aspect: '단풍의 정령: 가을이 깊어질수록 비늘이 더 붉게 타오른다고 전해진다.', name: '단풍잉어', en: 'Maple carp', rarity: 4,
+    len: [45, 85], k: 0.016, power: 1.25, speed: 0.9, stamina: 1.5, wary: 0.6,
+    hours: [[6, 10], [15, 19]], zone: 'mid', minRod: 2, price: 90,
+    desc: '단풍 호수에만 산다는 붉은 잉어. 아침과 해질녘, 단풍잎이 떠 있는 물 아래를 천천히 맴돈다.',
+    shape: { h: 0.29, w: 0.15, a: 0.85, b: 0.6, ped: 0.22, tf: 0.2, asym: 0.1, tail: 'fork' },
+    colors: { back: '#b8301a', side: '#e8622a', belly: '#fbe0c0', fin: '#f08a3a' },
+    pattern: { type: 'koi', color: '#ffd24a', alpha: 0.8, scales: 1.2 },
+    fins: { dorsal: [[0.33, 0.72, 0.11, 0.02, 0.35]], anal: [[0.65, 0.78, 0.1, 0.03, 0.4]] },
+    barbels: { n: 2, len: 0.05 },
+    metallic: true,
   },
   {
     id: 'bitterling', locs: ['lake'], name: '납자루', en: 'Bitterling', rarity: 1,
@@ -376,7 +400,7 @@ export const SPECIES = [
     metallic: true,
   },
   {
-    id: 'moroko', locs: ['lake'], name: '참붕어', en: 'Stone moroko', rarity: 1,
+    id: 'moroko', locs: ['lake', 'autumn'], name: '참붕어', en: 'Stone moroko', rarity: 1,
     len: [5, 12], k: 0.012, power: 0.1, speed: 1.2, stamina: 0.4, wary: 0.4,
     hours: [[5, 20]], zone: 'near', minRod: 0, price: 3,
     desc: '이름과 달리 붕어가 아닌 작은 잉어과. 몸 가운데로 검은 줄이 희미하게 지난다.',
@@ -408,7 +432,7 @@ export const SPECIES = [
     barbels: { n: 4, len: 0.08 }, swimEel: 0.6,
   },
   {
-    id: 'skygazer', locs: ['lake'], name: '끄리', en: 'Korean piscivorous chub', rarity: 2,
+    id: 'skygazer', locs: ['lake', 'autumn'], name: '끄리', en: 'Korean piscivorous chub', rarity: 2,
     len: [20, 40], k: 0.009, power: 0.6, speed: 1.6, stamina: 0.8, wary: 0.35,
     hours: [[5, 11], [15, 20]], zone: 'mid', minRod: 0, price: 9, jump: 0.3,
     desc: '입이 W자로 휘어진 사냥꾼. 수면 가까이에서 작은 물고기 떼를 습격한다.',
@@ -419,7 +443,7 @@ export const SPECIES = [
     bigMouth: true, metallic: true,
   },
   {
-    id: 'culter', locs: ['lake'], name: '강준치', en: 'Redfin culter', rarity: 2,
+    id: 'culter', locs: ['lake', 'autumn'], name: '강준치', en: 'Redfin culter', rarity: 2,
     len: [40, 100], k: 0.006, power: 0.95, speed: 1.6, stamina: 1.0, wary: 0.4,
     hours: [[4, 10], [16, 22]], zone: 'far', minRod: 1, price: 7, jump: 0.35,
     desc: '위로 들린 입을 가진 길쭉한 은빛 포식자. 수면을 가르며 사냥하는 모습이 장관이다.',
@@ -430,7 +454,7 @@ export const SPECIES = [
     bigMouth: true, metallic: true,
   },
   {
-    id: 'bagrid', locs: ['lake', 'valley'], name: '동자개', en: 'Korean bullhead', rarity: 2,
+    id: 'bagrid', locs: ['lake', 'valley', 'autumn'], name: '동자개', en: 'Korean bullhead', rarity: 2,
     len: [15, 32], k: 0.011, power: 0.55, speed: 0.9, stamina: 1.0, wary: 0.3,
     hours: [[18, 24], [0, 6]], zone: 'mid', minRod: 0, price: 11,
     desc: '"빠가빠가" 소리를 낸다 해서 빠가사리. 노란 몸에 검은 얼룩, 가슴지느러미에 가시가 있다.',
@@ -452,7 +476,7 @@ export const SPECIES = [
     barbels: { n: 2, len: 0.06 },
   },
   {
-    id: 'grass_carp', locs: ['lake'], name: '초어', en: 'Grass carp', rarity: 2,
+    id: 'grass_carp', locs: ['lake', 'autumn'], name: '초어', en: 'Grass carp', rarity: 2,
     len: [50, 120], k: 0.012, power: 1.2, speed: 1.0, stamina: 1.6, wary: 0.55,
     hours: [[6, 19]], zone: 'near', minRod: 1, price: 5,
     desc: '수초를 먹어 치우는 원통형 대형 잉어과. 갈대밭 근처에서 우적우적 풀을 뜯는다.',
@@ -473,7 +497,7 @@ export const SPECIES = [
     swimEel: 1.0,
   },
   {
-    id: 'gold_mandarin', locs: ['lake', 'valley'], name: '황쏘가리', en: 'Golden mandarin fish', rarity: 3,
+    id: 'gold_mandarin', locs: ['lake', 'valley', 'autumn'], name: '황쏘가리', en: 'Golden mandarin fish', rarity: 3,
     len: [20, 48], k: 0.016, power: 0.95, speed: 1.2, stamina: 1.1, wary: 0.9,
     hours: [[19, 24], [0, 4]], zone: 'far', minRod: 1, price: 55,
     desc: '무늬 없이 온몸이 황금빛인 쏘가리의 변이 개체. 평생 한 번 보기도 어렵다.',
@@ -527,7 +551,7 @@ export const SPECIES = [
     fins: { dorsal: [[0.44, 0.56, 0.12, 0.03, 0.35]], anal: [[0.6, 0.8, 0.1, 0.03, 0.35]] },
   },
   {
-    id: 'gudgeon', locs: ['valley', 'lake'], name: '모래무지', en: 'Sand gudgeon', rarity: 1,
+    id: 'gudgeon', locs: ['valley', 'lake', 'autumn'], name: '모래무지', en: 'Sand gudgeon', rarity: 1,
     len: [10, 25], k: 0.01, power: 0.2, speed: 0.9, stamina: 0.6, wary: 0.3,
     hours: [[6, 19]], zone: 'mid', minRod: 0, price: 5,
     desc: '모래 속에 몸을 묻고 눈만 내놓는 바닥 물고기. 모래를 머금었다가 아가미로 뱉는다.',
@@ -548,7 +572,7 @@ export const SPECIES = [
     fins: { dorsal: [[0.4, 0.54, 0.12, 0.03, 0.35]], anal: [[0.63, 0.76, 0.08, 0.03, 0.35]] },
   },
   {
-    id: 'sleeper', locs: ['valley', 'lake'], name: '동사리', en: 'Dark sleeper', rarity: 1,
+    id: 'sleeper', locs: ['valley', 'lake', 'autumn'], name: '동사리', en: 'Dark sleeper', rarity: 1,
     len: [8, 20], k: 0.013, power: 0.2, speed: 0.7, stamina: 0.6, wary: 0.2,
     hours: [[18, 24], [0, 6]], zone: 'near', minRod: 0, price: 6,
     desc: '바위 밑에 꼼짝 않고 숨어 있다가 지나가는 먹이를 덥석 무는 한국 고유종.',
