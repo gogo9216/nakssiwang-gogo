@@ -4,23 +4,23 @@
 
 /** coordinates are approximate centres of each area; r is the radius in km */
 export const LEGENDS = [
-  { id: 'soyang', name: '춘천 소양호', lat: 37.946, lon: 127.819, r: 7, fish: 'koi', loc: 'lake',
+  { id: 'soyang', name: '춘천 소양호', lat: 37.946, lon: 127.819, r: 2, fish: 'koi', loc: 'lake',
     story: '댐 아래 가장 깊은 물속에 황금빛 비늘이 번뜩인다는 전설이 있다.' },
-  { id: 'baekcheon', name: '봉화 백천계곡', lat: 36.959, lon: 128.948, r: 7, fish: 'lenok', loc: 'valley',
+  { id: 'baekcheon', name: '봉화 백천계곡', lat: 36.959, lon: 128.948, r: 2, fish: 'lenok', loc: 'valley',
     story: '천연기념물 열목어가 사는 가장 남쪽의 차가운 계곡.' },
-  { id: 'namdaecheon', name: '양양 남대천', lat: 38.071, lon: 128.628, r: 7, fish: 'salmon', loc: 'sea',
+  { id: 'namdaecheon', name: '양양 남대천', lat: 38.071, lon: 128.628, r: 2, fish: 'salmon', loc: 'sea',
     story: '가을이면 태어난 강을 찾아 연어 떼가 거슬러 오른다.' },
-  { id: 'seogwipo', name: '제주 서귀포 앞바다', lat: 33.239, lon: 126.561, r: 12, fish: 'tuna', loc: 'sea',
+  { id: 'seogwipo', name: '제주 서귀포 앞바다', lat: 33.239, lon: 126.561, r: 2, fish: 'tuna', loc: 'sea',
     story: '쿠로시오 난류를 타고 거대한 참다랑어가 지나간다.' },
-  { id: 'hwacheon', name: '화천 얼음벌판', lat: 38.106, lon: 127.708, r: 7, fish: 'sturgeon', loc: 'glacier',
+  { id: 'hwacheon', name: '화천 얼음벌판', lat: 38.106, lon: 127.708, r: 2, fish: 'sturgeon', loc: 'glacier',
     story: '꽁꽁 언 강 아래, 1억 년을 살아온 갑옷 물고기가 잠들어 있다.' },
-  { id: 'cheonggye', name: '서울 청계천', lat: 37.5695, lon: 127.005, r: 3.5, fish: 'cg_chub', loc: 'valley',
+  { id: 'cheonggye', name: '서울 청계천', lat: 37.5695, lon: 127.005, r: 2, fish: 'cg_chub', loc: 'valley',
     story: '빌딩 숲 아래 되살아난 물길, 달 밝은 밤이면 은빛 왕피라미가 징검다리 사이를 스친다.' },
-  { id: 'yangjae', name: '서울 양재천', lat: 37.4805, lon: 127.048, r: 3, fish: 'yj_catfish', loc: 'lake',
+  { id: 'yangjae', name: '서울 양재천', lat: 37.4805, lon: 127.048, r: 2, fish: 'yj_catfish', loc: 'lake',
     story: '버드나무 늘어진 둔치 아래, 수십 년 묵은 대왕메기가 산다는 소문이 돈다.' },
-  { id: 'busan', name: '부산 바다 (해운대·광안리·오륙도)', lat: 35.135, lon: 129.105, r: 9, fish: 'bs_bream', loc: 'sea',
+  { id: 'busan', name: '부산 바다 (해운대·광안리·오륙도)', lat: 35.135, lon: 129.105, r: 2, fish: 'bs_bream', loc: 'sea',
     story: '오륙도 물살 아래 용궁 문지기라 불리는 금빛 참돔이 산다. 광안대교 불빛이 켜지면 수면 가까이 오른다.' },
-  { id: 'daegu', name: '대구 수성못·신천', lat: 35.845, lon: 128.605, r: 6, fish: 'dg_snakehead', loc: 'lake',
+  { id: 'daegu', name: '대구 수성못·신천', lat: 35.845, lon: 128.605, r: 2, fish: 'dg_snakehead', loc: 'lake',
     story: '한여름 분지의 열기에도 수성못 깊은 곳은 서늘하다. 그 어둠 속에 흑룡이라 불리는 가물치가 산다.' },
 ];
 export const LEGEND_FISH = new Set(LEGENDS.map((l) => l.fish));
