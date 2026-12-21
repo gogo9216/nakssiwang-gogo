@@ -25,6 +25,7 @@ import { Fireworks } from './fireworks.js';
 import { WEATHERS, weatherAt, wxSlot, WX_SLOT_MS } from './weather.js';
 import { TRADE_BAITS, SELL_RATE, TICKS_PER_DAY, tickIndex, tickLabel, msToNextTick, priceOn, sellValue, eventOn, history, changePct, rumor } from './market.js';
 import { METHODS, METHOD_ORDER, COOK_TOOLS, COOK_INGS, cookMethods, notFoodWhy, dishXP, dishValue } from './cooking.js';
+import { SeaChart } from './nav.js';
 import { playCookGame, gradeOf, gradeById, gradePrefix, GRADES } from './cookgame.js';
 import { findPath, nearestWalkable } from './yachtpath.js';
 import { OUTFITS, outfitById, dress, outfitSwatch } from './outfits.js';
@@ -489,6 +490,7 @@ function stopDrive() {
   if (G.state !== 'drive') return;
   const ys = world.yachtSpot;
   drive.v = 0; drive.thr = 0; drive.rud = 0;
+  stopAuto(); closeNavMap();
   ys.tiltX = ys.tiltZ = 0;
   sound.engine(0);
   if (world.yachtWake) world.yachtWake.material.opacity = 0;
@@ -591,9 +593,18 @@ function yachtCanBe(x, z) {
 }
 function updateDrive(dt) {
   const K = walk.keys, ys = world.yachtSpot, c = ys.yachtCenter;
-  drive.thr = clamp(drive.thr + (K.f - K.b) * dt * 0.45, -0.3, 1);
-  if (!K.f && !K.b && Math.abs(drive.thr) < 0.04) drive.thr = 0;
-  const steer = clamp((K.r + K.tr) - (K.l + K.tl), -1, 1);
+  // any touch on the controls takes the helm back from the autopilot
+  if (nav.auto && (K.f || K.b || K.l || K.r || K.tl || K.tr)) stopAuto('🕹️ 수동 조종으로 바꿨어요');
+  let steer;
+  if (nav.auto) {
+    const ap = autopilot(c, ys.yaw);
+    drive.thr += (ap.thr - drive.thr) * Math.min(1, dt * 0.8);
+    steer = ap.steer;
+  } else {
+    drive.thr = clamp(drive.thr + (K.f - K.b) * dt * 0.45, -0.3, 1);
+    if (!K.f && !K.b && Math.abs(drive.thr) < 0.04) drive.thr = 0;
+    steer = clamp((K.r + K.tr) - (K.l + K.tl), -1, 1);
+  }
   drive.rud += (steer - drive.rud) * Math.min(1, dt * 2.5);
   drive.v += clamp(drive.thr * 12 - drive.v, -2.2 * dt, 1.4 * dt);
   const turnK = clamp(Math.abs(drive.v) / 4, 0, 1) * (drive.v < 0 ? -1 : 1);
@@ -604,6 +615,7 @@ function updateDrive(dt) {
   if (yachtCanBe(nx + bx * ahead, nz + bz * ahead) && yachtCanBe(nx, nz)) { c.x = nx; c.z = nz; }
   else if (Math.abs(drive.v) > 0.4) {
     drive.v *= -0.25; drive.thr = 0;
+    if (nav.auto) stopAuto('⚠️ 길이 막혀서 자율 주행을 멈췄어요');
     if (performance.now() - drive.bumpT > 1500) {
       drive.bumpT = performance.now();
       sound.splash(1.4); Haptics.pattern([[80, 60], [40, 0]]); cam.shake = 0.8;
@@ -630,7 +642,119 @@ function updateDrive(dt) {
   $('driveThr').style.width = `${Math.abs(drive.thr) * 100}%`;
   $('driveThr').classList.toggle('rev', drive.thr < 0);
   $('driveThrTxt').textContent = drive.thr < 0 ? `후진 ${Math.round(-drive.thr * 100)}%` : `${Math.round(drive.thr * 100)}%`;
+  nav.mmT -= dt;
+  if (nav.mmT <= 0) { nav.mmT = 0.1; drawMiniMap(); }
 }
+
+// ------------------------------------------------------------ sea chart, minimap, autopilot
+// While driving, a round minimap shows the sea round the yacht; tapping it opens the whole chart,
+// and tapping the chart plans a route round the islands and shallows and sails it on autopilot.
+const nav = { chart: null, chartLoc: null, auto: null, mmT: 0 };
+function seaChart() {
+  if (nav.chart && nav.chartLoc === save.loc) return nav.chart;
+  const b = locationById(save.loc).basin || { cx: 0, cz: -520, rx: 520, rz: 520 };
+  const half = Math.max(b.rx, b.rz) + 40;
+  const ext = { x0: b.cx - half, x1: b.cx + half, z0: b.cz - half, z1: b.cz + half };
+  const lm = [];
+  if (world.lighthouse) lm.push({ x: world.lighthouse.position.x, z: world.lighthouse.position.z, icon: '🗼', size: 13 });
+  lm.push({ x: 0, z: 6, icon: '⚓', size: 12 });
+  nav.chart = new SeaChart(ext, terrainHeight, yachtCanBe, { landmarks: lm });
+  nav.chartLoc = save.loc;
+  return nav.chart;
+}
+/** where the autopilot steers this frame: toward the next waypoint, slowing to stop at the goal */
+function autopilot(c, yaw) {
+  const A = nav.auto;
+  let wp = A.pts[A.i];
+  let d = Math.hypot(wp[0] - c.x, wp[1] - c.z);
+  const last = A.i === A.pts.length - 1;
+  if (!last && d < 28) { A.i++; wp = A.pts[A.i]; d = Math.hypot(wp[0] - c.x, wp[1] - c.z); }
+  const goalD = Math.hypot(A.goal[0] - c.x, A.goal[1] - c.z);
+  if (last && d < 14) { arriveAuto(); return { thr: 0, steer: 0 }; }
+  const want = Math.atan2(wp[0] - c.x, wp[1] - c.z);
+  const err = wrapA(want - yaw);
+  const steer = clamp(-err * 2.2, -1, 1);
+  // ease off to turn tight, and to glide in to the goal
+  let thr = clamp(goalD / 90, 0.22, 1);
+  if (Math.abs(err) > 0.7) thr = Math.min(thr, 0.35);
+  $('autoDist').textContent = Math.round(goalD);
+  return { thr, steer };
+}
+function startAuto(tx, tz) {
+  const ch = seaChart(), c = world.yachtSpot.yachtCenter;
+  const r = ch.route(c.x, c.z, tx, tz);
+  if (!r) { toast('🚫 그곳까지 갈 수 있는 뱃길이 없어요 · 다른 곳을 골라 보세요', 2.4, 'warn'); return false; }
+  for (const k in walk.keys) walk.keys[k] = 0;
+  nav.auto = { pts: r.pts, i: 0, goal: r.goal };
+  $('autoChip').classList.add('on');
+  const dist = Math.round(Math.hypot(r.goal[0] - c.x, r.goal[1] - c.z));
+  toast(`🧭 자율 주행을 시작해요 · ${dist}m${r.pts.length > 1 ? ` · 경유 ${r.pts.length - 1}곳` : ''}`, 2.2, 'good');
+  Haptics.pattern([[30, 120], [60, 0], [30, 120]]);
+  drawMiniMap();
+  return true;
+}
+function stopAuto(msg) {
+  if (!nav.auto) return;
+  nav.auto = null;
+  $('autoChip').classList.remove('on');
+  if (msg) toast(msg, 1.8, 'tip');
+}
+function arriveAuto() {
+  nav.auto = null;
+  $('autoChip').classList.remove('on');
+  drive.thr = 0;
+  sound.coin && sound.coin(); Haptics.pattern([[60, 160], [80, 0], [60, 160]]);
+  toast('🏁 목적지에 도착했어요! · ⚓ 정박하면 여기서 낚시할 수 있어요', 2.6, 'good');
+}
+/** draws the route and the yacht over a chart canvas scaled by k (chart px -> canvas px) */
+function drawNavOverlay(g, ch, k, ox, oy) {
+  const c = world.yachtSpot.yachtCenter, ys = world.yachtSpot;
+  const P = (x, z) => { const [px, py] = ch.toPx(x, z); return [px * k + ox, py * k + oy]; };
+  if (nav.auto) {
+    g.strokeStyle = 'rgba(255,230,120,.95)'; g.lineWidth = Math.max(2, k * 1.4); g.setLineDash([6, 5]);
+    g.beginPath(); g.moveTo(...P(c.x, c.z));
+    for (let i = nav.auto.i; i < nav.auto.pts.length; i++) g.lineTo(...P(...nav.auto.pts[i]));
+    g.stroke(); g.setLineDash([]);
+    const [gx, gy] = P(...nav.auto.goal);
+    g.font = `${Math.round(14 + k * 2)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'bottom';
+    g.fillText('🚩', gx + 4, gy + 3);
+  }
+  // the yacht: an arrow pointing where the bow is
+  const [yx, yy] = P(c.x, c.z);
+  const a = Math.atan2(Math.sin(ys.yaw), Math.cos(ys.yaw)); // bow (x, z) = (sin, cos)
+  g.save(); g.translate(yx, yy); g.rotate(Math.PI - a);
+  const s = Math.max(7, k * 3.2);
+  g.fillStyle = '#fff'; g.strokeStyle = '#d0533f'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(0, -s * 1.3); g.lineTo(s * 0.8, s); g.lineTo(0, s * 0.45); g.lineTo(-s * 0.8, s); g.closePath();
+  g.fill(); g.stroke(); g.restore();
+}
+function drawMiniMap() {
+  if (G.state !== 'drive' || !world.yachtSpot) return;
+  const cv = $('miniMapCv'), g = cv.getContext('2d'), ch = seaChart(), c = world.yachtSpot.yachtCenter;
+  const R = 170; // metres shown either side of the yacht
+  const k = cv.width / (2 * R / ((ch.ext.x1 - ch.ext.x0) / ch.W)); // canvas px per chart px
+  const [px, py] = ch.toPx(c.x, c.z);
+  g.fillStyle = '#0e2e56'; g.fillRect(0, 0, cv.width, cv.height);
+  g.imageSmoothingEnabled = true;
+  const ox = cv.width / 2 - px * k, oy = cv.height / 2 - py * k;
+  g.drawImage(ch.canvas, ox, oy, ch.W * k, ch.H * k);
+  drawNavOverlay(g, ch, k, ox, oy);
+}
+function openNavMap() {
+  const ch = seaChart(), cv = $('navMapCv');
+  const S = 560 * Math.min(2, devicePixelRatio || 1);
+  cv.width = cv.height = S;
+  const g = cv.getContext('2d');
+  const draw = () => {
+    if (!$('navMap').classList.contains('show')) return;
+    g.drawImage(ch.canvas, 0, 0, S, S);
+    drawNavOverlay(g, ch, S / ch.W, 0, 0);
+    nav.mapRaf = setTimeout(draw, 250);
+  };
+  $('navMap').classList.add('show');
+  draw();
+}
+function closeNavMap() { $('navMap').classList.remove('show'); clearTimeout(nav.mapRaf); }
 const _dcT = new THREE.Vector3(), _dcP = new THREE.Vector3();
 /** chase camera behind and above the yacht; dragging orbits it */
 function driveCam(dt, bob) {
@@ -2786,6 +2910,15 @@ $('photoShare').addEventListener('click', () => { if (photo.uri && window.Fishin
 $('btnSeat').addEventListener('click', () => { if (G.state === 'seat') standUp(); else sitDown(); });
 canvas.addEventListener('wheel', (e) => { if (tpView()) { tp.zoom = clamp(tp.zoom * (e.deltaY > 0 ? 1.1 : 0.9), 0.9, 4.5); e.preventDefault(); } }, { passive: false });
 $('btnHelm').addEventListener('click', () => startDrive());
+$('miniMap').addEventListener('click', () => openNavMap());
+$('navClose').addEventListener('click', () => closeNavMap());
+$('navMap').addEventListener('click', (e) => { if (e.target === $('navMap')) closeNavMap(); });
+$('autoStop').addEventListener('click', () => { stopAuto('⏹ 자율 주행을 멈췄어요'); drive.thr = 0; });
+$('navMapCv').addEventListener('pointerdown', (e) => {
+  const cv = $('navMapCv'), r = cv.getBoundingClientRect(), ch = seaChart();
+  const [x, z] = ch.toWorld((e.clientX - r.left) / r.width * ch.W, (e.clientY - r.top) / r.height * ch.H);
+  if (startAuto(x, z)) setTimeout(closeNavMap, 450);
+});
 $('btnLadder').addEventListener('click', () => { const d = ladderHere(); if (d) { clearPath(); startClimb(d, null); } });
 $('btnBed').addEventListener('click', () => { if (G.state === 'bed') getUp(); else lieDown(); });
 for (const b of document.querySelectorAll('#walkPad [data-k]')) {
@@ -4657,6 +4790,7 @@ window.onAndroidBack = () => {
   if (photo.on) { exitPhoto(); return true; }
   if (album.i >= 0) { closeViewer(); return true; }
   if ($('ttModal').classList.contains('show')) { hideTooltipModal(); return true; }
+  if ($('navMap').classList.contains('show')) { closeNavMap(); return true; }
   if (G.panel) { closePanel(); return true; }
   if (G.state === 'showcase') { finishShowcase(); return true; }
   return false;
@@ -5676,7 +5810,8 @@ requestAnimationFrame(frame);
 let pickSpeciesOverride = null;
 window.__debug = {
   toast,
-  tp, drive, startDrive: () => startDrive(), stopDrive: () => stopDrive(),
+  driveSim: (sec) => { const out = []; for (let t = 0; t < sec && G.state === 'drive'; t += 0.05) { updateDrive(0.05); if (Math.round(t * 20) % 40 === 0) { const c = world.yachtSpot.yachtCenter; out.push([c.x | 0, c.z | 0, +drive.v.toFixed(1), nav.auto ? nav.auto.i : -1]); } } return out; },
+  tp, drive, nav, startAuto: (x, z) => startAuto(x, z), seaChart: () => seaChart(), startDrive: () => startDrive(), stopDrive: () => stopDrive(),
   yacht: () => buyYacht(true), goYacht: () => goYacht(), takeShower: () => takeShower(), shower, lieDown: () => lieDown(), getUp: () => getUp(), sleepNow: () => sleepNow(), bed,
   yachtLocal: (x, z) => yachtLocal(x, z), yachtWorld: (x, z) => yachtWorld(x, z), CAMERA_POS,
   setWeather: (id) => { save.wxForce = id || null; refreshWeather(false); }, wx: () => G.wx,

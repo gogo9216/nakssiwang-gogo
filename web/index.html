@@ -645,6 +645,22 @@
   body.ladderUp #btnLadder::before { content: '🪜 2층으로 올라가기'; }
   body.ladderDown #btnLadder::before { content: '🪜 1층으로 내려가기'; }
   body[data-state="drive"] #walkPad { display: grid; }
+  #miniMap { position: fixed; left: max(16px, calc(env(safe-area-inset-left) + 16px)); top: max(64px, calc(env(safe-area-inset-top) + 64px)); width: 130px; height: 130px; border-radius: 50%; overflow: hidden; z-index: 6; display: none; cursor: pointer;
+    border: 2px solid rgba(230,200,120,.75); box-shadow: 0 4px 14px rgba(0,0,0,.45); background: #0e2e56; }
+  body[data-state="drive"] #miniMap { display: block; }
+  #miniMap canvas { width: 100%; height: 100%; display: block; }
+  #miniMap .mmTip { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); font-size: 10px; padding: 1px 7px; border-radius: 8px; background: rgba(0,0,0,.5); color: #fff; white-space: nowrap; pointer-events: none; }
+  #autoChip { position: fixed; left: 50%; top: max(64px, calc(env(safe-area-inset-top) + 64px)); transform: translateX(-50%); z-index: 6; display: none; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 20px; color: #fff; font-size: 14px; border: 1px solid rgba(120,220,255,.6); }
+  body[data-state="drive"] #autoChip.on { display: flex; }
+  #autoChip button { border: 0; border-radius: 14px; padding: 5px 12px; font-size: 13px; font-weight: 700; color: #fff; background: #d0533f; }
+  #navMap { position: fixed; inset: 0; z-index: 32; display: none; background: rgba(0,0,0,.55); align-items: center; justify-content: center; }
+  #navMap.show { display: flex; }
+  #navMap .nmBox { padding: 10px 12px 12px; border-radius: 18px; display: flex; flex-direction: column; gap: 8px; max-width: 96vw; }
+  #navMap .nmHead { display: flex; align-items: center; gap: 10px; color: #fff; }
+  #navMap .nmHead small { opacity: .75; font-size: 12px; flex: 1; }
+  #navMap .nmHead .close { width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(255,255,255,.15); color: #fff; font-size: 16px; }
+  #navMap .nmWrap { position: relative; }
+  #navMapCv { display: block; height: min(76vh, 560px); width: auto; aspect-ratio: 1 / 1; border-radius: 12px; touch-action: none; cursor: crosshair; }
   #driveHud { position: fixed; right: max(16px, calc(env(safe-area-inset-right) + 16px)); bottom: calc(max(22px, env(safe-area-inset-bottom)) + 118px); z-index: 6; display: none; align-items: center; gap: 14px; padding: 8px 16px; border-radius: 16px; color: #fff; border: 1px solid rgba(230,200,120,.5); }
   body[data-state="drive"] #driveHud { display: flex; }
   #driveHud .dSpd { text-align: center; line-height: 1; }
@@ -991,6 +1007,9 @@
 <button id="btnSeat" class="glass"></button>
 <button id="btnHelm" class="glass">🛥️ 운전하기</button>
 <button id="btnLadder" class="glass"></button>
+<div id="miniMap" title="항해 지도"><canvas id="miniMapCv" width="260" height="260"></canvas><span class="mmTip">🗺️ 지도</span></div>
+<div id="autoChip" class="glass"><span>🧭 자율 주행 중 · 남은 거리 <b id="autoDist">0</b>m</span><button id="autoStop">■ 멈추기</button></div>
+<div id="navMap"><div class="nmBox glass"><div class="nmHead"><b>🗺️ 항해 지도</b><small>가고 싶은 바다를 누르면 자율 주행으로 가요 · 섬과 얕은 곳은 알아서 피해요</small><button class="close" id="navClose">✕</button></div><div class="nmWrap"><canvas id="navMapCv"></canvas></div></div></div>
 <div id="driveHud" class="glass"><div class="dSpd"><b id="driveSpeed">0</b><small>노트</small></div><div class="dThr"><div class="dBar"><div id="driveThr"></div></div><small>스로틀 <span id="driveThrTxt">0%</span></small></div></div>
 <div id="steamFx"></div>
 <div id="sleepFx"><div class="zzz"><span>Z</span><span>z</span><span>z</span></div><div class="sleepTxt">파도 소리를 들으며 꿈나라로…</div></div>
