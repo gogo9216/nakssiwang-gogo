@@ -830,8 +830,16 @@ export class World {
         varying vec3 vWorld; varying vec4 vMirror;
         ${waveGLSL}
         float hash(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
-        float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+        // foam noise: quintic value noise, each octave turned to an odd angle and offset so the
+        // lattice of one never lines up with the next (single octaves on the x/z grid read as squares)
+        float qnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*f*(f*(f*6.0-15.0)+10.0);
           return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+        float fbm3(vec2 p){
+          float n = qnoise(mat2(0.83, 0.56, -0.56, 0.83) * p) * 0.55;
+          n += qnoise(mat2(-0.37, 0.93, -0.93, -0.37) * p * 2.13 + 17.3) * 0.3;
+          n += qnoise(mat2(0.21, -0.98, 0.98, 0.21) * p * 4.41 + 41.7) * 0.15;
+          return n;
+        }
         // raindrop rings: one drop per cell at a random spot and time, two cell layers
         vec2 rainG(vec2 p) {
           vec2 acc = vec2(0.0);
@@ -894,9 +902,20 @@ export class World {
           float sd = max(dot(R, uSunDir), 0.0);
           col += uSunColor * pow(sd, 400.0) * 6.0 * uSpec;
 
-          // shoreline foam
-          float fn = vnoise(p * 2.5 + uTime * 0.3);
-          float foamBand = smoothstep(0.45, 0.0, depth) * smoothstep(0.35, 0.75, fn + 0.25 * sin(depth * 25.0 - uTime * 2.2));
+          // shoreline foam: a broken white edge where the water meets the sand, and lines of foam
+          // that wash in toward the beach and fade, all torn up by warped noise so nothing is square
+          float foamBand = 0.0;
+          if (depth < 0.8) {
+            vec2 w = p * 0.42 + vec2(fbm3(p * 0.21 + uTime * 0.02), fbm3(p * 0.21 + 9.7 - uTime * 0.015)) * 2.6;
+            float fn = fbm3(w * 2.2 + uTime * vec2(0.05, -0.035));
+            float lace = fbm3(w * 6.5 - uTime * vec2(0.09, 0.06));
+            float dz = depth + (fbm3(w * 0.7) - 0.5) * 0.22;           // ragged water line
+            float surf = clamp((uCalm - 0.4) / 1.3, 0.1, 1.0);            // the sea breaks white, a still lake barely
+            float edge = smoothstep(0.04 + 0.12 * surf, 0.01, dz) * smoothstep(0.28, 0.62, fn);
+            float wash = sin(dz * 16.0 + uTime * 1.5 + fn * 4.0);        // lines rolling toward the shore
+            float lines = smoothstep(0.55, 0.92, wash) * smoothstep(0.7, 0.1, dz) * smoothstep(0.32, 0.7, fn);
+            foamBand = clamp(edge + lines * 0.8 * surf * surf, 0.0, 1.0) * smoothstep(0.25, 0.6, lace + 0.2 * edge) * (0.4 + 0.6 * surf);
+          }
           col = mix(col, vec3(0.92, 0.95, 0.96) * (0.25 + 0.75 * uDay), foamBand * 0.75);
 
           float a = clamp(0.5 + (1.0 - shallow) * 0.38 + fres * 0.6 + foamBand, 0.0, 0.98);
