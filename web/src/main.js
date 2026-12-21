@@ -2301,7 +2301,7 @@ function updateAvatar(dt, rodDir, rodVisible) {
     document.body.classList.toggle('facing', S.kind === 'sit' && Math.abs(G.camRel) < 1.2);
     const anchor = V3().set(ax, S.y + bob.y, az);
     if (S.kind === 'lie') avatar.update(dt, { lying: true, anchor, yaw: seatYaw(S), raise: S.raise, freeHead: true, camRel: null });
-    else avatar.update(dt, { sitting: true, anchor, yaw: seatYaw(S), recline: S.recline, freeHead: true, camRel: G.camRel });
+    else avatar.update(dt, { sitting: true, anchor, floorY: anchor.y - (S.y - (S.lvl ? FLY_Y : YACHT_DECK)), yaw: seatYaw(S), recline: S.recline, freeHead: true, camRel: G.camRel });
     const e = avatar.eyeWorld;
     CAMERA_POS.set(e.x, e.y - bob.y, e.z);
     SPOT.pos.copy(CAMERA_POS);

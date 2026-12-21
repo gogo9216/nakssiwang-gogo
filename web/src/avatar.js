@@ -178,6 +178,11 @@ function hatGeometry(rx, rz, h) {
   return g;
 }
 
+/** height of the hip joints above the seat surface when sitting (buttocks and thighs under them) */
+const SEAT_CLEAR = 0.1;
+/** ankle joint above the sole */
+const ANKLE_H = 0.08;
+
 export class Avatar {
   constructor(scene) {
     this.root = new THREE.Group();
@@ -481,8 +486,9 @@ export class Avatar {
     this.pelvis.rotation.set(-0.12, 0, 0);
     // thighs level on the seat, knees bent over its front edge, feet flat, knees a little apart
     for (const L of this.legs) {
-      L.thigh.rotation.set(1.5, L.s * 0.1, -L.s * 0.12);
-      L.shin.rotation.x = -1.4;
+      // (the pelvis leans back 0.12, so 1.6 keeps the thighs level instead of sloping into the cushion)
+      L.thigh.rotation.set(1.6, L.s * 0.1, -L.s * 0.12);
+      L.shin.rotation.x = -1.5;
       L.ankle.rotation.set(-0.08, 0, L.s * 0.1);
     }
     const rec = o.recline ?? 0.2;
@@ -495,8 +501,28 @@ export class Avatar {
     this.root.position.set(0, 0, 0);
     this.root.updateMatrixWorld(true);
     this.pelvis.getWorldPosition(_v);
-    this.root.position.set(o.anchor.x - _v.x, o.anchor.y - _v.y, o.anchor.z - _v.z);
+    // o.anchor is the top of the cushion: the hip joints sit about 10 cm above what the body rests on
+    this.root.position.set(o.anchor.x - _v.x, o.anchor.y - _v.y + SEAT_CLEAR, o.anchor.z - _v.z);
     this.root.updateMatrixWorld(true);
+    // knees over the seat's front edge, feet on the floor: a low sofa lifts the knees, a high stool lets
+    // the feet hang (fitted once per seat height, o.floorY is the floor under the seat)
+    if (o.floorY != null) {
+      const key = Math.round((o.anchor.y - o.floorY) * 100);
+      if (this._sitKey !== key) {
+        this._sitKey = key;
+        let best = 1.6;
+        for (let t = 1.6; t <= 2.2; t += 0.04) {
+          for (const L of this.legs) { L.thigh.rotation.x = t; L.shin.rotation.x = -(t - 0.1); }
+          this.root.updateMatrixWorld(true);
+          const ankle = this.legs[0].ankle.getWorldPosition(_f).y;
+          best = t;
+          if (ankle - o.floorY >= ANKLE_H) break; // the foot clears the floor
+        }
+        this._sitT = best;
+      }
+      for (const L of this.legs) { L.thigh.rotation.x = this._sitT; L.shin.rotation.x = -(this._sitT - 0.1); }
+      this.root.updateMatrixWorld(true);
+    }
     // hands laid on the thighs, elbows relaxed out and back
     for (const A of this.arms) {
       const L = this.legs.find((l) => l.s === A.s);

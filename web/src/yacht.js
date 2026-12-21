@@ -38,8 +38,8 @@ export const SEATS = [
   ...DINE_Z.map((z) => ({ kind: 'sit', name: '식탁 의자', x: -0.27, z, y: DECK + 0.6, dir: [-1, 0], r: 0.85, recline: 0.08 })),
   ...[-1, 1].map((s) => ({ kind: 'lie', name: '선베드', x: s * 0.62, z: -5.65, y: DECK + 0.5, dir: [0, -1], r: 1.5, raise: 0.36 })),
   // up on the flybridge (lvl 1): the lounge sofa and the captain's seat behind the wheel
-  ...[0.1, 1.1].map((z) => ({ kind: 'sit', name: '플라이브리지 소파', x: -1.35, z, y: RT + 0.39, dir: [1, 0], r: 1.2, recline: 0.22, lvl: 1 })),
-  { kind: 'sit', name: '선장석', x: 0, z: -0.75, y: RT + 0.62, dir: [0, -1], r: 0.8, recline: 0.05, lvl: 1 },
+  ...[0.1, 1.1].map((z) => ({ kind: 'sit', name: '플라이브리지 소파', x: -1.35, z, y: RT + 0.48, dir: [1, 0], r: 1.2, recline: 0.22, lvl: 1 })),
+  { kind: 'sit', name: '선장석', x: 0, z: -0.75, y: RT + 0.69, dir: [0, -1], r: 0.8, recline: 0.05, lvl: 1 },
 ];
 
 /** deck height at local z: flat aft, sweeping up toward the bow (sheer) */
