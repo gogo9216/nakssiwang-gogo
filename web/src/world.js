@@ -362,6 +362,14 @@ export class World {
 
   dispose() {
     this.realScene.remove(this.root);
+    // rain and snow live in the shared scene (outside root): take them away too, or the old place's
+    // rain hung frozen in the air of the next one
+    for (const fx of [this.rainFx, this.snowFx]) {
+      if (!fx) continue;
+      this.realScene.remove(fx);
+      fx.geometry.dispose(); fx.material.dispose();
+    }
+    this.rainFx = this.snowFx = null;
     this.realScene.environment = null;
     this.realScene.background = null;
     if (this.cubeRT) this.cubeRT.dispose();
