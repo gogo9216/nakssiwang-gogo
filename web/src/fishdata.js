@@ -1002,27 +1002,27 @@ export const SPECIES = [
 export const RODS = [
   { id: 0, tier: 0, lv: 1, len: 2.4, name: '대나무 낚싯대', power: 1.0, reel: 2.4, tolerance: 0.55, price: 0, color: '#c8a45a', desc: '가볍고 손맛이 좋은 입문용.' },
   { id: 1, tier: 1, lv: 1, len: 2.5, name: '카본 낚싯대', power: 1.6, reel: 3.0, tolerance: 0.7, price: 400, color: '#2b2f36', desc: '잉어·송어도 상대할 수 있는 튼튼한 낚싯대.' },
-  { id: 2, tier: 2, lv: 5, len: 2.3, metal: 0.5, name: '프로 루어대', power: 2.4, reel: 3.6, tolerance: 0.85, price: 2000, color: '#1f4fa0', desc: '대물 전용. 강한 드랙과 빠른 릴.' },
-  { id: 3, tier: 3, lv: 15, len: 2.7, metal: 0.8, glow: '#a06a00', name: '전설의 낚싯대', power: 3.6, reel: 4.2, tolerance: 1.0, price: 10000, color: '#d4a017', desc: '철갑상어도 끌어낼 수 있는 꿈의 장비.' },
+  { id: 2, tier: 2, lv: 6, len: 2.3, metal: 0.5, name: '프로 루어대', power: 2.4, reel: 3.6, tolerance: 0.85, price: 2000, color: '#1f4fa0', desc: '대물 전용. 강한 드랙과 빠른 릴.' },
+  { id: 3, tier: 3, lv: 17, len: 2.7, metal: 0.8, glow: '#a06a00', name: '전설의 낚싯대', power: 3.6, reel: 4.2, tolerance: 1.0, price: 10000, color: '#d4a017', desc: '철갑상어도 끌어낼 수 있는 꿈의 장비.' },
 ];
 
 // more rods (ids continue after the first four; tier says which species' gear requirement a rod meets)
 RODS.push(
   { id: 4, tier: 0, lv: 3, len: 2.6, name: '유리섬유 낚싯대', power: 1.25, reel: 2.5, tolerance: 0.85, price: 900, color: '#e8e2c8',
     desc: '잘 휘어서 웬만해선 부러지지 않는 질긴 낚싯대. 초보의 실수를 받아 준다.' },
-  { id: 5, tier: 1, lv: 6, len: 2.8, name: '계류 플라이 낚싯대', power: 1.4, reel: 3.5, tolerance: 0.68, price: 3000, color: '#5a7a4a',
+  { id: 5, tier: 1, lv: 7, len: 2.8, name: '계류 플라이 낚싯대', power: 1.4, reel: 3.5, tolerance: 0.68, price: 3000, color: '#5a7a4a',
     desc: '가늘고 긴 계곡용 낚싯대. 릴이 빠르고 손맛이 예민하다.' },
-  { id: 6, tier: 2, lv: 10, len: 3.0, name: '원투 서프 낚싯대', power: 2.1, reel: 3.2, tolerance: 0.85, price: 5500, color: '#d8452a',
+  { id: 6, tier: 2, lv: 12, len: 3.0, name: '원투 서프 낚싯대', power: 2.1, reel: 3.2, tolerance: 0.85, price: 5500, color: '#d8452a',
     desc: '멀리 던지는 바다용 장대. 굵은 줄로 힘껏 끌어낸다.' },
-  { id: 7, tier: 2, lv: 18, len: 1.9, metal: 0.4, name: '심해 지깅 낚싯대', power: 2.9, reel: 3.4, tolerance: 0.92, price: 15000, color: '#1a3a7a',
+  { id: 7, tier: 2, lv: 20, len: 1.9, metal: 0.4, name: '심해 지깅 낚싯대', power: 2.9, reel: 3.4, tolerance: 0.92, price: 15000, color: '#1a3a7a',
     desc: '짧고 굵은 배낚시용. 깊은 곳의 대물을 들어 올린다.' },
-  { id: 8, tier: 3, lv: 24, len: 2.6, metal: 0.6, glow: '#3a7ab0', name: '빙결의 낚싯대', power: 3.0, reel: 3.8, tolerance: 0.95, price: 22000, color: '#bfe8ff',
+  { id: 8, tier: 3, lv: 25, len: 2.6, metal: 0.6, glow: '#3a7ab0', name: '빙결의 낚싯대', power: 3.0, reel: 3.8, tolerance: 0.95, price: 22000, color: '#bfe8ff',
     desc: '빙하 속에서 발견된 얼음빛 낚싯대. 손잡이가 늘 차갑다.' },
-  { id: 9, tier: 3, lv: 32, len: 2.7, metal: 0.7, glow: '#5a40c0', name: '뇌신의 낚싯대', power: 3.8, reel: 4.4, tolerance: 1.0, price: 45000, color: '#6a4ad8',
+  { id: 9, tier: 3, lv: 31, len: 2.7, metal: 0.7, glow: '#5a40c0', name: '뇌신의 낚싯대', power: 3.8, reel: 4.4, tolerance: 1.0, price: 45000, color: '#6a4ad8',
     desc: '번개를 맞고도 멀쩡했다는 보랏빛 낚싯대. 줄 끝이 찌릿하다.' },
-  { id: 10, tier: 3, lv: 40, len: 2.8, metal: 0.5, glow: '#c03a00', name: '불사조 낚싯대', power: 4.2, reel: 4.8, tolerance: 1.1, price: 90000, color: '#ff6a2a',
+  { id: 10, tier: 3, lv: 36, len: 2.8, metal: 0.5, glow: '#c03a00', name: '불사조 낚싯대', power: 4.2, reel: 4.8, tolerance: 1.1, price: 90000, color: '#ff6a2a',
     desc: '불꽃 깃털로 감싼 낚싯대. 줄이 끊어져도 다시 이어진다는 전설이 있다.' },
-  { id: 11, tier: 3, lv: 50, len: 3.0, metal: 1, glow: '#b08000', name: '황금 왕의 낚싯대', power: 5.0, reel: 5.2, tolerance: 1.2, price: 200000, color: '#ffd24a',
+  { id: 11, tier: 3, lv: 42, len: 3.0, metal: 1, glow: '#b08000', name: '황금 왕의 낚싯대', power: 5.0, reel: 5.2, tolerance: 1.2, price: 200000, color: '#ffd24a',
     desc: '전설의 낚시왕이 쓰던 순금 낚싯대. 모든 물고기가 고개를 숙인다.' },
 );
 /** gear check: does the equipped rod meet a species' required rod (by tier) */

@@ -32,7 +32,7 @@ export const OUTFITS = [
   { id: 'marine', name: '요트 마린룩', icon: '⚓', price: 40000,
     desc: '네이비 셔츠에 하얀 바지, 하얀 모자 · 요트 주인의 품격',
     shirt: { style: 'solid', c: '#1d2c52' }, pants: '#ecebe4', vest: null, hat: '#f4f3ee', sw: ['#1d2c52', '#ecebe4', '#f4f3ee'] },
-  { id: 'king', name: '낚시왕의 예복', icon: '👑', price: 120000, lv: 10,
+  { id: 'king', name: '낚시왕의 예복', icon: '👑', price: 120000, lv: 12,
     desc: '버건디 셔츠에 금빛 조끼와 모자 · 낚시왕만 입을 수 있는 옷',
     shirt: { style: 'solid', c: '#6e1a2a' }, pants: '#1e1e24', vest: '#c79a3a', hat: '#d4a843', sw: ['#6e1a2a', '#c79a3a', '#1e1e24'] },
 ];
