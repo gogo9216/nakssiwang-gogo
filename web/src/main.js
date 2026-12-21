@@ -1723,6 +1723,12 @@ function showCard() {
         };
       $('cdSell').onclick = () => { sellDish(dish); finishShowcase(); };
       $('cdKeep').onclick = () => { toast(`🍽️ ${dishName(dish)}을(를) 보관했어요 · 🍳 버튼에서 먹거나 팔 수 있어요`, 2.2, 'good'); finishShowcase(); };
+    }, (m) => {
+      // ruined: the fish is gone, nothing to eat or sell
+      if (logged) { logged.fate = 'ruined'; logged.dish = m; }
+      persist();
+      row.innerHTML = `<button id="cdRuined" class="d4btn">💥 요리 실패 · 확인</button>`;
+      $('cdRuined').onclick = () => finishShowcase();
     }));
   };
   $('card').classList.add('show');
@@ -2868,6 +2874,7 @@ function renderBucket() {
     const time = new Date(e.t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
     const fate = e.fate === 'sold' ? `<em class="bkFate sold">💰 판매 +${(e.value || 0).toLocaleString()}</em>`
       : e.fate === 'tank' ? `<em class="bkFate tank">🐠 어항${e.tank ? ' ' + e.tank : ''}</em>`
+      : e.fate === 'ruined' ? '<em class="bkFate">💥 요리 실패</em>'
       : e.fate === 'cooked' ? `<em class="bkFate cooked">${METHODS[e.dish] ? METHODS[e.dish].icon + ' ' + METHODS[e.dish].name : '🍳 요리'}</em>` : '<em class="bkFate">🪣 보관</em>';
     const el = document.createElement('button');
     el.className = 'baitItem invFish bkRow' + (sp.special ? ' special' : '');
@@ -3825,12 +3832,15 @@ const RED_FLESH = ['salmon', 'tuna', 'trout', 'masu', 'char', 'char_dolly', 'lak
 function cookFish(rec, sp, m, score = 0.6) {
   save.cookIng[METHODS[m].ing]--;
   const q = gradeOf(score);
+  save.cookGrades = save.cookGrades || {};
+  save.cookGrades[q.id] = (save.cookGrades[q.id] || 0) + 1;
+  // a failed dish is ruined: burnt to charcoal, bland, or hacked apart; it can't be eaten or sold
+  // (the fish and the ingredient are used up)
+  if (q.id === 'D') { save.ruinedN = (save.ruinedN || 0) + 1; return null; }
   const d = { id: sp.id, len: rec.len, m, t: Date.now(), anc: !!rec.ancient, q: q.id,
     xp: Math.round(dishXP(catchXP(sp, rec, false), m) * q.xp), v: Math.round(dishValue(appraise(rec, sp).value, m) * q.val) };
   save.dishes.push(d);
   save.cookedN = (save.cookedN || 0) + 1;
-  save.cookGrades = save.cookGrades || {};
-  save.cookGrades[q.id] = (save.cookGrades[q.id] || 0) + 1;
   return d;
 }
 // eating a dish: the plate pops in with rays, steam and sparkles, the XP counts up and flies to the level chip
@@ -3938,7 +3948,7 @@ function dishRow(d, opts = {}) {
   return el;
 }
 /** buttons to cook one fish: one per method it allows */
-function cookButtons(sp, rec, onCooked) {
+function cookButtons(sp, rec, onCooked, onRuined) {
   const box = document.createElement('div'); box.className = 'cookBtns';
   const ms = cookMethods(sp);
   if (!ms.length) { box.innerHTML = `<em class="noFood">🚫 식용불가 · ${notFoodWhy(sp)}</em>`; return box; }
@@ -3957,7 +3967,13 @@ function cookButtons(sp, rec, onCooked) {
         .then((score) => {
           cookButtons.busy = false;
           if (score == null || cookBlock(m)) return; // cancelled (or the ingredient ran out meanwhile)
-          onCooked(cookFish(rec, sp, m, score));
+          const dish = cookFish(rec, sp, m, score);
+          if (dish) onCooked(dish);
+          else {
+            sound.fail && sound.fail();
+            toast(`💥 ${{ grill: '까맣게 타 버렸어요', stew: '맛이 없어서 버렸어요', raw: '회가 엉망이 됐어요' }[m]}…\n먹을 수도 팔 수도 없어요`, 2.4, 'tip');
+            onRuined && onRuined(m);
+          }
         });
     };
     box.appendChild(b);
@@ -4002,11 +4018,16 @@ function renderCook() {
       setTimeout(warmAquarium, 1500);
       persist(); renderCook(); updateInvBtn();
       toast(`${METHODS[dish.m].icon} ${dishName(dish)} 완성! · ${gradeById(dish.q).stars} ${gradeById(dish.q).name}`, 2, 'good');
+    }, () => {
+      const k = save.tanks[ti].indexOf(rec);
+      if (k >= 0) save.tanks[ti].splice(k, 1);
+      setTimeout(warmAquarium, 1500);
+      persist(); renderCook(); updateInvBtn();
     }));
     d.appendChild(el);
   }
   const tip = document.createElement('div'); tip.className = 'labTip';
-  tip.innerHTML = `💡 요리를 먹으면 물고기를 낚을 때보다 <b>경험치를 4~6배</b> 얻어요 (🔥구이 ×4 · 🍲탕 ×5 · 🔪회 ×6). 팔면 생선보다 비싸게 팔려요.<br>👨‍🍳 요리는 직접 해요! 솜씨에 따라 <b>🌟명품 ×1.6</b> · ⭐⭐⭐ ×1.3 · ⭐⭐ ×1 · ⭐ ×0.8 · 💥실패 ×0.5 로 경험치와 판매가가 달라져요. 물고기 카드에 어떤 요리가 되는지 표시돼요.`;
+  tip.innerHTML = `💡 요리를 먹으면 물고기를 낚을 때보다 <b>경험치를 4~6배</b> 얻어요 (🔥구이 ×4 · 🍲탕 ×5 · 🔪회 ×6). 팔면 생선보다 비싸게 팔려요.<br>👨‍🍳 요리는 직접 해요! 솜씨에 따라 <b>🌟명품 ×1.6</b> · ⭐⭐⭐ ×1.3 · ⭐⭐ ×1 · ⭐ ×0.8 · 로 경험치와 판매가가 달라져요. <b>💥 실패하면 요리를 망쳐서</b> 먹을 수도 팔 수도 없어요 (물고기와 재료는 사라져요). 물고기 카드에 어떤 요리가 되는지 표시돼요.`;
   d.appendChild(tip);
   const dev = document.createElement('div'); dev.className = 'labDev';
   dev.innerHTML = '<button class="devBtn" id="cookDev">🛠 개발용: 요리 도구·재료 받기</button>';

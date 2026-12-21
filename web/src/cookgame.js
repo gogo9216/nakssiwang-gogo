@@ -9,7 +9,7 @@ export const GRADES = [
   { id: 'A', min: 0.72, name: '훌륭해요', stars: '⭐⭐⭐', xp: 1.3, val: 1.25, color: '#9ff07a' },
   { id: 'B', min: 0.5, name: '좋아요', stars: '⭐⭐', xp: 1, val: 1, color: '#7fd6ff' },
   { id: 'C', min: 0.28, name: '그럭저럭', stars: '⭐', xp: 0.8, val: 0.85, color: '#d6d6d6' },
-  { id: 'D', min: -1, name: '실패', stars: '💥', xp: 0.5, val: 0.5, color: '#ff7a6a' },
+  { id: 'D', min: -1, name: '실패', stars: '💥', xp: 0, val: 0, color: '#ff7a6a' }, // ruined: no dish
 ];
 export const gradeOf = (score) => GRADES.find((g) => score >= g.min);
 export const gradeById = (id) => GRADES.find((g) => g.id === id) || GRADES[2];
@@ -113,7 +113,7 @@ export function playCookGame(opts) {
   root.style.setProperty('--mc', opts.color || '#ff9b4a');
   root.innerHTML = `<div class="cgHead">${info.title}<small>${opts.fishName}</small></div><div class="cgMeter"></div><div class="cgStage"></div>
     <button class="cgBtn" style="visibility:hidden">${info.btn}</button>
-    <div class="cgIntro"><div class="big">${info.title.split(' ')[0]}</div><p>${info.how}</p><p style="font-size:12px;opacity:.75">잘할수록 요리의 경험치와 판매가가 올라가요 (최대 ×1.6)</p>
+    <div class="cgIntro"><div class="big">${info.title.split(' ')[0]}</div><p>${info.how}</p><p style="font-size:12px;opacity:.75">잘할수록 요리의 경험치와 판매가가 올라가요 (최대 ×1.6) · 실패하면 요리를 망쳐요!</p>
       <button class="cgBtn go">시작!</button></div>
     <button class="cgCancel">취소</button>`;
   root.classList.add('show');
@@ -139,8 +139,9 @@ export function playCookGame(opts) {
       const res = document.createElement('div'); res.className = 'cgRes';
       res.innerHTML = `<div class="st">${g.stars}</div><div class="gr" style="color:${g.color}">${g.name}</div>
         <div class="sc">솜씨 ${Math.round(score * 100)}점</div>
-        <div class="mul">경험치 <b style="color:${g.color}">×${g.xp}</b> · 판매가 <b style="color:${g.color}">×${g.val}</b></div>
-        <button class="cgBtn ok">🍽️ 완성!</button>`;
+        ${g.id === 'D' ? `<div class="mul" style="color:${g.color}">요리를 망쳤어요… 먹을 수도 팔 수도 없어요</div>
+        <button class="cgBtn ok">😢 확인</button>` : `<div class="mul">경험치 <b style="color:${g.color}">×${g.xp}</b> · 판매가 <b style="color:${g.color}">×${g.val}</b></div>
+        <button class="cgBtn ok">🍽️ 완성!</button>`}`;
       root.appendChild(res);
       res.querySelector('.ok').onclick = () => { root.classList.remove('show'); root.innerHTML = ''; resolve(score); };
     };
