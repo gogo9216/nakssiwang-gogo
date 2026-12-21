@@ -528,7 +528,8 @@ function stopDrive() {
 // ----------------------------------------------------------- the flybridge ladder (v9.4)
 // The angler climbs the ladder hand over hand: feet on the rungs, hands on the two rails, facing the
 // ladder; at the top they step through the gap in the rail onto the flybridge (and the other way down).
-const climb = { dir: 'up', u: 0, T: 3.2, face: 0, phase: 0, legs: 0, then: null, foot: [0, 0, 0], from: null };
+const climb = { dir: 'up', u: 0, T: 4.2, face: 0, phase: 0, legs: 0, amt: 0, cph: 0, then: null, foot: [0, 0, 0], from: null };
+const RUNG = 0.4; // the ladder's rung spacing: the body rises one rung per step
 const rungZ = (h) => LADDER.b[1] + (LADDER.t[1] - LADDER.b[1]) * (h - LADDER.b[0]) / (LADDER.t[0] - LADDER.b[0]);
 const CLIMB_A = 0.12, CLIMB_B = 0.84; // the parts of the climb spent stepping onto / off the ladder
 /** where the feet are at u (0 = at the foot of the ladder on deck, 1 = on the flybridge landing): [x, y, z, onRungs] */
@@ -547,7 +548,7 @@ function startClimb(dir, then) {
   foldLook();
   for (const k in walk.keys) walk.keys[k] = 0;
   walk.speed = 0;
-  climb.dir = dir; climb.u = dir === 'up' ? 0 : 1; climb.then = then; climb.phase = 0; climb.legs = 0;
+  climb.dir = dir; climb.u = dir === 'up' ? 0 : 1; climb.then = then; climb.phase = 0; climb.legs = 0; climb.amt = 0;
   climb.from = yachtLocal(CAMERA_POS.x, CAMERA_POS.z);
   // facing the ladder (toward the bow) both ways: down it the angler backs down the rungs
   const [ax, az] = yachtWorld(LADDER.x, 0), [bx, bz] = yachtWorld(LADDER.x, -1);
@@ -565,9 +566,18 @@ function updateClimb(dt) {
   const [x, y, z, onR] = climbFeet(climb.u);
   // the legs step up the rungs (and in place while stepping on and off)
   climb.legs += ((onR ? 0.7 : 0.45) - climb.legs) * Math.min(1, dt * 6);
-  const before = climb.phase;
-  climb.phase += dt * (onR ? 5.2 : 4);
-  if (Math.floor(before / Math.PI) !== Math.floor(climb.phase / Math.PI)) sound.step(onR ? 'stone' : 'wood');
+  // on the rungs the limbs follow the height, one rung per step (so climbing down plays it backwards);
+  // stepping on and off the ladder is an ordinary step in place
+  climb.amt += ((onR ? 1 : 0) - climb.amt) * Math.min(1, dt * 7);
+  if (onR) {
+    const before = climb.cph;
+    climb.cph = (y - YACHT_DECK) / RUNG * Math.PI;
+    if (Math.floor(before / Math.PI) !== Math.floor(climb.cph / Math.PI)) sound.step('stone');
+  } else {
+    const before = climb.phase;
+    climb.phase += dt * 4;
+    if (Math.floor(before / Math.PI) !== Math.floor(climb.phase / Math.PI)) sound.step('wood');
+  }
   climb.foot = [x, y, z];
   const [wx, wz] = yachtWorld(x, z);
   CAMERA_POS.set(wx, y + EYE, wz);
@@ -594,9 +604,19 @@ function climbGrips() {
   const [, y, , ] = climb.foot;
   const onR = climb.u > CLIMB_A * 0.5 && climb.u < CLIMB_B + (1 - CLIMB_B) * 0.4;
   if (!onR) return [null, null];
-  const sw = Math.sin(climb.phase), top = LADDER.t[0] - 0.02;
-  const hR = Math.min(top, y + 1.42 + 0.14 * sw), hL = Math.min(top, y + 1.42 - 0.14 * sw);
-  return [helmPoint([LADDER.x + 0.25, hR, rungZ(hR)]), helmPoint([LADDER.x - 0.25, hL, rungZ(hL)])];
+  // hand over hand: a hand holds the rail while the body rises past it (so it slides down from
+  // above the head to the chest), then lets go and reaches up again, coming off the rail on the way;
+  // the hands take turns, each reaching while the leg on the other side steps up
+  const top = LADDER.t[0] - 0.02, HOLD = 0.55;
+  const hand = (p, s) => {
+    const f = ((p / (2 * Math.PI)) % 1 + 1) % 1;
+    let off, lift = 0;
+    if (f < HOLD) off = 0.24 - 0.44 * (f / HOLD);
+    else { const k = (f - HOLD) / (1 - HOLD); off = -0.2 + 0.44 * k * k * (3 - 2 * k); lift = Math.sin(k * Math.PI); }
+    const h = Math.min(top, y + 1.32 + off);
+    return helmPoint([LADDER.x + s * (0.25 - 0.06 * lift), h, rungZ(h) + 0.1 * lift]);
+  };
+  return [hand(climb.cph + Math.PI * 0.15, 1), hand(climb.cph + Math.PI * 1.15, -1)];
 }
 /** deep, open water only: not the shore, the breakwater, or the rowboat */
 function yachtCanBe(x, z) {
@@ -2499,7 +2519,7 @@ function updateAvatar(dt, rodDir, rodVisible) {
   if (G.state === 'climb' && world.yachtSpot) {
     const [g1, g2] = climbGrips();
     avatar.update(dt, { eye: tp.blend > 0 ? tp.head : camera.position, yaw: climb.face, headYaw: 0, headPitch: climb.dir === 'up' ? 0.25 : -0.35,
-      lean: 0, eyeH: EYE, seated: false, walkPhase: climb.phase, walking: climb.legs, smoothTurn: false, freeHead: false, camRel: null,
+      lean: 0, eyeH: EYE, seated: false, walkPhase: climb.phase, walking: climb.legs * (1 - climb.amt), climbAmt: climb.amt, climbPhase: climb.cph, smoothTurn: false, freeHead: false, camRel: null,
       roll: bob.roll * 0.6, pitch: bob.pitch * 0.6, grip: g1, grip2: g2 });
     avatar.root.visible = true;
     world.followShadow(CAMERA_POS.x, CAMERA_POS.z);
@@ -5942,7 +5962,7 @@ let pickSpeciesOverride = null;
 window.__debug = {
   toast,
   driveSim: (sec) => { const out = []; for (let t = 0; t < sec && G.state === 'drive'; t += 0.05) { updateDrive(0.05); if (Math.round(t * 20) % 40 === 0) { const c = world.yachtSpot.yachtCenter; out.push([c.x | 0, c.z | 0, +drive.v.toFixed(1), nav.auto ? nav.auto.i : -1]); } } return out; },
-  tp, drive, nav, startAuto: (x, z) => startAuto(x, z), seaChart: () => seaChart(), startDrive: () => startDrive(), stopDrive: () => stopDrive(),
+  tp, drive, nav, updateClimb: (dt) => updateClimb(dt), startAuto: (x, z) => startAuto(x, z), seaChart: () => seaChart(), startDrive: () => startDrive(), stopDrive: () => stopDrive(),
   yacht: () => buyYacht(true), goYacht: () => goYacht(), takeShower: () => takeShower(), shower, lieDown: () => lieDown(), getUp: () => getUp(), sleepNow: () => sleepNow(), bed,
   yachtLocal: (x, z) => yachtLocal(x, z), yachtWorld: (x, z) => yachtWorld(x, z), CAMERA_POS,
   setWeather: (id) => { save.wxForce = id || null; refreshWeather(false); }, wx: () => G.wx,

@@ -616,6 +616,25 @@ export class Avatar {
       this.torso.rotation.z = Math.sin(ph) * 0.03 * a;
       this.torso.rotation.x = -(0.05 + run * 0.14) * a + breathe * 0.012 * idle;
     }
+    // on a ladder: the legs take turns, one drawn up to the next rung (knee and hip folded well up)
+    // while the other straightens and pushes the body up; the hips sit a little lower and twist with
+    // the step, and the chest leans in toward the rungs
+    const ck = o.climbAmt || 0;
+    if (ck > 0 && !o.seated) {
+      const cp = o.climbPhase || 0;
+      const mix = (from, to) => from + (to - from) * ck;
+      this.legs.forEach((L, i) => {
+        const c = (1 - Math.cos(cp + (i ? Math.PI : 0))) / 2; // 0: straight, standing on its rung; 1: raised
+        const hip = 0.18 + 1.05 * c, knee = 0.22 + 1.55 * c;
+        L.thigh.rotation.set(mix(L.thigh.rotation.x, hip), 0, mix(L.thigh.rotation.z, -L.s * 0.07));
+        L.shin.rotation.x = mix(L.shin.rotation.x, -knee);
+        L.ankle.rotation.set(mix(L.ankle.rotation.x, (knee - hip) * 0.9 - 0.1), 0, mix(L.ankle.rotation.z, L.s * 0.04));
+      });
+      const sw = Math.sin(cp);
+      this.pelvis.position.set(mix(this.pelvis.position.x, hb.x + sw * 0.025), mix(this.pelvis.position.y, hb.y - 0.07 - Math.abs(sw) * 0.02), hb.z);
+      this.pelvis.rotation.set(0, mix(this.pelvis.rotation.y, sw * 0.1), mix(this.pelvis.rotation.z, -sw * 0.05));
+      this.torso.rotation.set(mix(this.torso.rotation.x, -0.16), mix(this.torso.rotation.y, -sw * 0.12), mix(this.torso.rotation.z, sw * 0.04));
+    }
     // lean over the water: bend at the hips, eye position is kept by moving the feet back
     const lean = o.lean || 0;
     this.torso.rotation.x -= lean * 1.0;
