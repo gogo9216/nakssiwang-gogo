@@ -454,6 +454,10 @@ export class World {
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     this.starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 1.5, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false });
+    // stars sit on the far plane, so terrain farther than the star sphere still hides them
+    this.starMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  gl_Position.z = gl_Position.w * 0.99995;');
+    };
     this.stars = new THREE.Points(sg, this.starMat);
     this.stars.renderOrder = -9;
     this.root.add(this.stars);
@@ -501,6 +505,14 @@ export class World {
     // the star sphere is centred on the eye, not on the map: from the yacht far out at sea a fixed
     // sphere showed up as a dome hanging over one spot
     if (this.stars) this.root.worldToLocal(this.stars.position.copy(camera.position));
+    // the cloud layer too: it is computed per view ray, the dome is only the surface that carries it;
+    // fixed at the map centre it clipped the clouds into a dark dome once the yacht sailed past its rim
+    if (this.cloudDome) {
+      const cp = this._v3 || (this._v3 = new THREE.Vector3());
+      cp.copy(camera.position);
+      if (this.cloudDome.parent) this.cloudDome.parent.worldToLocal(cp);
+      this.cloudDome.position.set(cp.x, 0, cp.z);
+    }
     if (this.leafU) this.leafU.uCam.value.copy(camera.position);
     if (this.beamGlow) {
       // the lamp flares up as a beam sweeps past the viewer
